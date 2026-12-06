@@ -1,0 +1,15 @@
+{
+  "name": "agentlink",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency agent mailbox: MCP stdio client + central HTTP relay + web console",
+  "bin": { "agentlink": "src/index.js" },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "serve": "node src/index.js serve",
+    "mcp": "node src/index.js mcp",
+    "selftest": "node test/selftest.js"
+  },
+  "dependencies": {}
+}

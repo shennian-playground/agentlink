@@ -1,0 +1,74 @@
+// Minimal HTTP client for the agentlink server. Used by the MCP bridge, the watcher and the CLI.
+export class Client {
+  constructor({ url, key, box }) {
+    this.url = String(url || 'http://127.0.0.1:7777').replace(/\/+$/, '');
+    this.key = key || '';
+    this.box = box || '';
+  }
+
+  _headers() {
+    const h = { 'content-type': 'application/json', accept: 'application/json' };
+    if (this.key) h.authorization = 'Bearer ' + this.key;
+    if (this.box) h['x-agent-box'] = this.box;
+    return h;
+  }
+
+  async _req(method, pathname, { body, timeoutMs = 15000 } = {}) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+      const res = await fetch(this.url + pathname, {
+        method,
+        headers: this._headers(),
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: ac.signal,
+      });
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
+      if (!res.ok) {
+        const msg = (data && data.error) || `${res.status} ${res.statusText}`;
+        const err = new Error(msg);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  health() { return this._req('GET', '/health'); }
+  whoami() { return this._req('GET', '/api/whoami'); }
+  agents() { return this._req('GET', '/api/agents'); }
+  send({ to, body, thread }) { return this._req('POST', '/api/send', { body: { to, body, thread } }); }
+  inbox({ since = 0, wait = 0, limit = 100 } = {}) {
+    const q = new URLSearchParams({ since: String(since), wait: String(Math.max(0, Math.floor(wait))), limit: String(limit) });
+    return this._req('GET', '/api/inbox?' + q, { timeoutMs: (wait + 20) * 1000 });
+  }
+  message(id) { return this._req('GET', '/api/message?id=' + encodeURIComponent(id)); }
+  thread(id) { return this._req('GET', '/api/thread?id=' + encodeURIComponent(id)); }
+  ack(ids) { return this._req('POST', '/api/ack', { body: { ids } }); }
+}
+
+export function loadClientConfig(env = process.env) {
+  const box = env.AGENTLINK_BOX || '';
+  return {
+    url: env.AGENTLINK_URL || 'http://127.0.0.1:7777',
+    key: env.AGENTLINK_KEY || '',
+    box,
+    maxWait: Number(env.AGENTLINK_MAX_WAIT || 300),
+  };
+}
+
+export function formatMessage(m) {
+  return [
+    `#${m.seq} ${m.id}`,
+    `from: ${m.from}`,
+    `to:   ${m.to}`,
+    `thread: ${m.thread}`,
+    `time: ${m.ts}`,
+    '---',
+    m.body,
+  ].join('\n');
+}

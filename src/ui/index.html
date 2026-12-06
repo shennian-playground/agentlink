@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentlink console</title>
+<style>
+  :root { color-scheme: dark; --bg:#0e1116; --panel:#161b22; --line:#232a33; --text:#d7dde5; --dim:#8b949e; --accent:#4c9ffe; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; gap:12px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; }
+  header h1 { font-size:15px; margin:0; font-weight:600; letter-spacing:.02em; }
+  header .sp { flex:1; }
+  input, button, textarea, select { font:inherit; background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  button { cursor:pointer; background:#1f2630; }
+  button:hover { border-color:var(--accent); }
+  main { display:grid; grid-template-columns: 220px 1fr; height:calc(100vh - 53px); }
+  aside { border-right:1px solid var(--line); padding:10px; overflow:auto; }
+  aside h2 { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:10px 0 6px; }
+  .agent { padding:5px 8px; border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; gap:8px; }
+  .agent:hover { background:#1b222c; }
+  .agent.sel { background:#1d2b3d; }
+  .agent .when { color:var(--dim); font-size:11px; }
+  section.chat { display:flex; flex-direction:column; min-width:0; }
+  #log { flex:1; overflow:auto; padding:14px 18px; display:flex; flex-direction:column; gap:10px; }
+  .msg { border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:var(--panel); max-width:min(780px, 92%); }
+  .msg .meta { font-size:11px; color:var(--dim); margin-bottom:4px; display:flex; gap:8px; flex-wrap:wrap; }
+  .msg .body { white-space:pre-wrap; word-break:break-word; }
+  .msg b { color:var(--accent); font-weight:600; }
+  .self { align-self:flex-end; }
+  form.send { display:flex; gap:8px; padding:10px; border-top:1px solid var(--line); background:var(--panel); }
+  form.send select { width:120px; }
+  form.send input.to { width:130px; }
+  form.send textarea { flex:1; resize:vertical; min-height:38px; max-height:160px; }
+  .muted { color:var(--dim); }
+  .pill { font-size:11px; border:1px solid var(--line); border-radius:999px; padding:1px 7px; color:var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>agentlink</h1>
+  <span id="state" class="pill">offline</span>
+  <span class="sp"></span>
+  <input id="token" type="password" placeholder="admin token" style="width:240px">
+  <button id="save">connect</button>
+</header>
+<main>
+  <aside>
+    <h2>agents</h2>
+    <div id="agents"></div>
+  </aside>
+  <section class="chat">
+    <div id="log"></div>
+    <form class="send" id="send">
+      <select id="from"></select>
+      <span class="muted">→</span>
+      <input class="to" id="to" placeholder="to / *" list="agentnames">
+      <datalist id="agentnames"></datalist>
+      <textarea id="body" placeholder="message…  (Enter to send, Shift+Enter newline)"></textarea>
+      <button type="submit">send</button>
+    </form>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem('agentlink.token') || '';
+let agents = [];
+let lastSeq = 0;
+let filterFrom = null;
+$('token').value = token;
+
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token } });
+  if (!res.ok) throw new Error((await res.text()) || String(res.status));
+  return res.json();
+}
+
+function setState(on, text) {
+  const el = $('state');
+  el.textContent = text || (on ? 'online' : 'offline');
+  el.style.color = on ? '#3fb950' : '#8b949e';
+}
+
+function renderAgents() {
+  $('agents').innerHTML = agents.map((a) =>
+    '<div class="agent' + (filterFrom === a.name ? ' sel' : '') + '" data-n="' + esc(a.name) + '">' +
+    '<span>' + esc(a.name) + '</span><span class="when">' + (a.lastSeen ? new Date(a.lastSeen).toLocaleTimeString() : '-') + '</span></div>'
+  ).join('') || '<div class="muted">no agents</div>';
+  $('agentnames').innerHTML = agents.map((a) => '<option value="' + esc(a.name) + '">').join('');
+  const cur = $('from').value;
+  $('from').innerHTML = agents.map((a) => '<option' + (a.name === cur ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('');
+}
+
+function renderMessages(msgs) {
+  const log = $('log');
+  const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
+  const shown = msgs.filter((m) => !filterFrom || m.from === filterFrom || m.to === filterFrom);
+  log.innerHTML = shown.map((m) =>
+    '<div class="msg' + (m.from === $('from').value ? ' self' : '') + '">' +
+    '<div class="meta"><b>' + esc(m.from) + '</b><span>→ ' + esc(m.to) + '</span>' +
+    '<span>' + new Date(m.ts).toLocaleString() + '</span><span>#' + m.seq + '</span>' +
+    '<span title="' + esc(m.thread) + '">thread ' + esc(m.thread.slice(-6)) + '</span></div>' +
+    '<div class="body">' + esc(m.body) + '</div></div>'
+  ).join('') || '<div class="muted">no messages yet</div>';
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+async function refresh() {
+  try {
+    const [a, m] = await Promise.all([api('/api/agents'), api('/api/all?limit=500')]);
+    agents = a.agents || [];
+    renderAgents();
+    renderMessages(m.messages || []);
+    if (m.messages && m.messages.length) lastSeq = Math.max(lastSeq, m.messages[m.messages.length - 1].seq);
+    setState(true);
+  } catch (e) {
+    setState(false, String(e.message || e).slice(0, 40));
+  }
+}
+
+$('save').onclick = () => { token = $('token').value.trim(); localStorage.setItem('agentlink.token', token); refresh(); };
+$('agents').onclick = (e) => {
+  const el = e.target.closest('.agent');
+  if (!el) return;
+  filterFrom = filterFrom === el.dataset.n ? null : el.dataset.n;
+  renderAgents();
+  refresh();
+};
+$('send').onsubmit = async (e) => {
+  e.preventDefault();
+  const to = $('to').value.trim() || '*';
+  const body = $('body').value;
+  if (!body.trim()) return;
+  try {
+    await api('/api/send', { method: 'POST', body: JSON.stringify({ from: $('from').value, to, body }) });
+    $('body').value = '';
+    refresh();
+  } catch (err) { alert('send failed: ' + err.message); }
+};
+$('body').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('send').requestSubmit(); }
+});
+if (token) refresh();
+setInterval(() => { if (token) refresh(); }, 2000);
+</script>
+</body>
+</html>
