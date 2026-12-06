@@ -1,4 +1,4 @@
-// Long-poll watcher: prints one JSON line per incoming message.
+// Long-poll watcher: prints one JSON line per incoming unread message.
 // Useful for host "Monitor"-style wake-ups, shell pipelines, or debugging.
 import { Client, loadClientConfig } from './client.js';
 

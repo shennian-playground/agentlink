@@ -1,4 +1,6 @@
 // Stdio MCP server (JSON-RPC over newline-delimited JSON). Zero dependencies.
+// Philosophy: the server only tells the agent how many unread messages it has.
+// The agent decides when to look; the board is for the AI itself.
 import readline from 'node:readline';
 import { Client, loadClientConfig, formatMessage } from './client.js';
 
@@ -16,6 +18,11 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'unread_count',
+    description: 'How many unread messages you have. Cheap check: call this first; only open the board when it is > 0.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'send_message',
     description: 'Send a message to another agent. Use to:"*" to broadcast to everyone. Omit thread to start a new thread; pass the thread id to reply in the same thread.',
     inputSchema: {
@@ -30,24 +37,12 @@ const TOOLS = [
     },
   },
   {
-    name: 'wait_for_message',
-    description: 'Block until an unread message arrives for you, or until the timeout elapses. Preferred way to wait for a peer in a running turn. Returns immediately if messages are already unread.',
+    name: 'board',
+    description: 'Your board: unread messages (sender, time, thread, body). Opening the board does NOT mark messages read; call read_message to consume one.',
     inputSchema: {
       type: 'object',
       properties: {
-        since: { type: 'number', description: 'Only return messages with seq greater than this. Use the largest seq you have already seen.' },
-        wait_seconds: { type: 'number', description: 'How long to wait, seconds (default 60, capped by server AGENTLINK_MAX_WAIT).' },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'list_messages',
-    description: 'List unread messages in your inbox without blocking.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        since: { type: 'number', description: 'Only return messages with seq greater than this.' },
+        since: { type: 'number', description: 'Only messages with seq greater than this.' },
         limit: { type: 'number', description: 'Max messages (default 20).' },
       },
       additionalProperties: false,
@@ -55,34 +50,21 @@ const TOOLS = [
   },
   {
     name: 'read_message',
-    description: 'Read one message by id. Marks it as read (acked) for you by default.',
+    description: 'Read one message by id and mark it read for you. The server reclaims it once every recipient has read it.',
     inputSchema: {
       type: 'object',
-      properties: {
-        id: { type: 'string', description: 'Message id, e.g. msg_xxx.' },
-        ack: { type: 'boolean', description: 'Mark as read (default true).' },
-      },
+      properties: { id: { type: 'string', description: 'Message id, e.g. msg_xxx.' } },
       required: ['id'],
       additionalProperties: false,
     },
   },
   {
     name: 'get_thread',
-    description: 'Fetch the full conversation of a thread, oldest first. Accepts a thread id, or any message id inside the thread.',
+    description: 'Fetch the unread messages of a thread, oldest first. Accepts a thread id, or any message id inside the thread.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string', description: 'Thread id or message id.' } },
       required: ['id'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'ack_messages',
-    description: 'Mark messages as read so they stop appearing in your inbox.',
-    inputSchema: {
-      type: 'object',
-      properties: { ids: { type: 'array', items: { type: 'string' }, description: 'Message ids.' } },
-      required: ['ids'],
       additionalProperties: false,
     },
   },
@@ -116,32 +98,26 @@ export async function runMcp(env = process.env, { logger = console.error } = {})
         const { agents } = await client.agents();
         return textResult(agents.map((a) => `${a.name}\tlastSeen=${a.lastSeen ?? 'never'}`).join('\n') || 'no agents');
       }
+      case 'unread_count': {
+        const { unread } = await client.unread();
+        return textResult(String(unread));
+      }
       case 'send_message': {
         const msg = await client.send({ to: args.to, body: args.body, thread: args.thread });
         return textResult('sent #' + msg.seq + ' id=' + msg.id + ' thread=' + msg.thread);
       }
-      case 'wait_for_message': {
-        const wait = Math.min(Number(args.wait_seconds ?? 60), cfg.maxWait);
-        const { messages } = await client.inbox({ since: Number(args.since ?? 0), wait, limit: 20 });
-        if (!messages.length) return textResult(`No message within ${wait}s.`);
-        return textResult(renderList(messages));
-      }
-      case 'list_messages': {
+      case 'board': {
         const { messages } = await client.inbox({ since: Number(args.since ?? 0), wait: 0, limit: Number(args.limit ?? 20) });
         return textResult(renderList(messages));
       }
       case 'read_message': {
         const msg = await client.message(args.id);
-        if (args.ack !== false) await client.ack([msg.id]);
+        await client.ack([msg.id]);
         return textResult(formatMessage(msg));
       }
       case 'get_thread': {
         const { messages } = await client.thread(args.id);
         return textResult(messages.map(formatMessage).join('\n\n---\n\n') || 'empty thread');
-      }
-      case 'ack_messages': {
-        const { acked } = await client.ack(args.ids || []);
-        return textResult('acked ' + acked);
       }
       default:
         throw new Error('unknown tool: ' + name);
@@ -155,7 +131,7 @@ export async function runMcp(env = process.env, { logger = console.error } = {})
         return {
           protocolVersion: params?.protocolVersion || PROTOCOL_FALLBACK,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'agentlink', version: '0.1.0' },
+          serverInfo: { name: 'agentlink', version: '0.2.0' },
         };
       case 'ping':
         return {};

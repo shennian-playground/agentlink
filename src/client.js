@@ -42,6 +42,7 @@ export class Client {
   whoami() { return this._req('GET', '/api/whoami'); }
   agents() { return this._req('GET', '/api/agents'); }
   send({ to, body, thread }) { return this._req('POST', '/api/send', { body: { to, body, thread } }); }
+  unread() { return this._req('GET', '/api/unread'); }
   inbox({ since = 0, wait = 0, limit = 100 } = {}) {
     const q = new URLSearchParams({ since: String(since), wait: String(Math.max(0, Math.floor(wait))), limit: String(limit) });
     return this._req('GET', '/api/inbox?' + q, { timeoutMs: (wait + 20) * 1000 });

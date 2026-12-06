@@ -1,4 +1,6 @@
-// Minimal append-only store. No native deps. Safe for temporary / small deployments.
+// Minimal append-only store of UNREAD messages only.
+// Read-to-empty reclaims space: a message is deleted once every recipient has read it.
+// No native deps. Safe for temporary / small deployments.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -11,11 +13,9 @@ export class Store {
     this.dir = dataDir;
     fs.mkdirSync(this.dir, { recursive: true });
     this.messagesPath = path.join(this.dir, 'messages.jsonl');
-    this.acksPath = path.join(this.dir, 'acks.jsonl');
     this.agentsPath = path.join(this.dir, 'agents.json');
 
-    this.messages = [];
-    this.acks = new Map();   // box -> Set(messageId)
+    this.messages = [];    // unread only, in-memory mirror of messages.jsonl
     this.agents = new Map(); // name -> { key, createdAt, lastSeen }
     this.adminToken = '';
     this._load();
@@ -32,37 +32,19 @@ export class Store {
     return out;
   }
 
-  _append(file, obj) {
-    fs.appendFileSync(file, JSON.stringify(obj) + '\n', { mode: 0o600 });
+  _append(obj) {
+    fs.appendFileSync(this.messagesPath, JSON.stringify(obj) + '\n', { mode: 0o600 });
+  }
+
+  _rewriteMessages() {
+    const tmp = this.messagesPath + '.tmp';
+    fs.writeFileSync(tmp, this.messages.map((m) => JSON.stringify(m) + '\n').join(''), { mode: 0o600 });
+    fs.renameSync(tmp, this.messagesPath);
   }
 
   _saveAgents() {
     const data = { admin: this.adminToken, agents: Object.fromEntries(this.agents) };
     fs.writeFileSync(this.agentsPath, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
-    this.agentsMtime = this._mtime();
-  }
-
-  _load() {
-    for (const rec of this._readLines(this.messagesPath)) {
-      if (rec?.id) this.messages.push(rec);
-    }
-    for (const rec of this._readLines(this.acksPath)) {
-      if (!rec?.box || !rec?.id) continue;
-      if (!this.acks.has(rec.box)) this.acks.set(rec.box, new Set());
-      this.acks.get(rec.box).add(rec.id);
-    }
-    if (fs.existsSync(this.agentsPath)) {
-      try {
-        const data = JSON.parse(fs.readFileSync(this.agentsPath, 'utf8'));
-        this.adminToken = data.admin || '';
-        for (const [name, info] of Object.entries(data.agents || {})) this.agents.set(name, info);
-      } catch {
-        this.adminToken = '';
-        this.agents.clear();
-      }
-    } else {
-      this._saveAgents(); // creates empty file with no admin yet
-    }
     this.agentsMtime = this._mtime();
   }
 
@@ -88,7 +70,27 @@ export class Store {
     }
   }
 
+  _load() {
+    for (const rec of this._readLines(this.messagesPath)) {
+      if (rec?.id) this.messages.push(rec);
+    }
+    if (fs.existsSync(this.agentsPath)) {
+      try {
+        const data = JSON.parse(fs.readFileSync(this.agentsPath, 'utf8'));
+        this.adminToken = data.admin || '';
+        for (const [name, info] of Object.entries(data.agents || {})) this.agents.set(name, info);
+      } catch {
+        this.adminToken = '';
+        this.agents.clear();
+      }
+    } else {
+      this._saveAgents(); // creates empty file with no admin yet
+    }
+    this.agentsMtime = this._mtime();
+  }
+
   ensureAdmin() {
+    this.refreshAgents();
     if (this.adminToken) return { token: this.adminToken, created: false };
     this.adminToken = crypto.randomBytes(24).toString('base64url');
     this._saveAgents();
@@ -130,35 +132,38 @@ export class Store {
   addMessage({ from, to, body, thread }) {
     const id = rid('msg');
     const msg = {
-      seq: this.messages.length + 1,
+      seq: this.messages.length + 1, // best-effort; unread set is small
       id,
       ts: nowIso(),
       from,
       to,
       thread: thread || id,
       body: String(body ?? ''),
+      recipients: to === '*' ? this.listAgents().map((a) => a.name).filter((n) => n !== from) : [to],
+      read: [],
     };
     this.messages.push(msg);
-    this._append(this.messagesPath, msg);
+    this._append(msg);
     return msg;
   }
 
   _visibleTo(m, box) {
-    return m.to === box || m.to === '*';
+    return m.recipients.includes(box) && !m.read.includes(box);
   }
 
+  // Unread messages for a mailbox. since/limit are best-effort over the small unread set.
   inbox(box, { since = 0, limit = 100 } = {}) {
-    const acked = this.acks.get(box) || new Set();
     return this.messages
-      .filter((m) => m.seq > since
-        && this._visibleTo(m, box)
-        && m.from !== box
-        && !acked.has(m.id))
+      .filter((m) => m.seq > since && this._visibleTo(m, box))
       .slice(-limit);
   }
 
-  all({ since = 0, limit = 500 } = {}) {
-    return this.messages.filter((m) => m.seq > since).slice(-limit);
+  unreadCount(box) {
+    return this.messages.filter((m) => this._visibleTo(m, box)).length;
+  }
+
+  all({ limit = 500 } = {}) {
+    return this.messages.slice(-limit);
   }
 
   getMessage(id) {
@@ -171,13 +176,24 @@ export class Store {
     return this.messages.filter((m) => m.thread === thread || m.id === thread);
   }
 
+  // Mark messages read for a mailbox; recycle any message everyone has read.
   ack(box, ids) {
-    if (!this.acks.has(box)) this.acks.set(box, new Set());
-    const set = this.acks.get(box);
-    let n = 0;
-    for (const id of ids || []) {
-      if (this.getMessage(id)) { set.add(id); this._append(this.acksPath, { box, id, ts: nowIso() }); n++; }
+    let changed = false;
+    for (const m of this.messages) {
+      if (!ids.includes(m.id)) continue;
+      if (!m.recipients.includes(box)) continue;
+      if (m.read.includes(box)) continue;
+      m.read.push(box);
+      changed = true;
     }
-    return n;
+    if (!changed) return 0;
+    this._reclaim();
+    return 1;
+  }
+
+  _reclaim() {
+    const before = this.messages.length;
+    this.messages = this.messages.filter((m) => m.recipients.some((r) => !m.read.includes(r)));
+    if (this.messages.length !== before) this._rewriteMessages();
   }
 }

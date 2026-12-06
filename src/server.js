@@ -1,4 +1,5 @@
 // Central relay: HTTP JSON API + long-poll inbox + web console. No dependencies.
+// Server responsibility is exactly one thing: tell each agent how many unread messages it has.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,7 +71,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       }
 
       if (req.method === 'GET' && pathname === '/health') {
-        return json(res, 200, { ok: true, uptime: process.uptime(), messages: store.messages.length });
+        return json(res, 200, { ok: true, uptime: process.uptime(), unread: store.messages.length });
       }
 
       // ---- auth ----
@@ -99,13 +100,18 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const text = String(body.body ?? '');
         if (!to) return json(res, 400, { error: 'missing "to" (agent name or "*" for broadcast)' });
         if (!text) return json(res, 400, { error: 'missing "body"' });
-        // admin console may impersonate; agents always send as themselves
         const from = isAdmin ? String(body.from || 'admin').trim() : identity.name;
         if (to !== '*' && !store.agents.has(to) && to !== 'admin') {
           return json(res, 400, { error: `unknown agent "${to}"` });
         }
         const msg = store.addMessage({ from, to, body: text, thread: body.thread ? String(body.thread) : undefined });
-        return json(res, 200, msg);
+        return json(res, 200, { seq: msg.seq, id: msg.id, thread: msg.thread, to: msg.to });
+      }
+
+      // The one job of the server: how many unread messages do you have?
+      if (req.method === 'GET' && pathname === '/api/unread') {
+        if (isAdmin) return json(res, 403, { error: 'admin has no mailbox; use /api/all' });
+        return json(res, 200, { box, unread: store.unreadCount(box) });
       }
 
       if (req.method === 'GET' && pathname === '/api/inbox') {
@@ -114,22 +120,21 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const wait = Number(url.searchParams.get('wait') || 0);
         const limit = Math.min(Number(url.searchParams.get('limit') || 100), 500);
         const messages = await longPollInbox(box, { since, wait, limit });
-        return json(res, 200, { box, messages, now: Date.now() });
+        return json(res, 200, { box, messages });
       }
 
       if (req.method === 'GET' && pathname === '/api/all') {
         if (!isAdmin) return json(res, 403, { error: 'admin only' });
-        const since = Number(url.searchParams.get('since') || 0);
         const limit = Math.min(Number(url.searchParams.get('limit') || 500), 1000);
-        return json(res, 200, { messages: store.all({ since, limit }) });
+        return json(res, 200, { messages: store.all({ limit }) });
       }
 
       if (req.method === 'GET' && pathname === '/api/message') {
         const id = url.searchParams.get('id');
         const msg = id ? store.getMessage(id) : null;
-        if (!msg) return json(res, 404, { error: 'message not found' });
-        if (!isAdmin && msg.from !== box && msg.to !== box && msg.to !== '*') {
-          return json(res, 403, { error: 'not a participant' });
+        if (!msg) return json(res, 404, { error: 'message not found or already reclaimed' });
+        if (!isAdmin && !msg.recipients.includes(box)) {
+          return json(res, 403, { error: 'not a recipient' });
         }
         return json(res, 200, msg);
       }
@@ -138,8 +143,8 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const id = url.searchParams.get('id');
         if (!id) return json(res, 400, { error: 'missing id' });
         const msgs = store.thread(id);
-        if (!isAdmin && !msgs.some((m) => m.from === box || m.to === box || m.to === '*')) {
-          return json(res, 403, { error: 'not a participant' });
+        if (!isAdmin && !msgs.some((m) => m.recipients.includes(box))) {
+          return json(res, 403, { error: 'not a recipient' });
         }
         return json(res, 200, { thread: msgs.length ? msgs[0].thread : String(id), messages: msgs });
       }

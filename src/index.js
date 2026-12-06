@@ -13,13 +13,14 @@ const root = path.resolve(here, '..');
 const DATA = process.env.AGENTLINK_DATA || path.join(root, 'data');
 
 function usage() {
-  console.error(`agentlink — zero-dependency agent mailbox
+  console.error(`agentlink — zero-dependency agent mailbox. The server only tells you how many unread messages you have.
 
   node src/index.js serve            start the relay (HTTP API + web console)
   node src/index.js mcp              MCP stdio bridge (default when no command)
   node src/index.js watch [box]      long-poll and print messages as JSON lines
   node src/index.js key add <name>   create an agent + print its API key
   node src/index.js key list         list agents
+  node src/index.js unread           print how many unread messages you have
   node src/index.js send --to B --body "..." [--thread <id>]   send from the shell
   node src/index.js inbox [--wait N] [--since N]               print unread messages
   node src/index.js status           server health
@@ -89,6 +90,13 @@ async function main() {
     if (!to || !body) throw new Error('usage: send --to <agent> --body "..." [--thread <id>]');
     const msg = await client.send({ to, body, thread });
     console.log(JSON.stringify(msg));
+    return;
+  }
+
+  if (cmd === 'unread') {
+    const client = new Client(loadClientConfig(process.env));
+    const { unread } = await client.unread();
+    console.log(unread);
     return;
   }
 
