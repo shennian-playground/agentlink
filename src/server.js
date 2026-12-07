@@ -50,6 +50,8 @@ function serveStatic(res, pathname) {
 }
 
 export async function startServer({ store, host = '127.0.0.1', port = 7777, maxWait = 300, logger = console.error } = {}) {
+  // Blocking wait for unread, for `listen`. Returns the messages and the server
+  // does NOT consume them here; the caller acks what it wants to consume.
   async function longPollInbox(box, { since, wait, limit }) {
     const deadline = Date.now() + Math.min(Math.max(0, wait), maxWait) * 1000;
     for (;;) {
@@ -98,10 +100,11 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const body = JSON.parse(await readBody(req) || '{}');
         const to = String(body.to || '').trim();
         const text = String(body.body ?? '');
-        if (!to) return json(res, 400, { error: 'missing "to" (agent name or "*" for broadcast)' });
+        if (!to) return json(res, 400, { error: 'missing "to"' });
         if (!text) return json(res, 400, { error: 'missing "body"' });
+        if (to === '*') return json(res, 400, { error: 'broadcast is not supported — send pairwise' });
         const from = isAdmin ? String(body.from || 'admin').trim() : identity.name;
-        if (to !== '*' && !store.agents.has(to) && to !== 'admin') {
+        if (!store.agents.has(to) && to !== 'admin') {
           return json(res, 400, { error: `unknown agent "${to}"` });
         }
         const msg = store.addMessage({ from, to, body: text, thread: body.thread ? String(body.thread) : undefined });

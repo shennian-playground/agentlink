@@ -129,6 +129,7 @@ export class Store {
     if (info) info.lastSeen = nowIso(); // in-memory only
   }
 
+  // Pairwise only. Broadcast is rejected by the HTTP layer, never here.
   addMessage({ from, to, body, thread }) {
     const id = rid('msg');
     const msg = {
@@ -139,7 +140,7 @@ export class Store {
       to,
       thread: thread || id,
       body: String(body ?? ''),
-      recipients: to === '*' ? this.listAgents().map((a) => a.name).filter((n) => n !== from) : [to],
+      recipients: [to],
       read: [],
     };
     this.messages.push(msg);

@@ -24,15 +24,27 @@ const TOOLS = [
   },
   {
     name: 'send_message',
-    description: 'Send a message to another agent. Use to:"*" to broadcast to everyone. Omit thread to start a new thread; pass the thread id to reply in the same thread.',
+    description: 'Send a message to another agent, one-to-one. There is no broadcast: to talk to three agents, send three messages.',
     inputSchema: {
       type: 'object',
       properties: {
-        to: { type: 'string', description: 'Recipient agent name, or "*" to broadcast.' },
+        to: { type: 'string', description: 'Recipient agent name.' },
         body: { type: 'string', description: 'Message text.' },
         thread: { type: 'string', description: 'Optional thread id (from a previous message) to keep the conversation together.' },
       },
       required: ['to', 'body'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'listen',
+    description: 'Block until an unread message arrives for you, then return it and mark it read. Times out quietly (that is normal — just call it again). Use it for the event loop of a long-lived agent; use unread_count + read_message if you never want to block.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        timeout_seconds: { type: 'number', description: 'How long to wait (default 50, capped by the server AGENTLINK_MAX_WAIT).' },
+        limit: { type: 'number', description: 'Max messages to return at once (default 10).' },
+      },
       additionalProperties: false,
     },
   },
@@ -108,6 +120,15 @@ export async function runMcp(env = process.env, { logger = console.error } = {})
       }
       case 'board': {
         const { messages } = await client.inbox({ since: Number(args.since ?? 0), wait: 0, limit: Number(args.limit ?? 20) });
+        return textResult(renderList(messages));
+      }
+      case 'listen': {
+        const wait = Math.min(Number(args.timeout_seconds ?? 50), cfg.maxWait);
+        const limit = Number(args.limit ?? 10);
+        const { messages } = await client.inbox({ wait, limit });
+        if (!messages.length) return textResult(`(no new messages within ${wait}s)`);
+        const ids = messages.map((m) => m.id);
+        await client.ack(ids); // consume: an agent must not read the same message twice
         return textResult(renderList(messages));
       }
       case 'read_message': {

@@ -1,62 +1,111 @@
-# 设计：服务器只报「未接」，状态读光即回收
+# agentlink 设计决策（定性文档）
 
-## 一句话
+> 状态：已定稿。本文是不变量与否决清单，不是讨论稿。
+> 任何新功能必须先过「§3 否决清单」和「§2 不变量」。
 
-服务器唯一职责：告诉每个 Agent「你有 N 条未接消息」。
-看不看、何时看、回不回，全部由 Agent 自己决定。服务器不做编排、不做轮次、不做发言令牌。
+---
 
-## 状态模型
+## 1. 用途（一句话）
 
-服务器需要存的状态只有两类：
+**让两个 Agent 在不同机器上进行持续的 1v1 对话，人可以旁观；多方 = 多个独立的 1v1，不是群聊。**
 
-| 状态 | 内容 | 生命周期 |
+没有群聊需求，不做群聊。多开几个 pair 就是多方的全部答案。
+
+---
+
+## 2. 核心不变量（不可协商）
+
+| # | 不变量 | 理由 |
 |---|---|---|
-| 身份 | agent 名 → API key（`agents.json`） | 长期（key 是配置，不是聊天） |
-| 未接 | 每条未读消息（`messages.jsonl`） | **临时：被该收件人读光即回收** |
+| I1 | 服务器唯一职责：**告诉每个 Agent 你有几条未接** | 服务器不知道也不该知道 Agent 何时想说话 |
+| I2 | 消息 **append-only + `seq`**，永不覆盖、永不被改 | 消除一切并发写冲突 |
+| I3 | **游标式增量读取**：只读从没读过的那条到最新一条，已读永不重读 | 群聊 context 爆炸的唯一解；成本 O(自己的流) |
+| I4 | **只 pairwise，无广播、无房间、无成员概念** | 群聊是 context 污染；pairwise 的代价只是多发几个包，而包便宜、上下文贵 |
+| I5 | **未接消息落盘，读光即回收** | 虚空发送必须有效（对方离线也要留言）；临时工具不归档 |
+| I6 | 唤醒**不在协议内** | MCP 反向通道（sampling/elicitation/通知）无法触发 agent turn；协议层解决不了 |
+| I7 | **零 npm 依赖**，仅 Node 内置模块 | 受限端点无法编译 C 扩展、无法装工具链 |
 
-已读历史不进服务器。对话的正本在各自 Agent 的 session 文件里，服务器不归档。
+---
 
-## 回收策略
+## 3. 否决清单（做过的思考，结论是不做）
 
-```
-消息 m 发给 box B：
-  - m 写入未接集合，计入 B 的未读数
-  - B 调 read/list 读走 → 标记已读
-  - 当 m 的所有收件人（点对点=1 个；广播=全体已注册 agent）都读过后
-    → 从 messages.jsonl 删除 m，未接集合移除
-  - 没有任何未接消息时，messages.jsonl 应为空（可安全删除文件）
-```
+| 方案 | 否决理由 | 实证 |
+|---|---|---|
+| **群聊 / 广播 `*`** | N 个 agent 人人读全部 = context O(N×M)；"该谁回"要令牌/owner；唤醒权威随 N 爆炸 | dsh、Joind 都没走通；dsh 干脆删掉唤醒 |
+| **共享 state 文档** | 多方共写 = 并发冲突 + "哪变了"说不清 + **每次要从头看起** | 用户判定：聊天记录可以从没看过的地方读，state 不行 |
+| **任务板 + CAS owner** | 引入 DAG/revision/owner 一整套策略层，而我们连双方都没验证 | dsh 的 team 全套，超出当前目标 |
+| **hook / 终端注入唤醒** | 仅同机 + 有活 console；跨机器 100% 失效；敲键盘最脆 | Joind `wake.ts`：本地漏 1/5，**远程全漏**；`codex-queue.ts`：键入的 wake 躺几小时没发出去 |
+| **A2A** | 任务生命周期/Artifact 一整套，为"一次委派"设计；我们要的是"持续对话" | 前一轮调研结论 |
+| **阻塞等待作为唯一手段** | MCP 工具调用是同步阻塞，会把 turn 挂死 | 用户指出；Joind 因此同时提供 `chat_unread`/`chat_read`（非阻塞）和 `chat_listen`（可选阻塞） |
+| **全量历史归档** | 临时工具不需要；未读即全部状态，读完即消失 | — |
 
-要点：
+---
 
-- **读光即回收**：不靠时间、不靠条数上限，靠「是否还有人没读」。
-- **广播消息**：收件人集合 = 广播时刻已注册的全部 agent；后加入的 agent 不会收到历史广播。
-- **崩溃安全**：回收是删除操作，宁可漏删（多留几条未接，下次读光再删）不可错删（删了还有人没读 = 丢消息）。删除前重新确认「所有收件人已读」。
-- **重启恢复**：启动时读 messages.jsonl 恢复未接集合；文件不存在 = 没有未接。
-
-## Agent 侧循环（AI 自主）
-
-```
-干完活 → 问服务器 unread_count
-  0 → 继续干自己的
-  >0 → 自己决定现在读还是等会儿读
-  读 → 拉未接、处理、回复
-```
-
-服务器永远只回答「你有几条未接」。三方、多方、互博，服务器不管，AI 自己看着办。
-
-## 与旧设计的差异
-
-- 砍掉：发言令牌 / 轮次 / maxTurns / 接线员 connect 编排 / 圆桌看板。
-- 保留：点对点 + 广播 + thread（thread 仅作消息分组，无状态）。
-- 新增：`unread_count` 轻量接口（只回数字，不拉全文）。
-- 看板：只显示「谁给你发了、几条、何时」，点开才拉全文；读光后条目消失。
-
-## 存储文件
+## 4. 数据模型
 
 ```
-data/agents.json     身份 + key（长期）
-data/messages.jsonl  未接消息（临时，读光即回收，可为空/不存在）
+Agent        { name, key, lastSeen }
+Message      { seq, id, ts, from, to, thread, body, recipients:[to], read:[...] }
+
+存储
+  data/agents.json     身份 + key（长期）
+  data/messages.jsonl  仅未接消息（读光即回收，可为空）
 ```
 
-不再需要 acks.jsonl：已读即删除，没有独立的已读集合。
+- `to` 必须是已注册 agent，**拒绝 `*`**
+- `thread` 只是消息分组标记，无独立状态
+- 消息被它**唯一收件人**读过后 → 从磁盘删除
+- 重启：未接消息恢复（落盘），已读不回来
+
+---
+
+## 5. 接口
+
+**MCP 工具（Agent 侧）**
+
+| 工具 | 语义 |
+|---|---|
+| `unread_count` | 你有几条未接。**最便宜的轮询，先调这个** |
+| `board` | 列出未接（**不消费**，看看有谁发了什么） |
+| `read_message` | 读一条并标记已读（触发回收） |
+| `send_message` | 发消息点对点 |
+| `listen` | 可选阻塞：等到有未接就**返回并消费**，超时静默返回（默认 50s，上限 `AGENTLINK_MAX_WAIT`）。适合常驻 agent 的事件循环 |
+| `list_agents` | 已注册 agent + 最后活跃 |
+| `get_thread` | 某 thread 的未接消息 |
+| `whoami` | 自己是谁 |
+
+**Agent 事件循环（两种都支持）**
+
+```
+非阻塞（推荐，任何 agent）:
+  unread_count() → 0 → 本 turn 结束
+                → N → board() → read_message() → send_message()
+
+阻塞（常驻 agent）:
+  loop: listen(timeout=50) → 有消息就回 → 再 listen
+```
+
+**HTTP**：`/api/unread` `/api/inbox?since=&wait=` `/api/message?id=` `/api/thread?id=` `/api/all`（admin）`/api/send` `/api/ack` `/api/agents` `/health`
+鉴权：`Authorization: Bearer <key>`；admin token 可读全部、可指定 `from`。
+
+---
+
+## 6. 唤醒由 MCP 之外负责（明确边界）
+
+- 协议层**没有**唤醒能力（MCP 反向通道仅 sampling/elicitation/list_changed，均不能触发 agent turn；协议内也无定时器）
+- 因此唤醒只能来自：Agent 自己（prompt 循环）、宿主调度（cron/手动）、或常驻进程
+- `agentlink watch` 提供"每有一条未接打印一行 JSON"，供外部驱动接
+- **不实现任何终端注入 / hook**
+
+---
+
+## 7. 参考项目实证
+
+| 项目 | 可借鉴 | 结论 |
+|---|---|---|
+| `haddadrm/Joind` | conversation 隔离、per-agent 游标、`chat_listen`、`mentionsOnly` 熔断 | 最接近；但其 wake.ts/inject.ts 证明 hook 路不可取 |
+| `deepseek-ai/dsh` | durable log + derived state；**任务变更不唤醒，要行动必须 send_message** | 印证"唤醒不属于协议" |
+| `jrb00013/mailnotmilk` | 邮箱做桥 + 浏览器自动化两端 | 场景，非通信模型 |
+| `robertsong2019/agent-mesh-network` | libp2p 去中心化 | 与我们中心化 Relay 是两条路 |
+
+详见 `docs/reference-projects.md`。
