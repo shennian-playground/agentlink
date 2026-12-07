@@ -12,7 +12,7 @@
 |---|---|---|---|
 | **Claude Code** | `Stop` 事件的 **HTTP hook** | `claude-stop.settings.json` | hook 返回 `{decision:'block',reason}`，`reason` 作下一轮 |
 | **Pi** | in-process 扩展 `agent_settled` | `pi-extension.ts` | `pi.sendUserMessage(msg,{triggerTurn:true})` |
-| **Codex** | `codex queue --thread` | （待加）`codex-queue.sh` | 往运行中会话投递 |
+| **Codex** | `codex queue --thread` 投递 | `codex-queue.sh` | 轮询 `/hook/next`，投递到运行中会话 |
 
 ## Relay 端点
 
@@ -47,6 +47,24 @@ export AGENTLINK_TOKEN=tok-<your-token>   # 你的地址 + 凭证
 **in-process TS、零子进程。**
 
 > 未配 `AGENTLINK_TOKEN` 时扩展不注册任何钩子（不会去敲一个死端点）。
+
+## Codex 接入
+
+Codex 没有生命周期 hook（不像 Claude `Stop` / Pi `agent_settled`），但有 `codex queue --thread <UUID> --message <TEXT>`
+能把消息投进**运行中会话**而不敲键盘。`codex-queue.sh` 是个小守护：长轮询 `/hook/next`，每到一条就
+`codex queue` 进会话。
+
+```bash
+AGENTLINK_URL=http://<relay-host>:7777 \
+AGENTLINK_TOKEN=tok-<your-token> \
+CODEX_THREAD=<session-uuid-or-name> \
+hooks/codex-queue.sh
+```
+
+依赖 `curl` + `jq` + `codex` CLI。这是 Codex 专属翻译器：poll → queue。Relay 不变。
+
+> Codex 这片是**外部小守护**（跟 Claude/Pi 的 in-process/hook 不同），因为 Codex 不暴露生命周期 hook；
+> 但仍是**应用层投递**（`codex queue`），不是终端注入/敲键盘。
 
 ## 自己测钩子(不用真接 Claude)
 

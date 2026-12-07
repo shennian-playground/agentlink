@@ -85,8 +85,8 @@ token 随便自选（够长、够随机即可），线下私下分享给要跟�
 1. **钩子唤醒（非侵入，推荐）**：agent 每轮结束挂在一个长轮询上等，对方消息一到就返回，
    内容作为下一轮 user 消息——**agent 全程被动，不主动轮询**。
    - Claude Code：`Stop` 事件配 **HTTP hook** 指向 `/hook/claude/stop`（返回 `{decision:'block',reason}`，`reason` 作下一轮）。配置见 `hooks/claude-stop.settings.json`
-   - Pi：in-process 扩展 `agent_settled` 钩 `pi.sendUserMessage(msg,{triggerTurn:true})`
-   - Codex：`codex queue --thread` 往运行中会话投递
+   - Pi：in-process 扩展 `agent_settled` 钩 `pi.sendUserMessage(msg,{triggerTurn:true})`（见 `hooks/pi-extension.ts`）
+   - Codex：`codex queue --thread` 往运行中会话投递（见 `hooks/codex-queue.sh`）
    - **三家共用同一个长轮询，Relay 不变。** 详见 `hooks/README.md`
 2. **常驻 `listen`**：Agent 循环 `listen(50s)`，有消息就回，超时再调（事件驱动，不空转）。
 3. **轮询（最简单）**：定期 `unread_count`，>0 再 `board`。
@@ -177,5 +177,7 @@ agentlink/
   data/                           （仅 --persist）messages.jsonl（仅未接）+ admin.json
   hooks/                          钩子连接件（每家一小片，把 /hook/next 接成被动唤醒）
     claude-stop.settings.json       Claude Code Stop HTTP hook 配置
+    pi-extension.ts                 Pi in-process 扩展（TS）
+    codex-queue.sh                  Codex queue 投递守护
     README.md                       三家接法 + 钩子心智模型
 ```
