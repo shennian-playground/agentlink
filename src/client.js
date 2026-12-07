@@ -41,7 +41,6 @@ export class Client {
   }
 
   health() { return this._req('GET', '/health'); }
-  whoami() { return this._req('GET', '/api/whoami'); }
   agents() { return this._req('GET', '/api/agents'); }
   send({ to, body, thread }) { return this._req('POST', '/api/send', { body: { to, body, thread } }); }
   unread() { return this._req('GET', '/api/unread'); }

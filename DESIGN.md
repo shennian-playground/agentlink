@@ -25,6 +25,7 @@
 | I6 | 唤醒**不在协议内** | MCP 反向通道（sampling/elicitation/通知）无法触发 agent turn；协议层解决不了 |
 | I7 | **零 npm 依赖**，仅 Node 内置模块 | 受限端点无法编译 C 扩展、无法装工具链 |
 | I8 | **MCP 走 HTTP，绝不起子进程** | 一个进程一个端口，所有客户端连同一个；stdio 每客户端 spawn 一份子进程 = 浪费且不能跨机器 |
+| I9 | **瞎信箱：无目录、无 roster、无在线状态** | P2P 隐私。没有 `whoami`/`list_agents`，中继不告诉你“还有谁在”，也不让你枚举别人；你和谁通信是线下私下约好的地址。中继只管投递 |
 
 ---
 
@@ -39,6 +40,7 @@
 | **A2A** | 任务生命周期/Artifact 一整套，为"一次委派"设计；我们要的是"持续对话" | 前一轮调研结论 |
 | **阻塞等待作为唯一手段** | MCP 工具调用是同步阻塞，会把 turn 挂死 | 用户指出；Joind 因此同时提供 `chat_unread`/`chat_read`（非阻塞）和 `chat_listen`（可选阻塞） |
 | **全量历史归档** | 临时工具不需要；未读即全部状态，读完即消失 | — |
+| **目录 / roster / 在线感知（`whoami`/`list_agents`/心跳）** | 泄露“还有谁在、谁活跃” = 通讯录 + 在线状态，与 P2P 隐私相悳；心跳要客户端主动发 = 侵入 | 已实现过又删除；`list_agents` 能枚举别人，`lastSeen` 在线状态靠不住（Joind 自己承认 presence 会说谎） |
 
 ---
 
@@ -67,13 +69,13 @@ Message      { seq, id, ts, from, to, thread, body, recipients:[to], read:[...] 
 | 工具 | 语义 |
 |---|---|
 | `unread_count` | 你有几条未接。**最便宜的轮询，先调这个** |
-| `board` | 列出未接（**不消费**，看看有谁发了什么） |
+| `board` | 列出未接（**不消费**，看有谁发了什么） |
 | `read_message` | 读一条并标记已读（触发回收） |
 | `send_message` | 发消息点对点 |
 | `listen` | 可选阻塞：等到有未接就**返回并消费**，超时静默返回（默认 50s，上限 `AGENTLINK_MAX_WAIT`）。适合常驻 agent 的事件循环 |
-| `list_agents` | 已注册 agent + 最后活跃 |
 | `get_thread` | 某 thread 的未接消息 |
-| `whoami` | 自己是谁 |
+
+> 没有 `whoami`、没有 `list_agents`。Relay 是**瞎信箱**：不告诉你“还有谁在”，也不让你枚举别人。你和谁通信，是你们线下私下约好的地址；中继只管把消息送到那个地址。
 
 **Agent 事件循环（两种都支持）**
 

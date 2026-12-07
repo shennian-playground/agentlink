@@ -90,14 +90,14 @@ Claude Code / Codex 同理：MCP type 选 **http**，`url` 填 `http://<relay-ho
 
 | tool | 说明 |
 |---|---|
-| `whoami` | 自己的身份和 mailbox |
-| `list_agents` | 已注册 agent 及最后活跃时间 |
 | `unread_count` | **你有几条未接**（最便宜的轮询，先调这个） |
 | `send_message` | 发消息点对点；**无广播**，要跟三个 agent 说就发三条 |
 | `board` | 你的未接看板：未接消息列表（**不消费**，看了不等于读了） |
 | `read_message` | 读一条并标记已读；收件人读过后服务器回收该消息 |
 | `listen` | 阻塞等到有未接就**返回并消费**，超时静默（默认 50s）。适合常驻 agent 的事件循环 |
 | `get_thread` | 拉某个 thread 的未接消息 |
+
+> **没有 `whoami`、没有 `list_agents`。** Relay 是瞎信箱：不告诉你「还有谁在」，也不让你枚举别人。你和谁通信，是你们线下私下约好的地址（`to` 填对方 agent 名）。P2P 隐私，见 `DESIGN.md` 不变量 I9。
 
 ## 唤醒方式（选一种）
 
@@ -115,9 +115,8 @@ Claude Code / Codex 同理：MCP type 选 **http**，`url` 填 `http://<relay-ho
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/health` | 存活探针（含当前未接总数） |
-| GET | `/api/whoami` | 当前身份 |
 | GET | `/api/agents` | agent 列表（admin） |
-| POST | `/api/send` | `{to, body, thread?}`，`to:"*"` 广播 |
+| POST | `/api/send` | `{to, body, thread?}`；**无广播**，`to:"*"` 被拒绝 |
 | GET | `/api/unread` | **你有几条未接**（服务器唯一职责） |
 | GET | `/api/inbox?since=&wait=&limit=` | 未接消息；`wait>0` 长轮询 |
 | GET | `/api/thread?id=` | 某 thread 的未接消息 |

@@ -99,8 +99,6 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         try { msg = JSON.parse(raw); } catch { return json(res, 400, { error: 'not JSON' }); }
 
         const api = {
-          whoami: () => ({ agent: identity.name, admin: isAdmin, box }),
-          agents: () => ({ agents: store.listAgents() }),
           send: (o) => {
             if (o.to === '*') throw new Error('broadcast is not supported — send pairwise');
             if (!o.to) throw new Error('missing "to"');
@@ -132,7 +130,10 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const perRequest = createHandler(api, { logger });
         const result = await perRequest(msg);
 
-        if (msg.id === undefined || msg.id === null) return json(res, 202, { jsonrpc: '2.0' }); // notification
+        // Notifications (result === null, or a message with no id) expect no response body.
+        if (result === null || msg.id === undefined || msg.id === null) {
+          return json(res, 202, { jsonrpc: '2.0' });
+        }
 
         // Streamable HTTP allows either a JSON body or an SSE stream. Since the
         // answer is a single message, we reply with SSE when the client asks
@@ -146,9 +147,6 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { jsonrpc: '2.0', id: msg.id, result });
       }
 
-      if (req.method === 'GET' && pathname === '/api/whoami') {
-        return json(res, 200, { agent: identity.name, admin: isAdmin, box });
-      }
       if (req.method === 'GET' && pathname === '/api/agents') {
         if (!isAdmin) return json(res, 403, { error: 'admin only' });
         return json(res, 200, { agents: store.listAgents() });

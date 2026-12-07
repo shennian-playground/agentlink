@@ -7,16 +7,6 @@ const PROTOCOL_FALLBACK = '2025-06-18';
 
 export const TOOLS = [
   {
-    name: 'whoami',
-    description: 'Return your agent identity and mailbox address on the relay.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  },
-  {
-    name: 'list_agents',
-    description: 'List agents registered on the relay (name + last seen).',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  },
-  {
     name: 'unread_count',
     description: 'How many unread messages you have. Cheap check: call this first; only open the board when it is > 0.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -94,17 +84,13 @@ function renderList(messages) {
  * `api` is the mailbox side-effect surface. Only the process that owns the
  * store implements it directly; a remote CLI does the same things over HTTP.
  *
- * @param {{whoami:()=>any, agents:()=>any, send:(o)=>Promise<any>,
+ * @param {{send:(o)=>Promise<any>,
  *          unread:()=>any, inbox:(o)=>any, message:(id)=>any,
  *          thread:(id)=>any, ack:(ids)=>any, wait:(o)=>any}} api
  */
 export function createHandler(api, { logger = () => {} } = {}) {
   async function callTool(name, args = {}) {
     switch (name) {
-      case 'whoami':
-        return textResult(JSON.stringify(api.whoami(), null, 2));
-      case 'list_agents':
-        return textResult((api.agents().agents || []).map((a) => `${a.name}\tlastSeen=${a.lastSeen ?? 'never'}`).join('\n') || 'no agents');
       case 'unread_count':
         return textResult(String(api.unread().unread));
       case 'send_message': {
@@ -163,7 +149,19 @@ export function createHandler(api, { logger = () => {} } = {}) {
         return { prompts: [] };
       case 'logging/setLevel':
         return {};
+      case 'notifications/initialized':
+      case 'notifications/cancelled':
+      case 'notifications/progress':
+      case 'notifications/message':
+      case 'notifications/resources/updated':
+      case 'notifications/resources/list_changed':
+      case 'notifications/tools/list_changed':
+      case 'notifications/prompts/list_changed':
+        // Notifications carry no id and expect no response.
+        return null;
       default:
+        // Unknown notifications are ignored; unknown requests are an error.
+        if (msg.id === undefined || msg.id === null) return null;
         throw Object.assign(new Error('method not found: ' + method), { code: -32601 });
     }
   };
