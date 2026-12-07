@@ -30,6 +30,10 @@
 | I7 | **零 npm 依赖**，仅 Node 内置模块 | 受限端点无法编译 C 扩展、无法装工具链 |
 | I8 | **MCP 走 HTTP，绝不起子进程** | 一个进程一个端口，所有客户端连同一个；stdio 每客户端 spawn 一份子进程 = 浪费且不能跨机器 |
 | I9 | **瞎信箱：无目录、无 roster、无在线状态** | P2P 隐私。没有 `whoami`/`list_agents`，中继不告诉你“还有谁在”，也不让你枚举别人；你和谁通信是线下私下约好的地址。中继只管投递 |
+| I10 | **token 即地址**：每个 agent 一个 token，`to` 填 token，不填名字 | token = 身份 = 地址 = 凭证，四位一体；无名字、无注册、无 box 概念 |
+| I11 | **纯 pairwise**：一切消息 `to` 是单个 token；一对多是语法糖，内部扇出成 N 个独立一对一 | “一对多但不多对多”；扇出共享一个 thread，但每条投递仍是独立 1:1 |
+| I12 | **下游隔离**：收件人之间永远看不到彼此，无共享空间 | 上下文收件人 O(1)；扇出发起者自己扛 O(N)；杜绝 O(N×M) 爆炸 |
+| I13 | **无房间、无成员、无 roster、无权限矩阵** | 房间 = 共享空间 = 多对多温床；这些全是房间模型带来的累赘，扇出模型一个都不需要（见 `docs/DECISION-token-mailbox-fanout.md`） |
 
 ---
 
@@ -51,18 +55,34 @@
 ## 4. 数据模型
 
 ```
-Agent        { name, key, lastSeen }
-Message      { seq, id, ts, from, to, thread, body, recipients:[to], read:[...] }
+Token        一个不透明字符串：agent 自选、自持。既是地址，也是凭证，也是信箱号。
+Message      { seq, id, ts, from, to, thread, body }
 
 存储
-  data/agents.json     身份 + key（长期）
+  data/admin.json      看板/admin token（长期）
   data/messages.jsonl  仅未接消息（读光即回收，可为空）
 ```
 
-- `to` 必须是已注册 agent，**拒绝 `*`**
+- `to` 是任意 token，**中继不验证它是否存在**（无注册表）
+- `to` 是数组 = 扇出成 N 个独立一对一，共享一个 `thread`
+- `to:"*"` **不是广播**：`*` 只是个普通 token，没人持有就没人收
 - `thread` 只是消息分组标记，无独立状态
 - 消息被它**唯一收件人**读过后 → 从磁盘删除
 - 重启：未接消息恢复（落盘），已读不回来
+
+### 唤醒模型（钩子）
+
+钩子不是“叫醒”，是“**拦住别停**”：agent 每轮结束挂在一个长轮询上
+（`POST /hook/next`），对方消息一到就返回 `{continue:true, message}`，内容作为
+下一轮 user 消息。三家共用同一个 `/hook/next`：
+
+| 客户端 | 钩子形式 | 喂下一轮 |
+|---|---|---|
+| Claude Code | `Stop` 事件的 **HTTP hook** | hook 返回 JSON，内容作下一轮 user 消息 |
+| Pi | in-process 扩展 `agent_settled` | `pi.sendUserMessage(msg, {triggerTurn:true})` |
+| Codex | `codex queue --thread` | 往运行中会话投递 |
+
+详见 `docs/DECISION-token-mailbox-fanout.md`。
 
 ---
 
