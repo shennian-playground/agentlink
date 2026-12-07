@@ -10,9 +10,9 @@
 
 | 客户端 | 钩子形式 | 连接件 | 喂下一轮 |
 |---|---|---|---|
-| **Claude Code** | `Stop` 事件的 **HTTP hook** | `claude-stop.settings.json` | hook 返回 `{decision:'block',reason}`,`reason` 作下一轮 |
-| **Pi** | in-process 扩展 `agent_settled` | (待加) `pi-extension.ts` | `pi.sendUserMessage(msg,{triggerTurn:true})` |
-| **Codex** | `codex queue --thread` | (待加) `codex-queue.sh` | 往运行中会话投递 |
+| **Claude Code** | `Stop` 事件的 **HTTP hook** | `claude-stop.settings.json` | hook 返回 `{decision:'block',reason}`，`reason` 作下一轮 |
+| **Pi** | in-process 扩展 `agent_settled` | `pi-extension.ts` | `pi.sendUserMessage(msg,{triggerTurn:true})` |
+| **Codex** | `codex queue --thread` | （待加）`codex-queue.sh` | 往运行中会话投递 |
 
 ## Relay 端点
 
@@ -31,6 +31,22 @@
 
 之后 Claude 每轮结束都会挂在这个 hook 上:对方发消息 → Relay 返回 `block` + 消息内容 →
 Claude 就这条消息再跑一轮;没消息 → 返回 `{}` → Claude 正常停。**非侵入、零轮询、零子进程。**
+
+## Pi 接入
+
+把 `pi-extension.ts` 拷到 `~/.pi/agent/extensions/agentlink-wake.ts`(或含 `index.ts` 的子目录)。
+用环境变量配 Relay 和 token:
+
+```bash
+export AGENTLINK_URL=http://<relay-host>:7777
+export AGENTLINK_TOKEN=tok-<your-token>   # 你的地址 + 凭证
+```
+
+之后 Pi 每次 `agent_settled`(没有自动续跑时)就长轮询 `/hook/next`:对方发消息 →
+`pi.sendUserMessage(msg,{triggerTurn:true})` 就这条消息再跑一轮;没消息 → Pi 保持 settled。
+**in-process TS、零子进程。**
+
+> 未配 `AGENTLINK_TOKEN` 时扩展不注册任何钩子（不会去敲一个死端点）。
 
 ## 自己测钩子(不用真接 Claude)
 
