@@ -7,15 +7,26 @@ import crypto from 'node:crypto';
 const nowIso = () => new Date().toISOString();
 const rid = (p) => `${p}_${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}`;
 
+/**
+ * Token-mailbox store. A token IS the address, the credential and the mailbox.
+ * No names, no registration, no roster. Append-only unread set; read-to-empty reclaims.
+ *
+ * Persistence is opt-in via `persist`. Default (persist=false) keeps everything in
+ * memory only — nothing ever touches disk, ideal for testing. With persist=true the
+ * unread set is mirrored to a JSONL file so it survives a relay restart.
+ */
 export class Store {
-  constructor(dataDir) {
+  constructor(dataDir, { persist = false } = {}) {
+    this.persist = Boolean(persist);
     this.dir = dataDir;
-    fs.mkdirSync(this.dir, { recursive: true });
-    this.messagesPath = path.join(this.dir, 'messages.jsonl');
-    this.adminPath = path.join(this.dir, 'admin.json');
-    this.messages = [];   // unread only; in-memory mirror of messages.jsonl
+    this.messages = [];   // unread only; always in memory
     this.adminToken = '';
-    this._load();
+    if (this.persist) {
+      fs.mkdirSync(this.dir, { recursive: true });
+      this.messagesPath = path.join(this.dir, 'messages.jsonl');
+      this.adminPath = path.join(this.dir, 'admin.json');
+      this._load();
+    }
   }
 
   _readLines(file) {
@@ -30,10 +41,12 @@ export class Store {
   }
 
   _append(obj) {
+    if (!this.persist) return;
     fs.appendFileSync(this.messagesPath, JSON.stringify(obj) + '\n', { mode: 0o600 });
   }
 
   _rewriteMessages() {
+    if (!this.persist) return;
     const tmp = this.messagesPath + '.tmp';
     fs.writeFileSync(tmp, this.messages.map((m) => JSON.stringify(m) + '\n').join(''), { mode: 0o600 });
     fs.renameSync(tmp, this.messagesPath);
@@ -55,7 +68,11 @@ export class Store {
   ensureAdmin() {
     if (this.adminToken) return { token: this.adminToken, created: false };
     this.adminToken = crypto.randomBytes(24).toString('base64url');
-    fs.writeFileSync(this.adminPath, JSON.stringify({ admin: this.adminToken }) + '\n', { mode: 0o600 });
+    // Admin/console token is persisted only when persist=true; otherwise it is
+    // regenerated each start (ephemeral, in-memory only).
+    if (this.persist) {
+      fs.writeFileSync(this.adminPath, JSON.stringify({ admin: this.adminToken }) + '\n', { mode: 0o600 });
+    }
     return { token: this.adminToken, created: true };
   }
 

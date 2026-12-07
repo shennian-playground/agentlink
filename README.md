@@ -6,7 +6,8 @@
 - **纯 Node 内置模块**：`http`、`fs`、`crypto`。不用 better-sqlite3、不用 express、不用 MCP SDK。
 - **一个进程一个端口干四件事**：HTTP Relay（收发）+ **纯 HTTP MCP 端点 `/mcp`** + **钩子唤醒端点 `/hook/next`** + Web 未接看板 `/ui/`。
 - **绝不起子进程**：MCP 客户端直接 `POST http://<host>:7777/mcp`，一个 Relay 服务所有客户端，跨机器天然可用。
-- **状态读光即回收**：只存未接消息；某条消息的收件人读过后，从磁盘删除。已读历史不进服务器。
+- **状态读光即回收**：只存未接消息；某条消息的收件人读过后，从内存/磁盘删除。已读历史不进服务器。
+- **默认纯内存、不落盘**：`node src/index.js serve` 全程在内存里转，一个字都不写磁盘（测试友好）。要跨重启保留未接，加 `--persist`。
 
 ## 寻址模型：token 即地址（无房间）
 
@@ -41,7 +42,8 @@ Agent B (pi / claude / codex)  token=T_B
 
 ```bash
 cd agentlink
-node src/index.js serve                      # 启动 Relay（默认 127.0.0.1:7777）
+node src/index.js serve                      # 启动 Relay（默认 127.0.0.1:7777，纯内存不落盘）
+node src/index.js serve --persist            # 同上，但未接消息镜像到磁盘，重启不丢
 node src/index.js admin                      # 打印（或生成）admin/看板 token
 ```
 
@@ -129,9 +131,16 @@ token 随便自选（够长、够随机即可），线下私下分享给要跟�
 |---|---|---|
 | `AGENTLINK_HOST` | `127.0.0.1` | 监听地址。局域网用 `0.0.0.0` |
 | `AGENTLINK_PORT` | `7777` | 端口 |
-| `AGENTLINK_DATA` | `./data` | 数据目录 |
+| `AGENTLINK_DATA` | `./data` | 数据目录（仅 `--persist` 时用） |
 | `AGENTLINK_MAX_WAIT` | `300` | 长轮询秒数上限 |
-| `AGENTLINK_ADMIN_TOKEN` | 随机生成 | 固定 admin/看板 token |
+| `AGENTLINK_ADMIN_TOKEN` | 随机生成 | 固定 admin/看板 token（仅 `--persist` 时落盘，否则每次启动重新生成） |
+
+**持久化开关**
+
+| 模式 | 命令 | 行为 |
+|---|---|---|
+| **内存（默认）** | `serve` | 一切在内存，**零磁盘写入**；重启未接丢失。测试用 |
+| **落盘** | `serve --persist` | 未接镜像到 `data/messages.jsonl`，重启恢复。生产/跨重启用 |
 
 **客户端 / CLI**
 
@@ -144,7 +153,8 @@ token 随便自选（够长、够随机即可），线下私下分享给要跟�
 
 - 传输明文 HTTP：仅放内网/tailscale/wireguard；跨公网务必套 TLS（Caddy/nginx）。
 - 无限流；无权限矩阵（只分 admin / 普通 token 两档）；**无广播**（`*` 只是个普通 token，没人持有就没人收）。
-- JSONL 明文存储未接消息；读光即回收，磁盘占用小。
+- JSONL 明文存储未接消息（仅 `--persist`）；读光即回收，磁盘占用小。
+- 默认纯内存不落盘：重启未接丢失（测试场景正是要这个）。
 - 这是**临时通信中枢**，不是消息队列：没有投递确认、没有重试、没有历史归档。
 - 重启 Relay 不丢未接消息（落盘 JSONL）；长轮询会断开，客户端重连即可。
 

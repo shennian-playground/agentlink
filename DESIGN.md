@@ -25,7 +25,7 @@
 | I2 | 消息 **append-only + `seq`**，永不覆盖、永不被改 | 消除一切并发写冲突 |
 | I3 | **游标式增量读取**：只读从没读过的那条到最新一条，已读永不重读 | 群聊 context 爆炸的唯一解；成本 O(自己的流) |
 | I4 | **只 pairwise，无广播、无房间、无成员概念** | 群聊是 context 污染；pairwise 的代价只是多发几个包，而包便宜、上下文贵 |
-| I5 | **未接消息落盘，读光即回收** | 虚空发送必须有效（对方离线也要留言）；临时工具不归档 |
+| I5 | **未接消息读光即回收；默认纯内存、不落盘** | 临时工具不归档；测试不留痕。要跨重启保留才用 `serve --persist`（默认内存，CLI 开关控制） |
 | I6 | 唤醒**不在协议内** | MCP 反向通道（sampling/elicitation/通知）无法触发 agent turn；协议层解决不了 |
 | I7 | **零 npm 依赖**，仅 Node 内置模块 | 受限端点无法编译 C 扩展、无法装工具链 |
 | I8 | **MCP 走 HTTP，绝不起子进程** | 一个进程一个端口，所有客户端连同一个；stdio 每客户端 spawn 一份子进程 = 浪费且不能跨机器 |
@@ -59,8 +59,8 @@ Token        一个不透明字符串：agent 自选、自持。既是地址，�
 Message      { seq, id, ts, from, to, thread, body }
 
 存储
-  data/admin.json      看板/admin token（长期）
-  data/messages.jsonl  仅未接消息（读光即回收，可为空）
+  默认：纯内存（this.messages），零磁盘写入，重启未接丢失
+  --persist：data/messages.jsonl（仅未接，读光即回收）+ data/admin.json
 ```
 
 - `to` 是任意 token，**中继不验证它是否存在**（无注册表）

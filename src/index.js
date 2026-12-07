@@ -17,6 +17,7 @@ function usage() {
   console.error(`agentlink — zero-dependency agent mailbox, pure HTTP. A token is the address.
 
   node src/index.js serve            start the relay (HTTP API + /mcp + /hook/next + web console)
+  node src/index.js serve --persist  same, but also mirror unread messages to disk (survive restart)
   node src/index.js admin            print (or generate) the admin/console token
   node src/index.js watch            long-poll and print unread messages as JSON lines
   node src/index.js unread           print how many unread messages MY token has
@@ -30,9 +31,13 @@ function usage() {
 server env:
   AGENTLINK_HOST         default 127.0.0.1 (use 0.0.0.0 for LAN)
   AGENTLINK_PORT         default 7777
-  AGENTLINK_DATA         default ./data
+  AGENTLINK_DATA         default ./data (only used with --persist)
   AGENTLINK_MAX_WAIT     default 300 (seconds, listen/inbox cap)
   AGENTLINK_ADMIN_TOKEN  optional: pin the console/admin token
+
+By default the relay keeps everything IN MEMORY ONLY — no unread message is ever
+written to disk (ideal for testing; read-to-empty reclaim applies within the process).
+Pass --persist to mirror the unread set to data/messages.jsonl so it survives a restart.
 
 client env:
   AGENTLINK_URL          default http://127.0.0.1:7777
@@ -54,24 +59,26 @@ async function main() {
   if (cmd === '-h' || cmd === '--help' || cmd === 'help') return usage();
 
   if (cmd === 'serve' || cmd === '--server') {
-    const store = new Store(DATA);
-    const { created } = store.ensureAdmin();
+    const persist = argv.includes('--persist');
+    const store = new Store(DATA, { persist });
+    store.ensureAdmin();
     if (process.env.AGENTLINK_ADMIN_TOKEN) store.adminToken = process.env.AGENTLINK_ADMIN_TOKEN;
     const host = process.env.AGENTLINK_HOST || '127.0.0.1';
     const port = Number(process.env.AGENTLINK_PORT || 7777);
     const maxWait = Number(process.env.AGENTLINK_MAX_WAIT || 300);
     const { server } = await startServer({ store, host, port, maxWait });
-    console.error('[agentlink] data dir:', DATA);
-    console.error('[agentlink] admin/console token:', store.adminToken, created ? '(generated)' : '');
+    console.error('[agentlink] storage:', persist ? `disk (${DATA}/messages.jsonl)` : 'MEMORY ONLY (no disk writes; pass --persist to persist)');
+    console.error('[agentlink] admin/console token:', store.adminToken);
     process.on('SIGINT', () => server.close(() => process.exit(0)));
     process.on('SIGTERM', () => server.close(() => process.exit(0)));
     return;
   }
 
   if (cmd === 'admin') {
-    const store = new Store(DATA);
+    const persist = argv.includes('--persist');
+    const store = new Store(DATA, { persist });
     const { token, created } = store.ensureAdmin();
-    if (created) console.error('[agentlink] generated admin token');
+    if (created) console.error(`[agentlink] generated admin token${persist ? '' : ' (ephemeral — memory only, changes each start)'}`);
     console.log(token);
     return;
   }
