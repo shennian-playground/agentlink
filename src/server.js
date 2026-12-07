@@ -79,7 +79,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       const token = (req.headers['x-agent-token'] || bearer || '').toString().trim();
       const isAdmin = store.isAdmin(token);
 
-      if ((pathname.startsWith('/api/') || pathname === '/mcp' || pathname === '/hook/next') && !token) {
+      if ((pathname.startsWith('/api/') || pathname === '/mcp' || pathname.startsWith('/hook/')) && !token) {
         return json(res, 401, { error: 'missing token' });
       }
 
@@ -96,6 +96,21 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         }
         const text = messages.map((m) => `[from ${m.from}] ${m.body}`).join('\n');
         return json(res, 200, { continue: true, waited, thread: messages[0].thread, message: text });
+      }
+
+      // ---- Claude Code `Stop` hook adapter ----
+      // Claude POSTs here when it is about to stop. We long-poll /hook/next and translate:
+      //   peer message arrived -> { decision:'block', reason } (reason becomes the next turn)
+      //   nothing arrived      -> {} (let Claude stop cleanly)
+      // This is the first concrete "hook connection piece" — thin, stateless, per-client.
+      if (req.method === 'POST' && pathname === '/hook/claude/stop') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const wait = Number(body.wait ?? 60);
+        const { messages } = await waitFor(token, { wait, limit: 5, consume: true });
+        if (!messages.length) return json(res, 200, {});
+        const reason = 'You have new agentlink message(s). Address them, then you may stop.\n' +
+          messages.map((m) => `[from ${m.from}] ${m.body}`).join('\n');
+        return json(res, 200, { decision: 'block', reason });
       }
 
       // ---- pure-HTTP MCP endpoint ----
@@ -216,8 +231,9 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
   });
   const address = server.address();
   logger(`agentlink relay listening on http://${host}:${address.port}`);
-  logger(`MCP endpoint:  http://${host}:${address.port}/mcp        (POST JSON-RPC — no subprocess)`);
-  logger(`hook wake:     http://${host}:${address.port}/hook/next   (long-poll, non-invasive wake)`);
-  logger(`web console:   http://${host}:${address.port}/ui/`);
+  logger(`MCP endpoint:    http://${host}:${address.port}/mcp             (POST JSON-RPC — no subprocess)`);
+  logger(`hook wake:       http://${host}:${address.port}/hook/next        (generic long-poll wake)`);
+  logger(`Claude Stop hook:http://${host}:${address.port}/hook/claude/stop  (Stop-hook adapter)`);
+  logger(`web console:     http://${host}:${address.port}/ui/`);
   return { server, port: address.port };
 }

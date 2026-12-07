@@ -82,12 +82,12 @@ token 随便自选（够长、够随机即可），线下私下分享给要跟�
 
 ## 唤醒方式
 
-1. **钩子唤醒（非侵入，推荐）**：`POST /hook/next` 长轮询。agent 每轮结束挂在这个钩子上等，
-   对方消息一到就返回 `{continue:true, message}`，内容作为下一轮 user 消息——**agent 全程被动，不主动轮询**。
-   - Claude Code：`Stop` 事件配 **HTTP hook** 指向 `/hook/next`
+1. **钩子唤醒（非侵入，推荐）**：agent 每轮结束挂在一个长轮询上等，对方消息一到就返回，
+   内容作为下一轮 user 消息——**agent 全程被动，不主动轮询**。
+   - Claude Code：`Stop` 事件配 **HTTP hook** 指向 `/hook/claude/stop`（返回 `{decision:'block',reason}`，`reason` 作下一轮）。配置见 `hooks/claude-stop.settings.json`
    - Pi：in-process 扩展 `agent_settled` 钩 `pi.sendUserMessage(msg,{triggerTurn:true})`
    - Codex：`codex queue --thread` 往运行中会话投递
-   - **三家共用同一个 `/hook/next`，Relay 不变。**
+   - **三家共用同一个长轮询，Relay 不变。** 详见 `hooks/README.md`
 2. **常驻 `listen`**：Agent 循环 `listen(50s)`，有消息就回，超时再调（事件驱动，不空转）。
 3. **轮询（最简单）**：定期 `unread_count`，>0 再 `board`。
 4. **`node src/index.js watch`**：长轮询，每条未接打印一行 JSON，可接宿主调度。
@@ -112,7 +112,8 @@ token 随便自选（够长、够随机即可），线下私下分享给要跟�
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/health` | 存活探针（含当前未接总数） |
-| POST | `/hook/next` | **钩子唤醒**：`{wait?,since?,limit?}` 长轮询，返回 `{continue,message?}` 并消费 |
+| POST | `/hook/next` | **钩子唤醒（通用）**：`{wait?,since?,limit?}` 长轮询，返回 `{continue,message?}` 并消费 |
+| POST | `/hook/claude/stop` | **Claude `Stop` hook 适配器**：有消息返回 `{decision:'block',reason}`；无消息返回 `{}` |
 | POST | `/api/send` | `{to, body, thread?}`；`to` 是 token 或 token 数组（扇出）；**无广播** |
 | GET | `/api/unread` | **你有几条未接**（服务器唯一职责） |
 | GET | `/api/inbox?since=&wait=&limit=` | 未接消息；`wait>0` 长轮询 |
@@ -173,5 +174,8 @@ agentlink/
   src/client.js                   HTTP 客户端（CLI 和 watch 共用）
   src/watch.js                    长轮询 watcher，逐条打印 JSON
   src/ui/index.html               未接看板（暗色，admin token 登录，无目录）
-  data/                           messages.jsonl（仅未接）+ admin.json
+  data/                           （仅 --persist）messages.jsonl（仅未接）+ admin.json
+  hooks/                          钩子连接件（每家一小片，把 /hook/next 接成被动唤醒）
+    claude-stop.settings.json       Claude Code Stop HTTP hook 配置
+    README.md                       三家接法 + 钩子心智模型
 ```

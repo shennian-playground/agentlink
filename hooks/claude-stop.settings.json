@@ -1,0 +1,20 @@
+{
+  "_comment": "agentlink -> Claude Code connection piece. Non-invasive passive wake: when Claude is about to stop, this Stop hook long-polls the relay's /hook/claude/stop. If a peer message is waiting, the relay returns {decision:'block', reason} and the reason becomes Claude's next turn — Claude never busy-polls, it is driven by incoming messages. Drop the Stop block into your ~/.claude/settings.json. Set your token in the Authorization header (it is your address AND credential). Remove the _comment key before use.",
+
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://<relay-host>:7777/hook/claude/stop",
+            "headers": {
+              "Authorization": "Bearer tok-<your-token>"
+            },
+            "timeout": 300
+          }
+        ]
+      }
+    ]
+  }
+}
