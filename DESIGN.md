@@ -1,5 +1,9 @@
 # agentlink 设计决策（定性文档）
 
+> ⚠️ **寻址模型变更（2026-12-07）**：本文的「名字 + box + 注册 + `send(to:名字)`」模型已被推翻。
+> 新模型 = **无房间 · token 信箱 + 扇出 · 钩子唤醒**，见 [`docs/DECISION-token-mailbox-fanout.md`](docs/DECISION-token-mailbox-fanout.md)。
+> 本文的不变量（I1–I9）与否决清单仍然有效，但 I10–I13（token 寻址、纯 pairwise、下游隔离、无房间）以新决策文档为准。
+>
 > 状态：已定稿。本文是不变量与否决清单，不是讨论稿。
 > 任何新功能必须先过「§3 否决清单」和「§2 不变量」。
 
