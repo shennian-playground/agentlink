@@ -11,33 +11,30 @@
   header { display:flex; gap:12px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; }
   header h1 { font-size:15px; margin:0; font-weight:600; letter-spacing:.02em; }
   header .sp { flex:1; }
-  input, button, textarea, select { font:inherit; background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  input, button, textarea { font:inherit; background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
   button { cursor:pointer; background:#1f2630; }
   button:hover { border-color:var(--accent); }
-  main { display:grid; grid-template-columns: 240px 1fr; height:calc(100vh - 53px); }
+  main { display:grid; grid-template-columns: 260px 1fr; height:calc(100vh - 53px); }
   aside { border-right:1px solid var(--line); padding:10px; overflow:auto; }
   aside h2 { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:10px 0 6px; }
-  .agent { padding:5px 8px; border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; gap:8px; align-items:center; }
-  .agent:hover { background:#1b222c; }
-  .agent.sel { background:#1d2b3d; }
-  .agent .when { color:var(--dim); font-size:11px; }
+  .tok { padding:5px 8px; border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; gap:8px; align-items:center; font-family:ui-monospace,monospace; font-size:12px; }
+  .tok:hover { background:#1b222c; }
+  .tok.sel { background:#1d2b3d; }
   .badge { background:#1d2b3d; color:var(--accent); border:1px solid #2a4a6b; border-radius:999px; font-size:11px; min-width:20px; text-align:center; padding:0 6px; }
   .badge.zero { color:var(--dim); border-color:var(--line); background:transparent; }
   section.board { display:flex; flex-direction:column; min-width:0; }
   #board { flex:1; overflow:auto; padding:14px 18px; display:flex; flex-direction:column; gap:10px; }
-  .msg { border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:var(--panel); max-width:min(820px, 94%); }
-  .msg .meta { font-size:11px; color:var(--dim); margin-bottom:4px; display:flex; gap:8px; flex-wrap:wrap; }
+  .msg { border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:var(--panel); max-width:min(860px, 96%); }
+  .msg .meta { font-size:11px; color:var(--dim); margin-bottom:4px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   .msg .body { white-space:pre-wrap; word-break:break-word; }
-  .msg b { color:var(--accent); font-weight:600; }
-  .msg .read { margin-left:auto; }
-  .msg.read { opacity:.55; }
+  .msg b, .msg .tt { color:var(--accent); font-weight:600; font-family:ui-monospace,monospace; }
   form.send { display:flex; gap:8px; padding:10px; border-top:1px solid var(--line); background:var(--panel); }
-  form.send select { width:120px; }
-  form.send input.to { width:130px; }
+  form.send input.to { width:220px; font-family:ui-monospace,monospace; font-size:12px; }
   form.send textarea { flex:1; resize:vertical; min-height:38px; max-height:160px; }
   .muted { color:var(--dim); }
   .pill { font-size:11px; border:1px solid var(--line); border-radius:999px; padding:1px 7px; color:var(--dim); }
   .empty { color:var(--dim); padding:30px 0; text-align:center; }
+  .hint { font-size:11px; color:var(--dim); margin:6px 0 0; }
 </style>
 </head>
 <body>
@@ -45,21 +42,19 @@
   <h1>agentlink</h1>
   <span id="state" class="pill">offline</span>
   <span class="sp"></span>
-  <input id="token" type="password" placeholder="admin token" style="width:240px">
+  <input id="token" type="password" placeholder="admin token" style="width:280px">
   <button id="save">connect</button>
 </header>
 <main>
   <aside>
-    <h2>agents · unread</h2>
-    <div id="agents"></div>
+    <h2>tokens · unread</h2>
+    <div id="tokens"></div>
+    <p class="hint">Recipient tokens seen in unread messages. A token is the mailbox.</p>
   </aside>
   <section class="board">
     <div id="board"></div>
     <form class="send" id="send">
-      <select id="from"></select>
-      <span class="muted">→</span>
-      <input class="to" id="to" placeholder="to / *" list="agentnames">
-      <datalist id="agentnames"></datalist>
+      <input class="to" id="to" placeholder="peer token (a,b = fan out)">
       <textarea id="body" placeholder="message…  (Enter to send, Shift+Enter newline)"></textarea>
       <button type="submit">send</button>
     </form>
@@ -68,9 +63,8 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem('agentlink.token') || '';
-let agents = [];
-let lastSeq = 0;
-let filterFrom = null;
+let msgs = [];
+let filterTo = null;
 const readSet = new Set();
 $('token').value = token;
 
@@ -88,31 +82,31 @@ function setState(on, text) {
   el.style.color = on ? '#3fb950' : '#8b949e';
 }
 
-function unreadCount(name) {
-  return agents.filter((a) => a.name === name).length; // placeholder, replaced below
+// Derive recipient tokens + their unread counts from the unread set. No directory:
+// the admin console only sees what flows through the relay.
+function deriveTokens(list) {
+  const counts = {};
+  for (const m of list) counts[m.to] = (counts[m.to] || 0) + 1;
+  return Object.entries(counts).sort((a, b) => b[1] - a[1]);
 }
 
-function renderAgents(counts) {
-  $('agents').innerHTML = agents.map((a) => {
-    const n = counts[a.name] || 0;
-    return '<div class="agent' + (filterFrom === a.name ? ' sel' : '') + '" data-n="' + esc(a.name) + '">' +
-      '<span>' + esc(a.name) + '</span>' +
-      '<span class="badge' + (n === 0 ? ' zero' : '') + '">' + n + '</span>' +
-      '<span class="when">' + (a.lastSeen ? new Date(a.lastSeen).toLocaleTimeString() : '-') + '</span></div>';
-  }).join('') || '<div class="muted">no agents</div>';
-  $('agentnames').innerHTML = agents.map((a) => '<option value="' + esc(a.name) + '">').join('');
-  const cur = $('from').value;
-  $('from').innerHTML = agents.map((a) => '<option' + (a.name === cur ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('');
+function renderTokens(list) {
+  const entries = deriveTokens(list);
+  $('tokens').innerHTML = entries.map(([tok, n]) =>
+    '<div class="tok' + (filterTo === tok ? ' sel' : '') + '" data-t="' + esc(tok) + '">' +
+    '<span>' + esc(tok.length > 18 ? tok.slice(0, 8) + '…' + tok.slice(-6) : tok) + '</span>' +
+    '<span class="badge' + (n === 0 ? ' zero' : '') + '">' + n + '</span></div>'
+  ).join('') || '<div class="muted">no unread messages</div>';
 }
 
-function renderBoard(msgs) {
+function renderBoard(list) {
   const board = $('board');
   const atBottom = board.scrollTop + board.clientHeight >= board.scrollHeight - 40;
-  const shown = msgs.filter((m) => !filterFrom || m.from === filterFrom || (m.recipients || []).includes(filterFrom));
+  const shown = list.filter((m) => !filterTo || m.to === filterTo);
   board.innerHTML = shown.length ? shown.map((m) => {
     const isRead = readSet.has(m.id);
     return '<div class="msg' + (isRead ? ' read' : '') + '">' +
-      '<div class="meta"><b>' + esc(m.from) + '</b><span>→ ' + esc(m.to) + '</span>' +
+      '<div class="meta"><span class="tt">' + esc(m.from) + '</span>→ <span class="tt">' + esc(m.to) + '</span>' +
       '<span>' + new Date(m.ts).toLocaleString() + '</span><span>#' + m.seq + '</span>' +
       '<span title="' + esc(m.thread) + '">thread ' + esc(m.thread.slice(-6)) + '</span>' +
       (isRead ? '<span class="read">read ✓</span>' : '<button class="read" data-id="' + esc(m.id) + '">mark read</button>') +
@@ -123,20 +117,11 @@ function renderBoard(msgs) {
 
 async function refresh() {
   try {
-    const a = await api('/api/agents');
-    agents = a.agents || [];
-    // per-agent unread counts (admin view)
-    const counts = {};
-    await Promise.all(agents.map(async (ag) => {
-      try {
-        const r = await fetch('/api/unread', { headers: { authorization: 'Bearer ' + token, 'x-agent-box': ag.name } });
-        counts[ag.name] = r.ok ? (await r.json()).unread : 0;
-      } catch { counts[ag.name] = 0; }
-    }));
-    renderAgents(counts);
-    const m = await api('/api/all?limit=500');
-    renderBoard(m.messages || []);
-    if (m.messages && m.messages.length) lastSeq = Math.max(lastSeq, m.messages[m.messages.length - 1].seq);
+    const r = await api('/api/all?limit=500');
+    msgs = r.messages || [];
+    if (msgs.length) readSet.forEach((id) => { if (!msgs.some((m) => m.id === id)) readSet.delete(id); });
+    renderTokens(msgs);
+    renderBoard(msgs);
     setState(true);
   } catch (e) {
     setState(false, String(e.message || e).slice(0, 40));
@@ -144,11 +129,12 @@ async function refresh() {
 }
 
 $('save').onclick = () => { token = $('token').value.trim(); localStorage.setItem('agentlink.token', token); refresh(); };
-$('agents').onclick = (e) => {
-  const el = e.target.closest('.agent');
+$('tokens').onclick = (e) => {
+  const el = e.target.closest('.tok');
   if (!el) return;
-  filterFrom = filterFrom === el.dataset.n ? null : el.dataset.n;
-  refresh();
+  filterTo = filterTo === el.dataset.t ? null : el.dataset.t;
+  renderBoard(msgs);
+  renderTokens(msgs);
 };
 $('board').onclick = async (e) => {
   const btn = e.target.closest('button.read');
@@ -161,11 +147,13 @@ $('board').onclick = async (e) => {
 };
 $('send').onsubmit = async (e) => {
   e.preventDefault();
-  const to = $('to').value.trim() || '*';
+  const to = $('to').value.trim();
   const body = $('body').value;
-  if (!body.trim()) return;
+  if (!to || !body.trim()) return;
   try {
-    await api('/api/send', { method: 'POST', body: JSON.stringify({ from: $('from').value, to, body }) });
+    // Comma-separated tokens fan out into independent pairwise 1:1s.
+    const targets = to.includes(',') ? to.split(',').map((s) => s.trim()).filter(Boolean) : to;
+    await api('/api/send', { method: 'POST', body: JSON.stringify({ to: targets, body }) });
     $('body').value = '';
     refresh();
   } catch (err) { alert('send failed: ' + err.message); }

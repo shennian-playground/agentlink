@@ -1,17 +1,16 @@
-// Minimal HTTP client for the agentlink server. Used by the CLI and the watcher.
+// Minimal HTTP client for the agentlink relay. Used by the CLI and the watcher.
 // The MCP protocol is served over HTTP POST /mcp by the same server; see
 // src/mcp-protocol.js for the JSON-RPC handler.
+// Addressing: a token IS the address and the credential. No names, no boxes.
 export class Client {
-  constructor({ url, key, box }) {
+  constructor({ url, token, admin }) {
     this.url = String(url || 'http://127.0.0.1:7777').replace(/\/+$/, '');
-    this.key = key || '';
-    this.box = box || '';
+    this.token = token || admin || '';
   }
 
   _headers() {
     const h = { 'content-type': 'application/json', accept: 'application/json' };
-    if (this.key) h.authorization = 'Bearer ' + this.key;
-    if (this.box) h['x-agent-box'] = this.box;
+    if (this.token) h.authorization = 'Bearer ' + this.token;
     return h;
   }
 
@@ -41,7 +40,7 @@ export class Client {
   }
 
   health() { return this._req('GET', '/health'); }
-  agents() { return this._req('GET', '/api/agents'); }
+  // `to` is a peer token, or an array of peer tokens to fan out into independent 1:1s.
   send({ to, body, thread }) { return this._req('POST', '/api/send', { body: { to, body, thread } }); }
   unread() { return this._req('GET', '/api/unread'); }
   inbox({ since = 0, wait = 0, limit = 100 } = {}) {
@@ -51,14 +50,17 @@ export class Client {
   message(id) { return this._req('GET', '/api/message?id=' + encodeURIComponent(id)); }
   thread(id) { return this._req('GET', '/api/thread?id=' + encodeURIComponent(id)); }
   ack(ids) { return this._req('POST', '/api/ack', { body: { ids } }); }
+  // Hook wake: long-poll; blocks until a peer message lands in this token's mailbox.
+  next({ wait = 60, since = 0, limit = 1 } = {}) {
+    return this._req('POST', '/hook/next', { body: { wait, since, limit }, timeoutMs: (wait + 20) * 1000 });
+  }
 }
 
 export function loadClientConfig(env = process.env) {
-  const box = env.AGENTLINK_BOX || '';
   return {
     url: env.AGENTLINK_URL || 'http://127.0.0.1:7777',
-    key: env.AGENTLINK_KEY || '',
-    box,
+    token: env.AGENTLINK_TOKEN || env.AGENTLINK_ADMIN_TOKEN || '',
+    admin: env.AGENTLINK_ADMIN_TOKEN || '',
     maxWait: Number(env.AGENTLINK_MAX_WAIT || 300),
   };
 }

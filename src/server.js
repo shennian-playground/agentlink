@@ -1,6 +1,6 @@
-// Central relay: HTTP JSON API + pure-HTTP MCP endpoint + web console.
-// No dependencies. There is exactly one process and one port; MCP clients
-// talk to it over HTTP POST /mcp — no subprocess is ever spawned.
+// Central relay. A token IS the address, the credential and the mailbox.
+// Pure HTTP: JSON API + MCP endpoint (/mcp) + hook wake endpoint (/hook/next) + web console.
+// No subprocess is ever spawned; MCP clients POST JSON-RPC to /mcp.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,13 +10,9 @@ import { createHandler } from './mcp-protocol.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiDir = path.join(here, 'ui');
 
-const json = (res, status, obj, extraHeaders = {}) => {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    ...extraHeaders,
-  });
-  res.end(typeof obj === 'string' ? obj : JSON.stringify(obj));
+const json = (res, status, obj) => {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(obj));
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -27,11 +23,7 @@ function readBody(req, limitBytes = 4 * 1024 * 1024) {
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > limitBytes) {
-        reject(new Error('body too large'));
-        req.destroy();
-        return;
-      }
+      if (size > limitBytes) { reject(new Error('body too large')); req.destroy(); return; }
       chunks.push(chunk);
     });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
@@ -52,19 +44,22 @@ function serveStatic(res, pathname) {
 }
 
 export async function startServer({ store, host = '127.0.0.1', port = 7777, maxWait = 300, logger = console.error } = {}) {
-  async function waitForMessages(box, { since = 0, wait = 0, limit = 10 }) {
-    const deadline = Date.now() + Math.min(Math.max(0, wait), maxWait) * 1000;
+  // Block until a message arrives for `token`; returns the messages and consumes them
+  // when consume=true (used by the hook wake and by listen).
+  async function waitFor(token, { since = 0, wait = 0, limit = 10, consume = false }) {
+    const started = Date.now();
+    const deadline = started + Math.min(Math.max(0, wait), maxWait) * 1000;
     for (;;) {
-      const messages = store.inbox(box, { since, limit });
-      if (messages.length > 0) return { messages, waited: Math.round((Date.now() - (deadline - wait * 1000)) / 1000) };
+      const messages = store.inbox(token, { since, limit });
+      if (messages.length > 0) {
+        if (consume) store.ack(token, messages.map((m) => m.id));
+        return { messages, waited: Math.round((Date.now() - started) / 1000) };
+      }
       const left = deadline - Date.now();
-      if (left <= 0) return { messages: [], waited: Math.round(wait) };
+      if (left <= 0) return { messages: [], waited: Math.round((Date.now() - started) / 1000) };
       await sleep(Math.min(200, left));
     }
   }
-
-  // The MCP handler, bound to a mailbox by the caller's identity.
-  const handle = createHandler(null, { logger });
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -79,17 +74,29 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { ok: true, uptime: process.uptime(), unread: store.messages.length });
       }
 
-      // ---- auth ----
-      const auth = req.headers.authorization || '';
-      const token = auth.startsWith('Bearer ') ? auth.slice(7) : (req.headers['x-api-key'] || '');
-      const identity = store.resolveToken(token);
+      // The caller's token: its mailbox address and its credential, one and the same.
+      const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const token = (req.headers['x-agent-token'] || bearer || '').toString().trim();
+      const isAdmin = store.isAdmin(token);
 
-      if (pathname.startsWith('/api/') || pathname === '/mcp') {
-        if (!identity) return json(res, 401, { error: 'invalid or missing API key' });
+      if ((pathname.startsWith('/api/') || pathname === '/mcp' || pathname === '/hook/next') && !token) {
+        return json(res, 401, { error: 'missing token' });
       }
-      const isAdmin = identity?.admin === true;
-      const box = (req.headers['x-agent-box'] || identity?.name || '').toString().trim() || identity?.name;
-      if (identity && !isAdmin) store.touch(identity.name);
+
+      // ---- hook wake: block until a peer message lands in this token's mailbox ----
+      if (req.method === 'POST' && pathname === '/hook/next') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const wait = Number(body.wait ?? url.searchParams.get('wait') ?? 60);
+        const since = Number(body.since ?? 0);
+        const limit = Math.min(Number(body.limit ?? 1), 50);
+        const { messages, waited } = await waitFor(token, { since, wait, limit, consume: true });
+        if (!messages.length) {
+          // continue:false lets the hook let the agent truly stop.
+          return json(res, 200, { continue: false, waited });
+        }
+        const text = messages.map((m) => `[from ${m.from}] ${m.body}`).join('\n');
+        return json(res, 200, { continue: true, waited, thread: messages[0].thread, message: text });
+      }
 
       // ---- pure-HTTP MCP endpoint ----
       if (pathname === '/mcp') {
@@ -100,74 +107,62 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
 
         const api = {
           send: (o) => {
-            if (o.to === '*') throw new Error('broadcast is not supported — send pairwise');
-            if (!o.to) throw new Error('missing "to"');
-            if (!store.agents.has(o.to) && o.to !== 'admin') throw new Error(`unknown agent "${o.to}"`);
-            const m = store.addMessage({ from: identity.name, to: o.to, body: o.body, thread: o.thread });
-            return m;
+            if (!o.to) throw new Error('missing "to" (a peer token, or an array of peer tokens to fan out)');
+            const msgs = store.fanout({ from: token, to: o.to, body: o.body, thread: o.thread });
+            const first = msgs[0];
+            return { seq: first.seq, id: first.id, thread: first.thread, to: msgs.map((m) => m.to), count: msgs.length };
           },
-          unread: () => ({ box, unread: isAdmin ? store.messages.length : store.unreadCount(box) }),
-          inbox: ({ since = 0, wait = 0, limit = 20 }) => ({
-            box,
-            messages: isAdmin ? store.all({ limit: Math.min(limit, 1000) }) : store.inbox(box, { since, limit }),
-          }),
+          unread: () => ({ unread: isAdmin ? store.messages.length : store.unreadCount(token) }),
+          inbox: ({ since = 0, wait = 0, limit = 20 }) => (
+            isAdmin
+              ? { messages: store.all({ limit: Math.min(limit, 1000) }) }
+              : waitFor(token, { since, wait, limit })
+          ),
           message: (id) => {
             const m = store.getMessage(id);
             if (!m) throw new Error('message not found or already reclaimed');
-            if (!isAdmin && !m.recipients.includes(box)) throw new Error('not a recipient');
+            if (!isAdmin && m.to !== token) throw new Error('not a recipient');
             return m;
           },
-          thread: (id) => ({ thread: id, messages: store.thread(id).filter((m) => isAdmin || m.recipients.includes(box)) }),
-          ack: (ids) => ({ acked: store.ack(isAdmin ? 'admin' : box, ids) }),
+          thread: (id) => ({
+            messages: store.thread(id).filter((m) => isAdmin || m.to === token),
+          }),
+          ack: (ids) => ({ acked: store.ack(token, ids) }),
           wait: async ({ timeout_seconds = 50, limit = 10 }) => {
             if (isAdmin) return { messages: [], waited: Number(timeout_seconds) };
-            const { messages } = await waitForMessages(box, { wait: timeout_seconds, limit });
-            if (messages.length) store.ack(box, messages.map((m) => m.id)); // listen consumes
-            return { messages, waited: timeout_seconds };
+            const { messages, waited } = await waitFor(token, { wait: timeout_seconds, limit, consume: true });
+            return { messages, waited };
           },
         };
 
         const perRequest = createHandler(api, { logger });
-        const result = await perRequest(msg);
-
-        // Notifications (result === null, or a message with no id) expect no response body.
-        if (result === null || msg.id === undefined || msg.id === null) {
-          return json(res, 202, { jsonrpc: '2.0' });
-        }
-
-        // Streamable HTTP allows either a JSON body or an SSE stream. Since the
-        // answer is a single message, we reply with SSE when the client asks
-        // for it, and with plain JSON otherwise.
+        // handle() returns a full JSON-RPC response object, or null for a pure notification.
+        const response = await perRequest(msg);
+        if (response === null) return json(res, 202, { jsonrpc: '2.0' });
         const accept = String(req.headers.accept || '');
         if (accept.includes('text/event-stream')) {
           res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
-          res.end('event: message\ndata: ' + JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\n\n');
+          res.end('event: message\ndata: ' + JSON.stringify(response) + '\n\n');
           return;
         }
-        return json(res, 200, { jsonrpc: '2.0', id: msg.id, result });
-      }
-
-      if (req.method === 'GET' && pathname === '/api/agents') {
-        if (!isAdmin) return json(res, 403, { error: 'admin only' });
-        return json(res, 200, { agents: store.listAgents() });
+        return json(res, 200, response);
       }
 
       if (req.method === 'POST' && pathname === '/api/send') {
         const body = JSON.parse(await readBody(req) || '{}');
-        const to = String(body.to || '').trim();
+        const to = body.to;
         const text = String(body.body ?? '');
-        if (to === '*') return json(res, 400, { error: 'broadcast is not supported — send pairwise' });
-        if (!to) return json(res, 400, { error: 'missing "to"' });
+        const targets = Array.isArray(to) ? to : (to ? [String(to)] : []);
+        if (!targets.length) return json(res, 400, { error: 'missing "to" (a peer token or an array)' });
         if (!text) return json(res, 400, { error: 'missing "body"' });
-        if (!store.agents.has(to) && to !== 'admin') return json(res, 400, { error: `unknown agent "${to}"` });
-        const from = isAdmin ? String(body.from || 'admin').trim() : identity.name;
-        const msg = store.addMessage({ from, to, body: text, thread: body.thread ? String(body.thread) : undefined });
-        return json(res, 200, { seq: msg.seq, id: msg.id, thread: msg.thread, to: msg.to });
+        const from = isAdmin ? String(body.from || 'admin') : token;
+        const msgs = store.fanout({ from, to: targets, body: text, thread: body.thread ? String(body.thread) : undefined });
+        return json(res, 200, { thread: msgs[0].thread, to: msgs.map((m) => m.to), count: msgs.length });
       }
 
       if (req.method === 'GET' && pathname === '/api/unread') {
         if (isAdmin) return json(res, 403, { error: 'admin has no mailbox; use /api/all' });
-        return json(res, 200, { box, unread: store.unreadCount(box) });
+        return json(res, 200, { unread: store.unreadCount(token) });
       }
 
       if (req.method === 'GET' && pathname === '/api/inbox') {
@@ -175,8 +170,8 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const since = Number(url.searchParams.get('since') || 0);
         const wait = Number(url.searchParams.get('wait') || 0);
         const limit = Math.min(Number(url.searchParams.get('limit') || 100), 500);
-        const { messages } = await waitForMessages(box, { since, wait, limit });
-        return json(res, 200, { box, messages });
+        const { messages } = await waitFor(token, { since, wait, limit });
+        return json(res, 200, { messages });
       }
 
       if (req.method === 'GET' && pathname === '/api/all') {
@@ -187,25 +182,24 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
 
       if (req.method === 'GET' && pathname === '/api/message') {
         const id = url.searchParams.get('id');
-        const msg = id ? store.getMessage(id) : null;
-        if (!msg) return json(res, 404, { error: 'message not found or already reclaimed' });
-        if (!isAdmin && !msg.recipients.includes(box)) return json(res, 403, { error: 'not a recipient' });
-        return json(res, 200, msg);
+        const m = id ? store.getMessage(id) : null;
+        if (!m) return json(res, 404, { error: 'message not found or already reclaimed' });
+        if (!isAdmin && m.to !== token) return json(res, 403, { error: 'not a recipient' });
+        return json(res, 200, m);
       }
 
       if (req.method === 'GET' && pathname === '/api/thread') {
         const id = url.searchParams.get('id');
         if (!id) return json(res, 400, { error: 'missing id' });
         const msgs = store.thread(id);
-        if (!isAdmin && !msgs.some((m) => m.recipients.includes(box))) return json(res, 403, { error: 'not a recipient' });
+        if (!isAdmin && !msgs.some((m) => m.to === token)) return json(res, 403, { error: 'not a recipient' });
         return json(res, 200, { thread: msgs.length ? msgs[0].thread : String(id), messages: msgs });
       }
 
       if (req.method === 'POST' && pathname === '/api/ack') {
         const body = JSON.parse(await readBody(req) || '{}');
         const ids = Array.isArray(body.ids) ? body.ids : [];
-        const n = store.ack(isAdmin ? 'admin' : box, ids);
-        return json(res, 200, { acked: n });
+        return json(res, 200, { acked: store.ack(isAdmin ? 'admin' : token, ids) });
       }
 
       return json(res, 404, { error: 'not found' });
@@ -222,7 +216,8 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
   });
   const address = server.address();
   logger(`agentlink relay listening on http://${host}:${address.port}`);
-  logger(`MCP endpoint: http://${host}:${address.port}/mcp  (POST JSON-RPC — no subprocess)`);
-  logger(`web console: http://${host}:${address.port}/ui/`);
+  logger(`MCP endpoint:  http://${host}:${address.port}/mcp        (POST JSON-RPC — no subprocess)`);
+  logger(`hook wake:     http://${host}:${address.port}/hook/next   (long-poll, non-invasive wake)`);
+  logger(`web console:   http://${host}:${address.port}/ui/`);
   return { server, port: address.port };
 }

@@ -1,25 +1,35 @@
-// MCP protocol handler. Transport-agnostic: it receives one JSON-RPC message
-// and returns the result object. The HTTP transport is the only supported
-// transport (see src/server.js POST /mcp); no stdio, no subprocess.
-import { formatMessage } from './client.js';
+// Transport-agnostic JSON-RPC 2.0 handler for the agentlink MCP surface.
+// The Relay constructs a fresh handler per request with a store-backed api object;
+// this lets the same protocol logic run over any transport (pure HTTP /mcp, tests).
+//
+// No subprocess, no stdio, no transport assumptions. Pure function of a JSON-RPC message
+// to a JSON-RPC result. A pure notification (result === null, or a message with no id)
+// gets no response body.
+//
+// Addressing: each agent has ONE token. It is its address, its credential and its mailbox.
+// `to` is a peer token (or an array of peer tokens -> fanout into independent 1:1s).
 
-const PROTOCOL_FALLBACK = '2025-06-18';
-
-export const TOOLS = [
+const TOOLS = [
   {
     name: 'unread_count',
-    description: 'How many unread messages you have. Cheap check: call this first; only open the board when it is > 0.',
+    description: 'How many unread messages are waiting in MY mailbox. Returns a count only — the server\'s sole job. Decide yourself whether to look.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'send_message',
-    description: 'Send a message to another agent, one-to-one. There is no broadcast: to talk to three agents, send three messages.',
+    description: 'Send a message to ONE peer token, or fan out to MANY peer tokens (each gets its own independent 1:1; recipients never see each other). `to` is a peer token string, or an array of peer tokens. `thread` is optional to group messages. No broadcast: every message is pairwise. The server does not validate that a token exists — arrange peer tokens out-of-band.',
     inputSchema: {
       type: 'object',
       properties: {
-        to: { type: 'string', description: 'Recipient agent name.' },
-        body: { type: 'string', description: 'Message text.' },
-        thread: { type: 'string', description: 'Optional thread id (from a previous message) to keep the conversation together.' },
+        to: {
+          description: 'Recipient token (string) or recipient tokens (array). An array fans out into independent pairwise 1:1s.',
+          oneOf: [
+            { type: 'string' },
+            { type: 'array', items: { type: 'string' } },
+          ],
+        },
+        body: { type: 'string', description: 'Message body. Use plain text; the recipient is another agent, not a human.' },
+        thread: { type: 'string', description: 'Optional conversation id to group messages. A new one is generated if omitted. A fanout shares one thread.' },
       },
       required: ['to', 'body'],
       additionalProperties: false,
@@ -27,142 +37,174 @@ export const TOOLS = [
   },
   {
     name: 'board',
-    description: 'Your board: unread messages (sender, time, thread, body). Opening the board does NOT consume; call read_message to consume one.',
+    description: 'Peek the unread messages in MY mailbox WITHOUT consuming them (does not mark read). Use to decide whether to engage; call read_message to consume.',
     inputSchema: {
       type: 'object',
       properties: {
-        since: { type: 'number', description: 'Only messages with seq greater than this.' },
-        limit: { type: 'number', description: 'Max messages (default 20).' },
+        since: { type: 'number', description: 'Optional seq lower bound. Returns messages with seq > since.' },
+        limit: { type: 'number', description: 'Max messages to return.' },
       },
       additionalProperties: false,
     },
   },
   {
     name: 'read_message',
-    description: 'Read one message by id and mark it read for you. The server reclaims it once its recipient has read it.',
+    description: 'Read ONE message by id and mark it read (consumes it, reclaims storage). Use board first to see unread without consuming.',
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string', description: 'Message id, e.g. msg_xxx.' } },
+      properties: { id: { type: 'string', description: 'Message id from board or inbox.' } },
       required: ['id'],
       additionalProperties: false,
     },
   },
   {
     name: 'listen',
-    description: 'Block until an unread message arrives for you, then return it and consume it. Times out quietly (that is normal — just call it again). For long-lived agents; use unread_count + read_message if you never want to block.',
+    description: 'Block until a new message arrives in MY mailbox, or a timeout (default 50s). Returns whatever arrived (consumes it). Use to wait for a peer\'s next turn.',
     inputSchema: {
       type: 'object',
       properties: {
-        timeout_seconds: { type: 'number', description: 'How long to wait (default 50, capped by the server AGENTLINK_MAX_WAIT).' },
-        limit: { type: 'number', description: 'Max messages to return at once (default 10).' },
+        timeout_seconds: { type: 'number', description: 'How long to block waiting for a message (default 50s).' },
+        limit: { type: 'number', description: 'Max messages to return if several arrive.' },
       },
       additionalProperties: false,
     },
   },
   {
     name: 'get_thread',
-    description: 'Fetch the unread messages of a thread, oldest first. Accepts a thread id, or any message id inside the thread.',
+    description: 'Get the full message thread by thread id or any message id (the messages addressed to me).',
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string', description: 'Thread id or message id.' } },
+      properties: { id: { type: 'string', description: 'Thread id or any message id in the thread.' } },
       required: ['id'],
       additionalProperties: false,
     },
   },
 ];
 
-function textResult(text) {
-  return { content: [{ type: 'text', text }] };
-}
+const TOOL_NAMES = TOOLS.map((t) => t.name);
 
-function renderList(messages) {
-  if (!messages.length) return 'No unread messages.';
-  return messages.map(formatMessage).join('\n\n');
-}
+export const listTools = () => TOOLS;
+export const hasTool = (name) => TOOL_NAMES.includes(name);
 
-/**
- * `api` is the mailbox side-effect surface. Only the process that owns the
- * store implements it directly; a remote CLI does the same things over HTTP.
- *
- * @param {{send:(o)=>Promise<any>,
- *          unread:()=>any, inbox:(o)=>any, message:(id)=>any,
- *          thread:(id)=>any, ack:(ids)=>any, wait:(o)=>any}} api
- */
-export function createHandler(api, { logger = () => {} } = {}) {
-  async function callTool(name, args = {}) {
-    switch (name) {
-      case 'unread_count':
-        return textResult(String(api.unread().unread));
-      case 'send_message': {
-        const msg = await api.send({ to: args.to, body: args.body, thread: args.thread });
-        return textResult(`sent #${msg.seq} id=${msg.id} thread=${msg.thread} to=${msg.to}`);
-      }
-      case 'board': {
-        const { messages } = api.inbox({ since: Number(args.since ?? 0), wait: 0, limit: Number(args.limit ?? 20) });
-        return textResult(renderList(messages));
-      }
-      case 'listen': {
-        const res = await api.wait({ timeout_seconds: Number(args.timeout_seconds ?? 50), limit: Number(args.limit ?? 10) });
-        if (!res.messages || res.messages.length === 0) {
-          return textResult(`(no new messages within ${res.waited}s)`);
+const err = (code, message, id, extra = {}) => ({ jsonrpc: '2.0', id, error: { code, message, ...extra } });
+
+export function createHandler(api, _opts = {}) {
+  const methods = {
+    async initialize(params) {
+      return {
+        protocolVersion: params?.protocolVersion || '2025-06-18',
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.3.0' },
+        instructions:
+          'agentlink is a blind token mailbox. You have ONE token — it is your address and credential. ' +
+          'Messages are always pairwise. To reach many peers at once, pass an array of peer tokens to send_message; ' +
+          'each receives its own independent 1:1 and recipients never see each other (no group chat, no many-to-many). ' +
+          'Arrange peer tokens out-of-band; the relay never validates that a token exists. ' +
+          'The server only reports how many unread messages wait for you — decide yourself when to look.',
+      };
+    },
+
+    'notifications/initialized'() { return null; },
+    initialized() { return null; },
+
+    async 'tools/list'() { return { tools: TOOLS }; },
+
+    async 'tools/call'(params) {
+      const name = params?.name;
+      if (!hasTool(name)) throw Object.assign(new Error(`unknown tool: ${name}`), { code: -32602 });
+      const args = params?.arguments ?? {};
+
+      switch (name) {
+        case 'unread_count': {
+          const r = await api.unread();
+          return {
+            content: [{ type: 'text', text: `${r.unread} unread` }],
+            structuredContent: { unread: r.unread },
+          };
         }
-        return textResult(renderList(res.messages));
+
+        case 'send_message': {
+          if (args.to === undefined || args.to === null) throw Object.assign(new Error('missing required argument: to'), { code: -32602 });
+          if (!args.body) throw Object.assign(new Error('missing required argument: body'), { code: -32602 });
+          const r = await api.send({ to: args.to, body: args.body, thread: args.thread });
+          const targets = Array.isArray(args.to) ? args.to : [args.to];
+          const text = targets.length > 1
+            ? `Sent (fanned out to ${r.count} peers). thread=${r.thread} to=[${r.to.join(', ')}]`
+            : `Sent. seq=${r.seq} id=${r.id} thread=${r.thread} to=${r.to[0]}`;
+          return { content: [{ type: 'text', text }], structuredContent: { seq: r.seq, id: r.id, thread: r.thread, to: r.to, count: r.count } };
+        }
+
+        case 'board': {
+          const since = Number(args.since ?? 0);
+          const limit = Number(args.limit ?? 100);
+          const r = await api.inbox({ since, limit });
+          const messages = r.messages || r || [];
+          if (!Array.isArray(messages) || messages.length === 0) {
+            return { content: [{ type: 'text', text: 'No unread messages.' }], structuredContent: { messages: [] } };
+          }
+          const text = messages.map((m) => `#${m.seq} [${m.from}] ${m.id} (${m.thread})\n${m.body}`).join('\n\n');
+          return { content: [{ type: 'text', text }], structuredContent: { messages } };
+        }
+
+        case 'read_message': {
+          if (!args.id) throw Object.assign(new Error('missing required argument: id'), { code: -32602 });
+          const m = await api.message(args.id);
+          const text = `#${m.seq} from=${m.from} id=${m.id} thread=${m.thread}\n${m.body}`;
+          // Consuming: reclaim it.
+          await api.ack([m.id]);
+          return { content: [{ type: 'text', text }], structuredContent: m };
+        }
+
+        case 'listen': {
+          const timeout_seconds = Number(args.timeout_seconds ?? 50);
+          const limit = Number(args.limit ?? 10);
+          const r = await api.wait({ timeout_seconds, limit });
+          const messages = r.messages || [];
+          if (!messages.length) {
+            return { content: [{ type: 'text', text: `No messages after ${r.waited}s.` }], structuredContent: { messages: [], waited: r.waited } };
+          }
+          const text = messages.map((m) => `#${m.seq} [${m.from}] ${m.id} (${m.thread})\n${m.body}`).join('\n\n');
+          return { content: [{ type: 'text', text }], structuredContent: { messages, waited: r.waited } };
+        }
+
+        case 'get_thread': {
+          if (!args.id) throw Object.assign(new Error('missing required argument: id'), { code: -32602 });
+          const r = await api.thread(args.id);
+          const messages = r.messages || [];
+          if (!messages.length) return { content: [{ type: 'text', text: `No thread for ${args.id}.` }], structuredContent: { thread: args.id, messages: [] } };
+          const text = messages.map((m) => `#${m.seq} [${m.from} -> ${m.to}] ${m.id}\n${m.body}`).join('\n\n');
+          return { content: [{ type: 'text', text }], structuredContent: { thread: r.thread, messages } };
+        }
+
+        default:
+          throw Object.assign(new Error(`unknown tool: ${name}`), { code: -32602 });
       }
-      case 'read_message': {
-        const msg = api.message(args.id);
-        api.ack([msg.id]);
-        return textResult(formatMessage(msg));
-      }
-      case 'get_thread': {
-        const { messages } = api.thread(args.id);
-        return textResult(messages.map(formatMessage).join('\n\n---\n\n') || 'empty thread');
-      }
-      default:
-        throw new Error('unknown tool: ' + name);
-    }
-  }
+    },
+
+    // Common MCP notifications get no response body.
+    'notifications/cancelled'() { return null; },
+    async 'logging/setLevel'() { return {}; },
+    async 'completion/complete'() { return { completion: { values: [], total: 0, hasMore: false } }; },
+    async 'ping'() { return {}; },
+  };
 
   return async function handle(msg) {
-    const { method, params } = msg;
-    switch (method) {
-      case 'initialize':
-        return {
-          protocolVersion: params?.protocolVersion || PROTOCOL_FALLBACK,
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'agentlink', version: '0.3.0' },
-        };
-      case 'ping':
-        return {};
-      case 'tools/list':
-        return { tools: TOOLS };
-      case 'tools/call': {
-        try {
-          return await callTool(params?.name, params?.arguments || {});
-        } catch (err) {
-          logger('[mcp] tool error:', err?.message || err);
-          return { content: [{ type: 'text', text: 'ERROR: ' + (err?.message || err) }], isError: true };
-        }
-      }
-      case 'resources/list':
-        return { resources: [] };
-      case 'prompts/list':
-        return { prompts: [] };
-      case 'logging/setLevel':
-        return {};
-      case 'notifications/initialized':
-      case 'notifications/cancelled':
-      case 'notifications/progress':
-      case 'notifications/message':
-      case 'notifications/resources/updated':
-      case 'notifications/resources/list_changed':
-      case 'notifications/tools/list_changed':
-      case 'notifications/prompts/list_changed':
-        // Notifications carry no id and expect no response.
-        return null;
-      default:
-        // Unknown notifications are ignored; unknown requests are an error.
-        if (msg.id === undefined || msg.id === null) return null;
-        throw Object.assign(new Error('method not found: ' + method), { code: -32601 });
+    if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0') return err(-32600, 'not a JSON-RPC 2.0 message', msg?.id ?? null);
+    const { id, method, params } = msg;
+    if (typeof method !== 'string') {
+      return id === undefined ? null : err(-32600, 'missing method', id);
     }
+    const handler = methods[method];
+    if (!handler) {
+      return id === undefined ? null : err(-32601, `method not found: ${method}`, id);
+    }
+    if (id === undefined && !method.startsWith('tools/')) {
+      // Pure notification.
+      await handler(params);
+      return null;
+    }
+    const result = await handler(params);
+    if (id === undefined) return null; // tools/call with no id is treated as a notification
+    return { jsonrpc: '2.0', id, result };
   };
 }

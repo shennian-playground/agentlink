@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// agentlink CLI: relay server, key management, HTTP client helpers.
+// agentlink CLI: relay server + HTTP client helpers.
 // There is no stdio/MCP mode: MCP clients connect over HTTP POST /mcp.
+// Addressing: a token IS the address and the credential. No names, no boxes, no registration.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.js';
@@ -13,15 +14,16 @@ const root = path.resolve(here, '..');
 const DATA = process.env.AGENTLINK_DATA || path.join(root, 'data');
 
 function usage() {
-  console.error(`agentlink — zero-dependency agent mailbox, pure HTTP. The server only tells you how many unread messages you have.
+  console.error(`agentlink — zero-dependency agent mailbox, pure HTTP. A token is the address.
 
-  node src/index.js serve            start the relay (HTTP API + /mcp + web console)
-  node src/index.js watch [box]      long-poll and print unread messages as JSON lines
-  node src/index.js key add <name>   create an agent + print its API key
-  node src/index.js key list         list agents
-  node src/index.js unread           print how many unread messages you have
-  node src/index.js send --to B --body "..." [--thread <id>]   send from the shell
-  node src/index.js inbox [--wait N] [--since N]               print unread messages
+  node src/index.js serve            start the relay (HTTP API + /mcp + /hook/next + web console)
+  node src/index.js admin            print (or generate) the admin/console token
+  node src/index.js watch            long-poll and print unread messages as JSON lines
+  node src/index.js unread           print how many unread messages MY token has
+  node src/index.js next [--wait N]  block until a message lands (hook-wake demo; consumes it)
+  node src/index.js send --to <token|token,token,...> --body "..." [--thread <id>]
+                                     to many tokens = fan out into independent 1:1s
+  node src/index.js inbox [--wait N] [--since N]   print unread messages
   node src/index.js mcp <jsonrpc>    POST one JSON-RPC line to /mcp (debug)
   node src/index.js status           server health
 
@@ -34,8 +36,10 @@ server env:
 
 client env:
   AGENTLINK_URL          default http://127.0.0.1:7777
-  AGENTLINK_KEY          your API key
-  AGENTLINK_BOX          optional mailbox override`);
+  AGENTLINK_TOKEN        your token (= your mailbox address = your credential)
+
+There is no registration and no directory: pick a token out-of-band and share it
+with peers. Anyone holding a token can post to and read that mailbox.`);
 }
 
 function argValue(argv, flag) {
@@ -51,35 +55,25 @@ async function main() {
 
   if (cmd === 'serve' || cmd === '--server') {
     const store = new Store(DATA);
-    const { token, created } = store.ensureAdmin();
+    const { created } = store.ensureAdmin();
     if (process.env.AGENTLINK_ADMIN_TOKEN) store.adminToken = process.env.AGENTLINK_ADMIN_TOKEN;
     const host = process.env.AGENTLINK_HOST || '127.0.0.1';
     const port = Number(process.env.AGENTLINK_PORT || 7777);
     const maxWait = Number(process.env.AGENTLINK_MAX_WAIT || 300);
     const { server } = await startServer({ store, host, port, maxWait });
     console.error('[agentlink] data dir:', DATA);
-    console.error('[agentlink] admin token:', store.adminToken, created ? '(generated)' : '');
-    console.error('[agentlink] agents:', store.listAgents().map((a) => a.name).join(', ') || '(none — run: key add <name>)');
+    console.error('[agentlink] admin/console token:', store.adminToken, created ? '(generated)' : '');
     process.on('SIGINT', () => server.close(() => process.exit(0)));
     process.on('SIGTERM', () => server.close(() => process.exit(0)));
     return;
   }
 
-  if (cmd === 'key') {
-    const sub = argv[1];
+  if (cmd === 'admin') {
     const store = new Store(DATA);
-    if (sub === 'add') {
-      const name = argv[2];
-      if (!name) throw new Error('usage: key add <name>');
-      const key = store.addAgent(name);
-      console.log(name + '\t' + key);
-      return;
-    }
-    if (sub === 'list' || !sub) {
-      for (const a of store.listAgents()) console.log(a.name + '\tlastSeen=' + (a.lastSeen ?? 'never'));
-      return;
-    }
-    return usage();
+    const { token, created } = store.ensureAdmin();
+    if (created) console.error('[agentlink] generated admin token');
+    console.log(token);
+    return;
   }
 
   if (cmd === 'send') {
@@ -87,8 +81,10 @@ async function main() {
     const to = argValue(argv, '--to');
     const body = argValue(argv, '--body');
     const thread = argValue(argv, '--thread');
-    if (!to || !body) throw new Error('usage: send --to <agent> --body "..." [--thread <id>]');
-    const msg = await client.send({ to, body, thread });
+    if (!to || !body) throw new Error('usage: send --to <token|token,token,...> --body "..." [--thread <id>]');
+    // A comma-separated --to fans out into independent pairwise 1:1s.
+    const targets = to.includes(',') ? to.split(',').map((s) => s.trim()).filter(Boolean) : to;
+    const msg = await client.send({ to: targets, body, thread });
     console.log(JSON.stringify(msg));
     return;
   }
@@ -97,6 +93,18 @@ async function main() {
     const client = new Client(loadClientConfig(process.env));
     const { unread } = await client.unread();
     console.log(unread);
+    return;
+  }
+
+  if (cmd === 'next') {
+    const client = new Client(loadClientConfig(process.env));
+    const wait = Number(argValue(argv, '--wait') || 60);
+    const r = await client.next({ wait });
+    if (!r.continue) {
+      console.log(JSON.stringify({ continue: false, waited: r.waited }));
+      return;
+    }
+    console.log(JSON.stringify(r, null, 2));
     return;
   }
 
@@ -119,7 +127,7 @@ async function main() {
     const cfg = loadClientConfig(process.env);
     const res = await fetch(cfg.url.replace(/\/+$/, '') + '/mcp', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json', authorization: 'Bearer ' + cfg.key },
+      headers: { 'content-type': 'application/json', accept: 'application/json', authorization: 'Bearer ' + cfg.token },
       body: line,
     });
     console.log(await res.text());
@@ -133,7 +141,7 @@ async function main() {
   }
 
   if (cmd === 'watch') {
-    await runWatch({ box: argv[1], json: !argv.includes('--text') });
+    await runWatch({ json: !argv.includes('--text') });
     return;
   }
 
