@@ -24,6 +24,7 @@
 | I5 | **未接消息落盘，读光即回收** | 虚空发送必须有效（对方离线也要留言）；临时工具不归档 |
 | I6 | 唤醒**不在协议内** | MCP 反向通道（sampling/elicitation/通知）无法触发 agent turn；协议层解决不了 |
 | I7 | **零 npm 依赖**，仅 Node 内置模块 | 受限端点无法编译 C 扩展、无法装工具链 |
+| I8 | **MCP 走 HTTP，绝不起子进程** | 一个进程一个端口，所有客户端连同一个；stdio 每客户端 spawn 一份子进程 = 浪费且不能跨机器 |
 
 ---
 
@@ -85,7 +86,9 @@ Message      { seq, id, ts, from, to, thread, body, recipients:[to], read:[...] 
   loop: listen(timeout=50) → 有消息就回 → 再 listen
 ```
 
-**HTTP**：`/api/unread` `/api/inbox?since=&wait=` `/api/message?id=` `/api/thread?id=` `/api/all`（admin）`/api/send` `/api/ack` `/api/agents` `/health`
+`listen` 会**消费**未接（读到的立即 ack），`board` 只看不消费，`read_message` 消费单条。
+
+**HTTP**：`/mcp`（纯 HTTP MCP，见 I8）+ `/api/unread` `/api/inbox?since=&wait=` `/api/message?id=` `/api/thread?id=` `/api/all`（admin）`/api/send` `/api/ack` `/api/agents` `/health`
 鉴权：`Authorization: Bearer <key>`；admin token 可读全部、可指定 `from`。
 
 ---

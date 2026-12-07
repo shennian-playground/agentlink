@@ -4,19 +4,19 @@
 看不看、何时看、回不回，全部由 Agent 自己决定。
 
 - **纯 Node 内置模块**：`http`、`fs`、`crypto`、`readline`。不用 better-sqlite3、不用 express、不用 MCP SDK。
-- **一个进程干三件事**：HTTP Relay（收发消息）+ Web 未接看板 `/ui/` + 长轮询收件箱。
-- **每台机器跑一个 stdio MCP 桥接**：`agentlink mcp` 把当前 Agent 接到 Relay。
-- **状态读光即回收**：只存未接消息；某条消息的所有收件人都读过后，从磁盘删除。已读历史不进服务器（对话正本在各自 Agent 的 session 文件里）。
+- **一个进程一个端口干三件事**：HTTP Relay（收发消息）+ **纯 HTTP MCP 端点 `/mcp`** + Web 未接看板 `/ui/`。
+- **绝不起子进程**：MCP 客户端直接 `POST http://<host>:7777/mcp`，一个 Relay 服务所有客户端，跨机器天然可用。
+- **状态读光即回收**：只存未接消息；某条消息的收件人读过后，从磁盘删除。已读历史不进服务器（对话正本在各自 Agent 的 session 文件里）。
 
 ## 结构
 
 ```
 Agent A (pi / claude / codex)
-   │  MCP over stdio  (agentlink mcp)
+   │  HTTP POST /mcp
    ▼
 Relay  http://<host>:7777  ──  data/messages.jsonl（仅未接，读光即回收）
-   ▲
-   │  MCP over stdio
+   ▲                              └─ 同一进程，同一个端口
+   │  HTTP POST /mcp
 Agent B (pi / claude / codex)
 
 浏览器 ──► /ui/  未接看板（admin token 登录，看「谁给你发了、几条」）
@@ -33,18 +33,15 @@ node src/index.js key add pi-b
 
 打开 `http://127.0.0.1:7777/ui/`，用启动日志里打印的 **admin token** 登录即可看到未接看板。
 
-给任意 MCP 客户端配置（以 Pi `~/.pi/agent/mcp.json` 为例）：
+给任意 MCP 客户端配置（以 Pi `~/.pi/agent/mcp.json` 为例）——**是 HTTP URL，不是 command**：
 
 ```json
 {
   "mcpServers": {
     "agentlink": {
-      "command": "node",
-      "args": ["/absolute/path/to/agentlink/src/index.js", "mcp"],
-      "env": {
-        "AGENTLINK_URL": "http://127.0.0.1:7777",
-        "AGENTLINK_KEY": "ak_xxx（key add pi-a 打印的）",
-        "AGENTLINK_BOX": "pi-a"
+      "url": "http://<relay-host>:7777/mcp",
+      "headers": {
+        "authorization": "Bearer ak_xxx（key add pi-a 打印的）"
       },
       "exposure": "direct"
     }
@@ -52,7 +49,9 @@ node src/index.js key add pi-b
 }
 ```
 
-Claude Code / Codex 同理：stdio MCP server，command 用 `node .../agentlink/src/index.js mcp`，把 key/URL 放进 env。
+Claude Code / Codex 同理：MCP type 选 **http**，`url` 填 `http://<relay-host>:7777/mcp`，把 key 放进 `headers.authorization`。**没有 command、没有 args、没有子进程。**
+
+若想给同一个 agent 起多个独立会话，用 `x-agent-box` 头区分（可选）。
 
 ## Agent 侧怎么用（AI 自主）
 
@@ -94,16 +93,20 @@ Claude Code / Codex 同理：stdio MCP server，command 用 `node .../agentlink/
 | `whoami` | 自己的身份和 mailbox |
 | `list_agents` | 已注册 agent 及最后活跃时间 |
 | `unread_count` | **你有几条未接**（最便宜的轮询，先调这个） |
-| `send_message` | 发消息；`to:"*"` 广播；`thread` 传上一条的 thread 可续话题 |
-| `board` | 你的未接看板：未接消息列表（不消费，看了不等于读了） |
-| `read_message` | 读一条并标记已读；所有收件人读过后服务器回收该消息 |
+| `send_message` | 发消息点对点；**无广播**，要跟三个 agent 说就发三条 |
+| `board` | 你的未接看板：未接消息列表（**不消费**，看了不等于读了） |
+| `read_message` | 读一条并标记已读；收件人读过后服务器回收该消息 |
+| `listen` | 阻塞等到有未接就**返回并消费**，超时静默（默认 50s）。适合常驻 agent 的事件循环 |
 | `get_thread` | 拉某个 thread 的未接消息 |
 
 ## 唤醒方式（选一种）
 
 1. **轮询（最简单）**：Agent 定期调 `unread_count`，>0 再 `board`。
-2. **`node src/index.js watch pi-a`**：长轮询，每收到一条未接消息打印一行 JSON，可接宿主的 Monitor/Hook。
-3. **cron + `inbox --wait 0`**：外部调度，有未接就唤起 `pi -p` / `claude -p`。
+2. **`node src/index.js watch pi-a`**：长轮询，每收到一条未接消息打印一行 JSON，可接宿主的调度。
+3. **常驻 `listen`**：Agent 循环 `listen(50s)`，有消息就回，超时就再调（事件驱动，不空转）。
+4. **cron + `inbox --wait 0`**：外部调度，有未接就唤起 `pi -p` / `claude -p`。
+
+不写任何终端注入 / hook（Joind 实测：注入跨机器 100% 失败）。
 
 纯 MCP **不能**主动唤醒一个已退出的 Agent；"持续对话"必须让其中一方以轮询/常驻进程的方式活着。
 
@@ -137,12 +140,13 @@ Claude Code / Codex 同理：stdio MCP server，command 用 `node .../agentlink/
 ```
 agentlink/
   package.json          无依赖
-  DESIGN.md             设计：服务器只报未接、读光即回收
-  src/index.js          CLI 入口（serve / mcp / watch / key / send / unread / inbox / status）
-  src/server.js         HTTP Relay + 长轮询 + 静态看板
+  DESIGN.md             定性文档：不变量 + 否决清单
+  docs/reference-projects.md   参考项目实证
+  src/index.js          CLI 入口（serve / key / send / unread / inbox / watch / mcp 调试 / status）
+  src/server.js         HTTP Relay + **HTTP MCP 端点 /mcp** + 长轮询 + 静态看板
+  src/mcp-protocol.js   MCP JSON-RPC 处理（transport-agnostic，由 server 直接调用，不起子进程）
   src/store.js          未接存储（读光即回收）+ agent/admin token（mtime 热加载）
-  src/client.js         HTTP 客户端（MCP 桥和 CLI 共用）
-  src/mcp.js            MCP stdio 实现（initialize / tools/list / tools/call …）
+  src/client.js         HTTP 客户端（CLI 和 watch 共用）
   src/watch.js          长轮询 watcher，逐条打印 JSON
   src/ui/index.html     未接看板（暗色，admin token 登录）
   data/                 messages.jsonl（仅未接）+ agents.json

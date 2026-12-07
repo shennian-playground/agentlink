@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// agentlink CLI: relay server, MCP stdio bridge, watcher, key management.
+// agentlink CLI: relay server, key management, HTTP client helpers.
+// There is no stdio/MCP mode: MCP clients connect over HTTP POST /mcp.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.js';
 import { startServer } from './server.js';
-import { runMcp } from './mcp.js';
 import { runWatch } from './watch.js';
 import { Client, loadClientConfig, formatMessage } from './client.js';
 
@@ -13,23 +13,23 @@ const root = path.resolve(here, '..');
 const DATA = process.env.AGENTLINK_DATA || path.join(root, 'data');
 
 function usage() {
-  console.error(`agentlink — zero-dependency agent mailbox. The server only tells you how many unread messages you have.
+  console.error(`agentlink — zero-dependency agent mailbox, pure HTTP. The server only tells you how many unread messages you have.
 
-  node src/index.js serve            start the relay (HTTP API + web console)
-  node src/index.js mcp              MCP stdio bridge (default when no command)
-  node src/index.js watch [box]      long-poll and print messages as JSON lines
+  node src/index.js serve            start the relay (HTTP API + /mcp + web console)
+  node src/index.js watch [box]      long-poll and print unread messages as JSON lines
   node src/index.js key add <name>   create an agent + print its API key
   node src/index.js key list         list agents
   node src/index.js unread           print how many unread messages you have
   node src/index.js send --to B --body "..." [--thread <id>]   send from the shell
   node src/index.js inbox [--wait N] [--since N]               print unread messages
+  node src/index.js mcp <jsonrpc>    POST one JSON-RPC line to /mcp (debug)
   node src/index.js status           server health
 
 server env:
   AGENTLINK_HOST         default 127.0.0.1 (use 0.0.0.0 for LAN)
   AGENTLINK_PORT         default 7777
   AGENTLINK_DATA         default ./data
-  AGENTLINK_MAX_WAIT     default 300 (seconds, long-poll cap)
+  AGENTLINK_MAX_WAIT     default 300 (seconds, listen/inbox cap)
   AGENTLINK_ADMIN_TOKEN  optional: pin the console/admin token
 
 client env:
@@ -109,6 +109,23 @@ async function main() {
     return;
   }
 
+  if (cmd === 'mcp') {
+    // Debug: pipe one JSON-RPC line to the HTTP MCP endpoint.
+    const line = argv[1] || (await new Promise((resolve) => {
+      let buf = '';
+      process.stdin.on('data', (d) => (buf += d));
+      process.stdin.on('end', () => resolve(buf.trim()));
+    }));
+    const cfg = loadClientConfig(process.env);
+    const res = await fetch(cfg.url.replace(/\/+$/, '') + '/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json', authorization: 'Bearer ' + cfg.key },
+      body: line,
+    });
+    console.log(await res.text());
+    return;
+  }
+
   if (cmd === 'status' || cmd === 'health') {
     const client = new Client(loadClientConfig(process.env));
     console.log(JSON.stringify(await client.health(), null, 2));
@@ -117,11 +134,6 @@ async function main() {
 
   if (cmd === 'watch') {
     await runWatch({ box: argv[1], json: !argv.includes('--text') });
-    return;
-  }
-
-  if (cmd === 'mcp' || cmd === undefined || cmd === '--mcp') {
-    await runMcp(process.env);
     return;
   }
 

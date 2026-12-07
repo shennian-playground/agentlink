@@ -1,20 +1,22 @@
-// Central relay: HTTP JSON API + long-poll inbox + web console. No dependencies.
-// Server responsibility is exactly one thing: tell each agent how many unread messages it has.
+// Central relay: HTTP JSON API + pure-HTTP MCP endpoint + web console.
+// No dependencies. There is exactly one process and one port; MCP clients
+// talk to it over HTTP POST /mcp — no subprocess is ever spawned.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHandler } from './mcp-protocol.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiDir = path.join(here, 'ui');
 
-const json = (res, status, obj) => {
-  const body = JSON.stringify(obj);
+const json = (res, status, obj, extraHeaders = {}) => {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
+    ...extraHeaders,
   });
-  res.end(body);
+  res.end(typeof obj === 'string' ? obj : JSON.stringify(obj));
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -50,18 +52,19 @@ function serveStatic(res, pathname) {
 }
 
 export async function startServer({ store, host = '127.0.0.1', port = 7777, maxWait = 300, logger = console.error } = {}) {
-  // Blocking wait for unread, for `listen`. Returns the messages and the server
-  // does NOT consume them here; the caller acks what it wants to consume.
-  async function longPollInbox(box, { since, wait, limit }) {
+  async function waitForMessages(box, { since = 0, wait = 0, limit = 10 }) {
     const deadline = Date.now() + Math.min(Math.max(0, wait), maxWait) * 1000;
     for (;;) {
-      const msgs = store.inbox(box, { since, limit });
-      if (msgs.length > 0) return msgs;
+      const messages = store.inbox(box, { since, limit });
+      if (messages.length > 0) return { messages, waited: Math.round((Date.now() - (deadline - wait * 1000)) / 1000) };
       const left = deadline - Date.now();
-      if (left <= 0) return [];
+      if (left <= 0) return { messages: [], waited: Math.round(wait) };
       await sleep(Math.min(200, left));
     }
   }
+
+  // The MCP handler, bound to a mailbox by the caller's identity.
+  const handle = createHandler(null, { logger });
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -81,12 +84,67 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       const token = auth.startsWith('Bearer ') ? auth.slice(7) : (req.headers['x-api-key'] || '');
       const identity = store.resolveToken(token);
 
-      if (pathname.startsWith('/api/')) {
+      if (pathname.startsWith('/api/') || pathname === '/mcp') {
         if (!identity) return json(res, 401, { error: 'invalid or missing API key' });
       }
       const isAdmin = identity?.admin === true;
       const box = (req.headers['x-agent-box'] || identity?.name || '').toString().trim() || identity?.name;
       if (identity && !isAdmin) store.touch(identity.name);
+
+      // ---- pure-HTTP MCP endpoint ----
+      if (pathname === '/mcp') {
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
+        const raw = await readBody(req);
+        let msg;
+        try { msg = JSON.parse(raw); } catch { return json(res, 400, { error: 'not JSON' }); }
+
+        const api = {
+          whoami: () => ({ agent: identity.name, admin: isAdmin, box }),
+          agents: () => ({ agents: store.listAgents() }),
+          send: (o) => {
+            if (o.to === '*') throw new Error('broadcast is not supported — send pairwise');
+            if (!o.to) throw new Error('missing "to"');
+            if (!store.agents.has(o.to) && o.to !== 'admin') throw new Error(`unknown agent "${o.to}"`);
+            const m = store.addMessage({ from: identity.name, to: o.to, body: o.body, thread: o.thread });
+            return m;
+          },
+          unread: () => ({ box, unread: isAdmin ? store.messages.length : store.unreadCount(box) }),
+          inbox: ({ since = 0, wait = 0, limit = 20 }) => ({
+            box,
+            messages: isAdmin ? store.all({ limit: Math.min(limit, 1000) }) : store.inbox(box, { since, limit }),
+          }),
+          message: (id) => {
+            const m = store.getMessage(id);
+            if (!m) throw new Error('message not found or already reclaimed');
+            if (!isAdmin && !m.recipients.includes(box)) throw new Error('not a recipient');
+            return m;
+          },
+          thread: (id) => ({ thread: id, messages: store.thread(id).filter((m) => isAdmin || m.recipients.includes(box)) }),
+          ack: (ids) => ({ acked: store.ack(isAdmin ? 'admin' : box, ids) }),
+          wait: async ({ timeout_seconds = 50, limit = 10 }) => {
+            if (isAdmin) return { messages: [], waited: Number(timeout_seconds) };
+            const { messages } = await waitForMessages(box, { wait: timeout_seconds, limit });
+            if (messages.length) store.ack(box, messages.map((m) => m.id)); // listen consumes
+            return { messages, waited: timeout_seconds };
+          },
+        };
+
+        const perRequest = createHandler(api, { logger });
+        const result = await perRequest(msg);
+
+        if (msg.id === undefined || msg.id === null) return json(res, 202, { jsonrpc: '2.0' }); // notification
+
+        // Streamable HTTP allows either a JSON body or an SSE stream. Since the
+        // answer is a single message, we reply with SSE when the client asks
+        // for it, and with plain JSON otherwise.
+        const accept = String(req.headers.accept || '');
+        if (accept.includes('text/event-stream')) {
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+          res.end('event: message\ndata: ' + JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\n\n');
+          return;
+        }
+        return json(res, 200, { jsonrpc: '2.0', id: msg.id, result });
+      }
 
       if (req.method === 'GET' && pathname === '/api/whoami') {
         return json(res, 200, { agent: identity.name, admin: isAdmin, box });
@@ -100,18 +158,15 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const body = JSON.parse(await readBody(req) || '{}');
         const to = String(body.to || '').trim();
         const text = String(body.body ?? '');
+        if (to === '*') return json(res, 400, { error: 'broadcast is not supported — send pairwise' });
         if (!to) return json(res, 400, { error: 'missing "to"' });
         if (!text) return json(res, 400, { error: 'missing "body"' });
-        if (to === '*') return json(res, 400, { error: 'broadcast is not supported — send pairwise' });
+        if (!store.agents.has(to) && to !== 'admin') return json(res, 400, { error: `unknown agent "${to}"` });
         const from = isAdmin ? String(body.from || 'admin').trim() : identity.name;
-        if (!store.agents.has(to) && to !== 'admin') {
-          return json(res, 400, { error: `unknown agent "${to}"` });
-        }
         const msg = store.addMessage({ from, to, body: text, thread: body.thread ? String(body.thread) : undefined });
         return json(res, 200, { seq: msg.seq, id: msg.id, thread: msg.thread, to: msg.to });
       }
 
-      // The one job of the server: how many unread messages do you have?
       if (req.method === 'GET' && pathname === '/api/unread') {
         if (isAdmin) return json(res, 403, { error: 'admin has no mailbox; use /api/all' });
         return json(res, 200, { box, unread: store.unreadCount(box) });
@@ -122,7 +177,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const since = Number(url.searchParams.get('since') || 0);
         const wait = Number(url.searchParams.get('wait') || 0);
         const limit = Math.min(Number(url.searchParams.get('limit') || 100), 500);
-        const messages = await longPollInbox(box, { since, wait, limit });
+        const { messages } = await waitForMessages(box, { since, wait, limit });
         return json(res, 200, { box, messages });
       }
 
@@ -136,9 +191,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const id = url.searchParams.get('id');
         const msg = id ? store.getMessage(id) : null;
         if (!msg) return json(res, 404, { error: 'message not found or already reclaimed' });
-        if (!isAdmin && !msg.recipients.includes(box)) {
-          return json(res, 403, { error: 'not a recipient' });
-        }
+        if (!isAdmin && !msg.recipients.includes(box)) return json(res, 403, { error: 'not a recipient' });
         return json(res, 200, msg);
       }
 
@@ -146,9 +199,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const id = url.searchParams.get('id');
         if (!id) return json(res, 400, { error: 'missing id' });
         const msgs = store.thread(id);
-        if (!isAdmin && !msgs.some((m) => m.recipients.includes(box))) {
-          return json(res, 403, { error: 'not a recipient' });
-        }
+        if (!isAdmin && !msgs.some((m) => m.recipients.includes(box))) return json(res, 403, { error: 'not a recipient' });
         return json(res, 200, { thread: msgs.length ? msgs[0].thread : String(id), messages: msgs });
       }
 
@@ -173,6 +224,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
   });
   const address = server.address();
   logger(`agentlink relay listening on http://${host}:${address.port}`);
-  logger(`web console:  http://${host}:${address.port}/ui/`);
+  logger(`MCP endpoint: http://${host}:${address.port}/mcp  (POST JSON-RPC — no subprocess)`);
+  logger(`web console: http://${host}:${address.port}/ui/`);
   return { server, port: address.port };
 }

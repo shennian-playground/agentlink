@@ -1,4 +1,6 @@
-// Minimal HTTP client for the agentlink server. Used by the MCP bridge, the watcher and the CLI.
+// Minimal HTTP client for the agentlink server. Used by the CLI and the watcher.
+// The MCP protocol is served over HTTP POST /mcp by the same server; see
+// src/mcp-protocol.js for the JSON-RPC handler.
 export class Client {
   constructor({ url, key, box }) {
     this.url = String(url || 'http://127.0.0.1:7777').replace(/\/+$/, '');
