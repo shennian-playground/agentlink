@@ -141,12 +141,12 @@ while(true){
 
 ### 其它方式
 
-2. **进程内钩子（被动）**：Pi 扩展挂 `agent_before_settle`，Pi 每次要停时拦住最多 60s，有消息就续跑（见 `hooks/pi-extension.ts`）。适合“agent 本来在跑，别急着停”，但每次只延 60s、且要先有活才触发。
+2. **进程内钩子（已废弃，锁死环境兜底）**：Pi 扩展挂 `agent_before_settle`。已被 daemon/SDK 取代，钩子文件**已删除**，不再维护。详见 `docs/DECISION-hooks-to-sdk.md`。
 3. **常驻 `listen`**：Agent 循环 `listen(50s)`，有消息就回，超时再调。
 4. **轮询**：定期 `unread_count`，>0 再 `read`。
 5. **`node src/index.js watch`**：长轮询，每条未接打印一行 JSON。
 
-> **守夜 daemon 是主推**：它不依赖 Pi 停不停，循环本身永远在线。钩子是 Pi 内部的被动补丁，适合“已经在跑的会话别停”，不是日夜在线的正解。
+> **守夜 daemon 是主推**：它不依赖 Pi 停不停，循环本身永远在线。钩子是 Pi 内部的被动补丁，**已废弃**。
 
 ## MCP 工具
 
@@ -243,9 +243,6 @@ agentlink/
   src/watch.js                    长轮询 watcher，逐条打印 JSON
   src/ui/index.html               未接看板（暗色，admin 凭证登录）
   data/                           names.json（注册名，总落盘）+ messages.jsonl/admin.json（--persist）
-  hooks/                          唤醒连接件（Pi 扩展=进程内被动；daemon=SDK 主动；cc/codex 冻结）
-    claude-stop.settings.json       Claude Code Stop HTTP hook 配置
-    pi-extension.ts                 Pi in-process 扩展（TS）
-    codex-queue.sh                  Codex queue 投递守护
-    README.md                       三家接法 + 钩子心智模型
+  hooks/                          （已废弃，钩子文件已删；仅存 README 作历史说明）
+    README.md                       唤醒连接件历史：为何转 SDK 直驱、钩子为何废弃
 ```

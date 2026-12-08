@@ -108,9 +108,9 @@ while (true) {
 agent 每轮要停时拦住最多 60s，有消息就 `continue:true` 续跑。**零新进程、零部署**（寄生 harness），
 但被动、有界。适合“不能 exec、只有 harness”的环境。
 
-> 选型：**能起常驻进程 → daemon**（日夜在线正解）；**锁死环境 → hook**（零部署基线）。
+> 选型：**能起常驻进程 → daemon/SDK 直驱**（日夜在线正解）；锁死环境才用 hook（**已废弃**，钩子文件已删，仅作兜底参考）。
 > 钩子不是“叫醒”，是“**拦住别停**”；daemon 才是“真叫醒 + 永远在线”。
-> Claude Code / Codex 的钩子连接件**冻结**，只维护 Pi。详见 `hooks/README.md`。
+> **钩子（插件）已废弃，钩子连接件文件已删除**，转 SDK 直驱。详见 `docs/DECISION-hooks-to-sdk.md`。
 
 ---
 

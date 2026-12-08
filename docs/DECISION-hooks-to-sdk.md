@@ -105,7 +105,7 @@ MCP 是**另一个独立维度**——它不是插件、不是钩子，是**协�
 ## 5. 行动指引
 
 - **新代码**：一律用 SDK 直驱（或直接部署邮局 daemon）。**不要再往钩子上加功能。**
-- **钩子文件**：`hooks/pi-extension.ts` / `claude-stop.settings.json` / `codex-queue.sh` 保留，标废弃，**只读参考，不再维护**。
+- **钩子文件**：`hooks/pi-extension.ts` / `claude-stop.settings.json` / `codex-queue.sh` **已删除**（不是标废弃）。旧心智模型存在 `hooks/README.md` 作历史说明。
 - **锁死环境**：实在起不了常驻进程，才临时用钩子兜底（已知它被动/有界，凑合用）。
 - **MCP**：不动，继续维护（给外部 MCP 客户端用）。
 
