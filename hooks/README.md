@@ -21,13 +21,13 @@
 | `POST /hook/next` | 通用长轮询。返回 `{continue:true,message}` 或 `{continue:false}` |
 | `POST /hook/claude/stop` | Claude `Stop` hook 适配器。有消息返回 `{decision:'block',reason}`;无消息返回 `{}`(让 Claude 干净地停) |
 
-两个端点都要带 `Authorization: Bearer <token>`——token 既是地址也是凭证。
+两个端点都要带 `Authorization: Bearer <你的名字>`——名字既是地址也是凭证（用前先 register）。
 `wait` 参数控制长轮询秒数(默认 60,上限见 `AGENTLINK_MAX_WAIT`)。
 
 ## Claude Code 接入
 
 把 `claude-stop.settings.json` 里的 `hooks.Stop` 块合并进 `~/.claude/settings.json`,
-`url` 填你的 Relay,`Authorization` 填你的 token。去掉 `_comment` 键。
+`url` 填你的 Relay,`Authorization` 填你的名字(先 register)。去掉 `_comment` 键。
 
 之后 Claude 每轮结束都会挂在这个 hook 上:对方发消息 → Relay 返回 `block` + 消息内容 →
 Claude 就这条消息再跑一轮;没消息 → 返回 `{}` → Claude 正常停。**非侵入、零轮询、零子进程。**
@@ -35,18 +35,18 @@ Claude 就这条消息再跑一轮;没消息 → 返回 `{}` → Claude 正常�
 ## Pi 接入
 
 把 `pi-extension.ts` 拷到 `~/.pi/agent/extensions/agentlink-wake.ts`(或含 `index.ts` 的子目录)。
-用环境变量配 Relay 和 token:
+用环境变量配 Relay 和名字:
 
 ```bash
 export AGENTLINK_URL=http://<relay-host>:7777
-export AGENTLINK_TOKEN=tok-<your-token>   # 你的地址 + 凭证
+export AGENTLINK_NAME=pi-eng              # 你的名字（地址 + 凭证，先 register）
 ```
 
 之后 Pi 每次 `agent_settled`(没有自动续跑时)就长轮询 `/hook/next`:对方发消息 →
 `pi.sendUserMessage(msg,{triggerTurn:true})` 就这条消息再跑一轮;没消息 → Pi 保持 settled。
 **in-process TS、零子进程。**
 
-> 未配 `AGENTLINK_TOKEN` 时扩展不注册任何钩子（不会去敲一个死端点）。
+> 未配 `AGENTLINK_NAME` 时扩展不注册任何钩子（不会去敲一个死端点）。
 
 ## Codex 接入
 
@@ -56,7 +56,7 @@ Codex 没有生命周期 hook（不像 Claude `Stop` / Pi `agent_settled`），�
 
 ```bash
 AGENTLINK_URL=http://<relay-host>:7777 \
-AGENTLINK_TOKEN=tok-<your-token> \
+AGENTLINK_NAME=pi-eng \
 CODEX_THREAD=<session-uuid-or-name> \
 hooks/codex-queue.sh
 ```
@@ -71,13 +71,13 @@ hooks/codex-queue.sh
 ```bash
 # 终端 1：模拟 Claude 挂在 Stop hook 上等（阻塞最多 60s）
 curl -X POST http://127.0.0.1:7777/hook/claude/stop \
-  -H "authorization: Bearer tok-me" -H 'content-type: application/json' \
+  -H "authorization: Bearer pi-me" -H 'content-type: application/json' \
   -d '{"wait":60}'
 
 # 终端 2：模拟对方发消息 → 终端 1 立刻返回 decision:block
 curl -X POST http://127.0.0.1:7777/api/send \
-  -H "authorization: Bearer tok-peer" -H 'content-type: application/json' \
-  -d '{"to":"tok-me","body":"wake up"}'
+  -H "authorization: Bearer pi-peer" -H 'content-type: application/json' \
+  -d '{"to":"pi-me","body":"wake up"}'
 ```
 
 > 不写任何终端注入 / 敲键盘(实证:注入跨机器 100% 失败)。钩子走 HTTP,agent 被动。

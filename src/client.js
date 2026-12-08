@@ -1,26 +1,32 @@
 // Minimal HTTP client for the agentlink relay. Used by the CLI and the watcher.
 // The MCP protocol is served over HTTP POST /mcp by the same server; see
 // src/mcp-protocol.js for the JSON-RPC handler.
-// Addressing: a token IS the address and the credential. No names, no boxes.
+// Addressing: a name IS the address and the credential. No tokens, no boxes.
 export class Client {
-  constructor({ url, token, admin }) {
+  constructor({ url, name, admin }) {
     this.url = String(url || 'http://127.0.0.1:7777').replace(/\/+$/, '');
-    this.token = token || admin || '';
+    this.name = name || '';
+    this.admin = admin || '';
   }
 
   _headers() {
     const h = { 'content-type': 'application/json', accept: 'application/json' };
-    if (this.token) h.authorization = 'Bearer ' + this.token;
+    // Admin operations use the admin token; normal operations use the name.
+    const cred = this.admin || this.name;
+    if (cred) h.authorization = 'Bearer ' + cred;
     return h;
   }
 
-  async _req(method, pathname, { body, timeoutMs = 15000 } = {}) {
+  async _req(method, pathname, { body, timeoutMs = 15000, admin = false } = {}) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     try {
+      const h = { 'content-type': 'application/json', accept: 'application/json' };
+      const cred = admin ? (this.admin || this.name) : (this.name || this.admin);
+      if (cred) h.authorization = 'Bearer ' + cred;
       const res = await fetch(this.url + pathname, {
         method,
-        headers: this._headers(),
+        headers: h,
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: ac.signal,
       });
@@ -40,7 +46,15 @@ export class Client {
   }
 
   health() { return this._req('GET', '/health'); }
-  // `to` is a peer token, or an array of peer tokens to fan out into independent 1:1s.
+  // Claim a unique name; it becomes this session's address.
+  register(name) { return this._req('POST', '/api/register', { body: { name } }); }
+  // Release this name.
+  unregister() { return this._req('POST', '/api/unregister', { body: {} }); }
+  // Check whether a peer name is registered/reachable.
+  lookup(name) { return this._req('GET', '/api/lookup?name=' + encodeURIComponent(name)); }
+  // List registered names (opt-in directory).
+  names() { return this._req('GET', '/api/names'); }
+  // `to` is a peer name, or an array of peer names to fan out into independent 1:1s.
   send({ to, body, thread }) { return this._req('POST', '/api/send', { body: { to, body, thread } }); }
   unread() { return this._req('GET', '/api/unread'); }
   inbox({ since = 0, wait = 0, limit = 100 } = {}) {
@@ -50,7 +64,7 @@ export class Client {
   message(id) { return this._req('GET', '/api/message?id=' + encodeURIComponent(id)); }
   thread(id) { return this._req('GET', '/api/thread?id=' + encodeURIComponent(id)); }
   ack(ids) { return this._req('POST', '/api/ack', { body: { ids } }); }
-  // Hook wake: long-poll; blocks until a peer message lands in this token's mailbox.
+  // Hook wake: long-poll; blocks until a peer message lands in this name's mailbox.
   next({ wait = 60, since = 0, limit = 1 } = {}) {
     return this._req('POST', '/hook/next', { body: { wait, since, limit }, timeoutMs: (wait + 20) * 1000 });
   }
@@ -59,7 +73,7 @@ export class Client {
 export function loadClientConfig(env = process.env) {
   return {
     url: env.AGENTLINK_URL || 'http://127.0.0.1:7777',
-    token: env.AGENTLINK_TOKEN || env.AGENTLINK_ADMIN_TOKEN || '',
+    name: env.AGENTLINK_NAME || '',
     admin: env.AGENTLINK_ADMIN_TOKEN || '',
     maxWait: Number(env.AGENTLINK_MAX_WAIT || 300),
   };

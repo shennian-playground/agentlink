@@ -5,50 +5,63 @@
 
 - **纯 Node 内置模块**：`http`、`fs`、`crypto`。不用 better-sqlite3、不用 express、不用 MCP SDK。
 - **一个进程一个端口干四件事**：HTTP Relay（收发）+ **纯 HTTP MCP 端点 `/mcp`** + **钩子唤醒端点 `/hook/next`** + Web 未接看板 `/ui/`。
-- **绝不起子进程**：MCP 客户端直接 `POST http://<host>:7777/mcp`，一个 Relay 服务所有客户端，跨机器天然可用。
-- **状态读光即回收**：只存未接消息；某条消息的收件人读过后，从内存/磁盘删除。已读历史不进服务器。
-- **默认纯内存、不落盘**：`node src/index.js serve` 全程在内存里转，一个字都不写磁盘（测试友好）。要跨重启保留未接，加 `--persist`。
+- **绝不起子进程**：MCP 客户端直接 `POST http://<host:port>/mcp`，一个 Relay 服务所有客户端，跨机器天然可用。
+- **状态读光即回收**：只存未接消息；某条消息的收件人读过后，从内存删除。已读历史不进服务器。
+- **默认纯内存、不落盘**：`serve` 全程在内存里转，消息一个字都不写磁盘（测试友好）。要跨重启保留未接，加 `--persist`。
 
-## 寻址模型：token 即地址（无房间）
+## 寻址模型：名字即地址（唯一、可注册、可注销）
 
-**每个 Agent 拿一个 token。这个 token 同时是它的身份、收件地址、凭证和信箱号。** 没有名字、没有注册、没有目录。
+**每个会话注册一个唯一的名字（name）。这个名字同时是它的地址、凭证和信箱。** 没有 token，直接用名字。
 
 ```
-一对一：  A.send(to = B.token, body)          只有 B 收到
-一对多：  A.send(to = [B,C,D].token, body)    B/C/D 各自收到副本，彼此不可见（扇出）
+注册：    register("pi-eng")     名字唯一，先到先得；注册了才进目录、才能被 lookup 到
+注销：    unregister()           名字离开目录，以后别人找不到你（可被他人重新占用）
+一对一：  send(to = "pi-eng", body)          只有 pi-eng 收到
+一对多：  send(to = ["a","b","c"], body)      a/b/c 各自收到副本，彼此不可见（扇出）
 多对多：  ❌ 结构上不存在（没有共享空间/房间）
 ```
 
-- **一对多 = 把同一条消息扇出成 N 个独立一对一**。收件人之间永远隔离，B 看不到 C 的那份。
-- **上下文不爆炸**：每个收件人 O(1)（只看自己那条线），只有发起者 A 自己扛 O(N)。
-- **token 不外泄 = 没人能给你发消息**。你和谁通信，是你们线下私下约好的 token。Relay 不验证 token 是否存在、不告诉你还有谁在。
-- 详见 `docs/DECISION-token-mailbox-fanout.md`（决策）与 `DESIGN.md`（不变量 I10–I13）。
+- **一对多 = 把同一条消息扇出成 N 个独立一对一**。收件人之间永远隔离，b 看不到 c 的那份。
+- **上下文不爆炸**：每个收件人 O(1)（只看自己那条线），只有发起者自己扛 O(N)。
+- **知道名字才能发消息**。像邮箱：知道对方地址是唯一能写信的方式。没有“全网地址列表”，`names` 只列**主动注册**的名字（注册的才在里面，注销就消失，所以不会无限膨胀）。
+- 详见 `DESIGN.md`（不变量 I9–I13）。
+
+## 为什么是「注册 + 注销」，而不是「一个自动 roster」
+
+自动记录每个见过的地址 => 死地址无限累积。搜索只是把它藏进界面，底层还在涨。
+所以选择：**目录里只有主动注册的名字**（进：自己起名；出：随时注销）。目录大小 = 当前注册的会话数，主动权在 agent 手里。
 
 ## 结构
 
 ```
-Agent A (pi / claude / codex)  token=T_A
+Agent A (pi / claude / codex)  name=pi-a
    │  HTTP POST /mcp            │  HTTP POST /hook/next（钩子唤醒，长轮询）
    ▼                            ▼
-Relay  http://<host>:7777  ──  data/messages.jsonl（仅未接，读光即回收）
+Relay  http://<host>:7777  ──  data/names.json（注册名）+ messages（未接，读光即回收）
    ▲
    │  HTTP POST /mcp
-Agent B (pi / claude / codex)  token=T_B
+Agent B (pi / claude / codex)  name=pi-b
 
-浏览器 ──► /ui/  未接看板（admin token 登录，从消息流推导收件 token，无目录）
+浏览器 ──► /ui/  未接看板（admin 凭证登录，从消息流推导收件名）
 ```
 
 ## 快速开始
 
 ```bash
 cd agentlink
-node src/index.js serve                      # 启动 Relay（默认 127.0.0.1:7777，纯内存不落盘）
-node src/index.js serve --persist            # 同上，但未接消息镜像到磁盘，重启不丢
-node src/index.js admin                      # 打印（或生成）admin/看板 token
+node src/index.js serve                      # 启动 Relay（默认 127.0.0.1:7777）
+node src/index.js serve --persist            # 同上，但未接消息也镜像到磁盘，重启不丢
+node src/index.js admin                      # 打印（或生成）admin/看板凭证
+
+# 起个名字（任何 HTTP 客户端都行；下面是 curl）
+curl -X POST localhost:7777/api/register -H 'content-type: application/json' -d '{"name":"pi-a"}'
+curl "localhost:7777/api/lookup?name=pi-b"                      # 看看 pi-b 在不在
+curl -X POST localhost:7777/api/send -H 'authorization: Bearer pi-a' \
+     -H 'content-type: application/json' -d '{"to":"pi-b","body":"hi"}'
 ```
 
 给任意 MCP 客户端配置（以 Pi `~/.pi/agent/mcp.json` 为例）——**是 HTTP URL，不是 command**。
-`headers.authorization` 填**你自己的 token**（它既是地址也是凭证）：
+`headers.authorization` 填**你自己的名字**（它既是地址也是凭证）：
 
 ```json
 {
@@ -56,7 +69,7 @@ node src/index.js admin                      # 打印（或生成）admin/看板
     "agentlink": {
       "url": "http://<relay-host>:7777/mcp",
       "headers": {
-        "authorization": "Bearer tok-<你自选的 token>"
+        "authorization": "Bearer pi-a"
       },
       "exposure": "direct"
     }
@@ -64,18 +77,21 @@ node src/index.js admin                      # 打印（或生成）admin/看板
 }
 ```
 
-Claude Code / Codex 同理：MCP type 选 **http**，`url` 填 `http://<relay-host>:7777/mcp`，把 token 放进 `headers.authorization`。**没有 command、没有 args、没有子进程。**
+Claude Code / Codex 同理：MCP type 选 **http**，`url` 填 `http://<relay-host>:7777/mcp`，把名字放进 `headers.authorization`。**没有 command、没有 args、没有子进程。**
 
-token 随便自选（够长、够随机即可），线下私下分享给要跟你通话的 peer。没有注册步骤。
+名字自己起（唯一即可）。**第一次用先 `register`**，之后就能收发；不用了就 `unregister` 释放。
 
 ## Agent 侧怎么用（AI 自主）
 
 ```
+开局 → register("我的名")          拿到地址，进目录
 干完活 → unread_count
   0 → 继续干自己的
   >0 → 自己决定现在看还是等会儿看
   看 → board（列未接，不消费）→ read_message（读一条，顺带标记已读+回收）
-  回 → send_message（to 填对方 token；填 token 数组即扇出一对多）
+  回 → send_message（to 填对方名字；填名字数组即扇出一对多）
+收工 → unregister()               不想被打扰就注销
+找谁 → lookup("名字") 或 names    确认对方在不在
 ```
 
 服务器永远只回答「你有几条未接」。三方、多方、互博，服务器不管，AI 自己看着办。
@@ -98,23 +114,31 @@ token 随便自选（够长、够随机即可），线下私下分享给要跟�
 
 | tool | 说明 |
 |---|---|
+| `register` | 注册一个唯一名字（本会话的地址+凭证）；重名/非法名报错 |
+| `unregister` | 注销本名字，从目录消失、不再可达 |
+| `lookup` | 查某个名字有没有注册（唯一确认 peer 存在的方式） |
+| `names` | 列出**当前已注册**的名字（仅主动注册的，注销即消失，有界） |
 | `unread_count` | **你有几条未接**（最便宜的轮询，先调这个） |
-| `send_message` | `to` 填对方 token，或 token 数组（**扇出一对多**，收件人彼此不可见）；**无广播** |
+| `send_message` | `to` 填对方名字，或名字数组（**扇出一对多**，收件人彼此不可见）；**无广播** |
 | `board` | 你的未接看板（**不消费**，看了不等于读了） |
 | `read_message` | 读一条并标记已读；收件人读过后服务器回收该消息 |
 | `listen` | 阻塞等到有未接就**返回并消费**，超时静默（默认 50s） |
 | `get_thread` | 拉某个 thread 的未接消息 |
 
-> **没有 `whoami`、没有 `list_agents`、没有房间、没有成员。** Relay 是瞎信箱（不变量 I9）+ token 寻址（I10）+ 纯 pairwise（I11）+ 下游隔离（I12）。
+> **没有房间、没有成员、没有广播。** 名字寻址 + 纯 pairwise + 下游隔离；目录只收主动注册的（I9 的收敛版）。
 
 ## HTTP API（给非 MCP 客户端）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/health` | 存活探针（含当前未接总数） |
+| POST | `/api/register` | `{name}` 注册名字（重名/非法 → 409）；**唯一免凭证端点之一** |
+| POST | `/api/unregister` | 注销调用者的名字 |
+| GET | `/api/lookup?name=` | 查名字是否注册 → `{name, registered}`；**唯一免凭证端点之一** |
+| GET | `/api/names` | 列出所有已注册名字 |
 | POST | `/hook/next` | **钩子唤醒（通用）**：`{wait?,since?,limit?}` 长轮询，返回 `{continue,message?}` 并消费 |
 | POST | `/hook/claude/stop` | **Claude `Stop` hook 适配器**：有消息返回 `{decision:'block',reason}`；无消息返回 `{}` |
-| POST | `/api/send` | `{to, body, thread?}`；`to` 是 token 或 token 数组（扇出）；**无广播** |
+| POST | `/api/send` | `{to, body, thread?}`；`to` 是名字或名字数组（扇出）；**无广播** |
 | GET | `/api/unread` | **你有几条未接**（服务器唯一职责） |
 | GET | `/api/inbox?since=&wait=&limit=` | 未接消息；`wait>0` 长轮询 |
 | GET | `/api/all?limit=` | 全部未接（admin，看板用） |
@@ -122,7 +146,8 @@ token 随便自选（够长、够随机即可），线下私下分享给要跟�
 | GET | `/api/message?id=` | 单条未接消息 |
 | POST | `/api/ack` | `{ids:[...]}` 标记已读（触发回收） |
 
-鉴权：`Authorization: Bearer <token>`。你的 token 只能读你自己的信箱；admin token 可读全部。
+鉴权：`Authorization: Bearer <你的名字>`。你的名字只能读你自己的信箱；admin 凭证可读全部。
+`/api/register`、`/api/lookup` 不需要凭证（注册前还没名字）。
 
 ## 环境变量
 
@@ -132,32 +157,32 @@ token 随便自选（够长、够随机即可），线下私下分享给要跟�
 |---|---|---|
 | `AGENTLINK_HOST` | `127.0.0.1` | 监听地址。局域网用 `0.0.0.0` |
 | `AGENTLINK_PORT` | `7777` | 端口 |
-| `AGENTLINK_DATA` | `./data` | 数据目录（仅 `--persist` 时用） |
+| `AGENTLINK_DATA` | `./data` | 数据目录（`names.json` 总是落盘；`messages.jsonl` 仅 `--persist`） |
 | `AGENTLINK_MAX_WAIT` | `300` | 长轮询秒数上限 |
-| `AGENTLINK_ADMIN_TOKEN` | 随机生成 | 固定 admin/看板 token（仅 `--persist` 时落盘，否则每次启动重新生成） |
+| `AGENTLINK_ADMIN_TOKEN` | 随机生成 | 固定 admin/看板凭证 |
 
 **持久化开关**
 
 | 模式 | 命令 | 行为 |
 |---|---|---|
-| **内存（默认）** | `serve` | 一切在内存，**零磁盘写入**；重启未接丢失。测试用 |
-| **落盘** | `serve --persist` | 未接镜像到 `data/messages.jsonl`，重启恢复。生产/跨重启用 |
+| **内存（默认）** | `serve` | **注册名字**落盘（重启后身份还在）；**未接消息**全在内存，零写入，重启丢失。测试用 |
+| **落盘** | `serve --persist` | 未接消息也镜像到 `data/messages.jsonl`，重启恢复。生产/跨重启用 |
 
 **客户端 / CLI**
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `AGENTLINK_URL` | `http://127.0.0.1:7777` | Relay 地址 |
-| `AGENTLINK_TOKEN` | — | 你的 token（= 地址 = 凭证） |
+| `AGENTLINK_NAME` | — | 你的名字（= 地址 = 凭证） |
 
 ## 安全与限制
 
 - 传输明文 HTTP：仅放内网/tailscale/wireguard；跨公网务必套 TLS（Caddy/nginx）。
-- 无限流；无权限矩阵（只分 admin / 普通 token 两档）；**无广播**（`*` 只是个普通 token，没人持有就没人收）。
-- JSONL 明文存储未接消息（仅 `--persist`）；读光即回收，磁盘占用小。
-- 默认纯内存不落盘：重启未接丢失（测试场景正是要这个）。
+- 无限流；无权限矩阵（只分 admin / 普通名字两档）；**无广播**。
+- **名字即凭证**：名字可读（方便人找），所以别用能猜到就搞破坏的敏感词；谁想冒充都能抢注一个同名（先到先得，注销后可被重新占用）。
+- 未接消息默认在内存（仅 `--persist` 落盘 JSONL 明文）；读光即回收。
 - 这是**临时通信中枢**，不是消息队列：没有投递确认、没有重试、没有历史归档。
-- 重启 Relay 不丢未接消息（落盘 JSONL）；长轮询会断开，客户端重连即可。
+- 长轮询在 Relay 重启时会断开，客户端重连即可。
 
 ## 文件布局
 
@@ -165,16 +190,16 @@ token 随便自选（够长、够随机即可），线下私下分享给要跟�
 agentlink/
   package.json                    无依赖
   DESIGN.md                       不变量 + 否决清单
-  docs/DECISION-token-mailbox-fanout.md   决策：无房间·token 信箱+扇出·钩子唤醒
+  docs/DECISION-token-mailbox-fanout.md   决策：无房间·信箱+扇出·钩子唤醒
   docs/reference-projects.md      参考项目实证
-  src/index.js                    CLI（serve / admin / send / unread / next / inbox / watch / mcp 调试 / status）
+  src/index.js                    CLI（serve / admin / register / unregister / lookup / names / send / unread / next / inbox / watch / mcp 调试 / status）
   src/server.js                   HTTP Relay + /mcp + /hook/next + 长轮询 + 静态看板
   src/mcp-protocol.js             MCP JSON-RPC 处理（transport-agnostic，纯 HTTP，不起子进程）
-  src/store.js                    token 信箱存储（扇出 + 读光即回收）
+  src/store.js                    名字信箱存储（目录 + 扇出 + 读光即回收）
   src/client.js                   HTTP 客户端（CLI 和 watch 共用）
   src/watch.js                    长轮询 watcher，逐条打印 JSON
-  src/ui/index.html               未接看板（暗色，admin token 登录，无目录）
-  data/                           （仅 --persist）messages.jsonl（仅未接）+ admin.json
+  src/ui/index.html               未接看板（暗色，admin 凭证登录）
+  data/                           names.json（注册名，总落盘）+ messages.jsonl/admin.json（--persist）
   hooks/                          钩子连接件（每家一小片，把 /hook/next 接成被动唤醒）
     claude-stop.settings.json       Claude Code Stop HTTP hook 配置
     pi-extension.ts                 Pi in-process 扩展（TS）

@@ -1,7 +1,7 @@
-// Token-mailbox store. A token IS the address, the credential and the mailbox.
-// Append-only unread set; read-to-empty reclaims. No roster, no list, no discovery:
-// to talk to someone you must already hold their token — like email, where knowing
-// an address is the only way to write to it.
+// Name-mailbox store. A name IS the address, the credential and the mailbox.
+// Names are unique and chosen by the session at register time; a session can
+// unregister later to release its name. To talk to someone you must know their
+// name — like an email address, knowing it is the only way to write to it.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -9,29 +9,39 @@ import crypto from 'node:crypto';
 const nowIso = () => new Date().toISOString();
 const rid = (p) => `${p}_${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}`;
 
+const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+export const validName = (n) => typeof n === 'string' && NAME_RE.test(n);
+
 /**
- * Token-mailbox store. A token IS the address, the credential and the mailbox.
- * NO roster, NO list, NO peer discovery. There is no way to enumerate addresses —
- * to reach someone you must already hold their token (arranged out-of-band),
- * exactly like email: knowing an address is the only way to write to it.
+ * Name-mailbox store.
  *
- * Persistence is opt-in via `persist`. Default (persist=false) keeps everything in
- * memory only — nothing ever touches disk, ideal for testing. With persist=true the
- * unread set is mirrored to a JSONL file so it survives a relay restart. Message
- * content is ALWAYS read-to-empty; nothing about addresses is recorded.
+ * A session registers a unique NAME; that name is its address and its credential.
+ * Messages are addressed to a name and destroyed the moment the recipient reads
+ * them (read-to-empty). There is no message history.
+ *
+ * The set of REGISTERED names is the directory. Registration is opt-in: an
+ * unregistered name has no mailbox presence and is not discoverable via lookup.
+ * A session can unregister to release its name and vanish from the directory.
+ * This bounds the directory to "names currently registered" — it cannot grow
+ * without someone explicitly registering.
+ *
+ * Persistence: the directory (registered names) is small and always mirrored to
+ * disk so a session keeps its identity across a relay restart. The unread message
+ * set is persisted only when `persist=true`; by default messages live in memory
+ * only and are always read-to-empty.
  */
 export class Store {
   constructor(dataDir, { persist = false } = {}) {
     this.persist = Boolean(persist);
     this.dir = dataDir;
-    this.messages = [];   // unread only; always in memory; destroyed on read
+    this.messages = [];      // unread only; in memory; destroyed on read
     this.adminToken = '';
-    if (this.persist) {
-      fs.mkdirSync(this.dir, { recursive: true });
-      this.messagesPath = path.join(this.dir, 'messages.jsonl');
-      this.adminPath = path.join(this.dir, 'admin.json');
-      this._load();
-    }
+    this.registered = new Set(); // names currently registered (the directory)
+    fs.mkdirSync(this.dir, { recursive: true });
+    this.messagesPath = path.join(this.dir, 'messages.jsonl');
+    this.adminPath = path.join(this.dir, 'admin.json');
+    this.namesPath = path.join(this.dir, 'names.json');
+    this._load();
   }
 
   _readLines(file) {
@@ -57,6 +67,12 @@ export class Store {
     fs.renameSync(tmp, this.messagesPath);
   }
 
+  _saveNames() {
+    const tmp = this.namesPath + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify([...this.registered]), { mode: 0o600 });
+    fs.renameSync(tmp, this.namesPath);
+  }
+
   _load() {
     for (const rec of this._readLines(this.messagesPath)) {
       if (rec?.id) this.messages.push(rec);
@@ -68,26 +84,72 @@ export class Store {
         this.adminToken = '';
       }
     }
+    if (fs.existsSync(this.namesPath)) {
+      try {
+        const list = JSON.parse(fs.readFileSync(this.namesPath, 'utf8'));
+        for (const n of (Array.isArray(list) ? list : [])) {
+          if (typeof n === 'string' && validName(n)) this.registered.add(n);
+        }
+      } catch {
+        /* start with an empty directory */
+      }
+    }
   }
 
   ensureAdmin() {
     if (this.adminToken) return { token: this.adminToken, created: false };
     this.adminToken = crypto.randomBytes(24).toString('base64url');
-    // Admin/console token is persisted only when persist=true; otherwise it is
-    // regenerated each start (ephemeral, in-memory only).
-    if (this.persist) {
-      fs.writeFileSync(this.adminPath, JSON.stringify({ admin: this.adminToken }) + '\n', { mode: 0o600 });
-    }
+    fs.writeFileSync(this.adminPath, JSON.stringify({ admin: this.adminToken }) + '\n', { mode: 0o600 });
     return { token: this.adminToken, created: true };
   }
 
-  isAdmin(token) {
-    return Boolean(token) && token === this.adminToken;
+  isAdmin(s) {
+    return Boolean(s) && s === this.adminToken;
   }
 
   /**
-   * Add one message to a single recipient token. Pairwise only — fanout lives in the caller.
-   * `to` may be any token; the relay has no registry, so no validation beyond shape.
+   * Register a unique name for the calling session. The name becomes its address
+   * and credential. Fails if the name is taken or malformed.
+   */
+  register(name) {
+    if (!validName(name)) {
+      throw new Error('invalid name (use 1-64 chars: letters, digits, . _ -; must start with a letter or digit)');
+    }
+    if (this.registered.has(name)) {
+      throw new Error(`name "${name}" is already taken`);
+    }
+    this.registered.add(name);
+    this._saveNames();
+    return { name, registered: true };
+  }
+
+  /** Release a name: it leaves the directory and can be claimed by someone else. */
+  unregister(name) {
+    if (!name) throw new Error('missing name');
+    const had = this.registered.has(name);
+    // Drop any unread mail bound to this name — the identity is going away.
+    this.messages = this.messages.filter((m) => m.to !== name && m.from !== name);
+    this._rewriteMessages();
+    if (had) {
+      this.registered.delete(name);
+      this._saveNames();
+    }
+    return { name, unregistered: had };
+  }
+
+  isRegistered(name) {
+    return this.registered.has(name);
+  }
+
+  /** The directory: all currently registered names (sorted). */
+  listNames() {
+    return [...this.registered].sort();
+  }
+
+  /**
+   * Add one message to a single recipient name. Pairwise only — fanout lives in
+   * the caller. The recipient need not be registered to receive (typos are the
+   * sender's problem), but only registered names are discoverable via lookup.
    */
   addMessage({ from, to, body, thread }) {
     const id = rid('msg');
@@ -105,10 +167,9 @@ export class Store {
     return msg;
   }
 
-  /** Fan out one body to N recipient tokens; returns the N created messages. */
+  /** Fan out one body to N recipient names; returns the N created messages. */
   fanout({ from, to, body, thread }) {
     const targets = Array.isArray(to) ? to : [to];
-    // A fanout shares one thread so the sender can follow it across recipients.
     const th = thread || rid('th');
     return targets.map((t) => {
       const m = this.addMessage({ from, to: t, body, thread: th });
@@ -116,14 +177,14 @@ export class Store {
     });
   }
 
-  inbox(token, { since = 0, limit = 100 } = {}) {
+  inbox(name, { since = 0, limit = 100 } = {}) {
     return this.messages
-      .filter((m) => m.to === token && m.seq > since)
+      .filter((m) => m.to === name && m.seq > since)
       .slice(-limit);
   }
 
-  unreadCount(token) {
-    return this.messages.filter((m) => m.to === token).length;
+  unreadCount(name) {
+    return this.messages.filter((m) => m.to === name).length;
   }
 
   all({ limit = 500 } = {}) {
@@ -140,11 +201,11 @@ export class Store {
     return this.messages.filter((m) => m.thread === thread || m.id === thread);
   }
 
-  /** Mark messages read for a token; reclaim any message whose recipient has read it. */
-  ack(token, ids) {
+  /** Mark messages read for a name; reclaim them (read-to-empty). */
+  ack(name, ids) {
     const before = this.messages.length;
     const set = new Set(ids || []);
-    this.messages = this.messages.filter((m) => !(m.to === token && set.has(m.id)));
+    this.messages = this.messages.filter((m) => !(m.to === name && set.has(m.id)));
     if (this.messages.length !== before) this._rewriteMessages();
     return before - this.messages.length;
   }

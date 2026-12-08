@@ -10,13 +10,13 @@
 #
 # Usage:
 #   AGENTLINK_URL=http://<relay>:7777 \
-#   AGENTLINK_TOKEN=tok-<your-token> \
+#   AGENTLINK_NAME=pi-eng \
 #   CODEX_THREAD=<session-uuid-or-name> \
 #   hooks/codex-queue.sh
 #
 # Env:
 #   AGENTLINK_URL     default http://127.0.0.1:7777
-#   AGENTLINK_TOKEN   your token (address + credential)      [required]
+#   AGENTLINK_NAME    your name (address + credential)       [required]
 #   CODEX_THREAD      Codex session UUID or exact name        [required]
 #   AGENTLINK_WAIT    long-poll seconds per cycle (default 60)
 
@@ -24,12 +24,12 @@ set -euo pipefail
 
 RELAY="${AGENTLINK_URL:-http://127.0.0.1:7777}"
 RELAY="${RELAY%/}"
-TOKEN="${AGENTLINK_TOKEN:-}"
+NAME="${AGENTLINK_NAME:-}"
 THREAD="${CODEX_THREAD:-}"
 WAIT="${AGENTLINK_WAIT:-60}"
 
-if [[ -z "$TOKEN" || -z "$THREAD" ]]; then
-  echo "[agentlink-codex] AGENTLINK_TOKEN and CODEX_THREAD are required" >&2
+if [[ -z "$NAME" || -z "$THREAD" ]]; then
+  echo "[agentlink-codex] AGENTLINK_NAME and CODEX_THREAD are required" >&2
   exit 2
 fi
 
@@ -43,7 +43,7 @@ echo "[agentlink-codex] polling $RELAY/hook/next -> codex queue --thread $THREAD
 while true; do
   payload="$(curl -sS --max-time $((WAIT + 20)) \
     -X POST "$RELAY/hook/next" \
-    -H "authorization: Bearer $TOKEN" \
+    -H "authorization: Bearer $NAME" \
     -H 'content-type: application/json' \
     -d "{\"wait\":$WAIT,\"limit\":5}" || true)"
 

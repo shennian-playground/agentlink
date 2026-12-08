@@ -42,19 +42,19 @@
   <h1>agentlink</h1>
   <span id="state" class="pill">offline</span>
   <span class="sp"></span>
-  <input id="token" type="password" placeholder="admin token" style="width:280px">
+  <input id="token" type="password" placeholder="admin credential" style="width:280px">
   <button id="save">connect</button>
 </header>
 <main>
   <aside>
-    <h2>tokens · unread</h2>
+    <h2>names · unread</h2>
     <div id="tokens"></div>
-    <p class="hint">Recipient tokens seen in unread messages. A token is the mailbox.</p>
+    <p class="hint">Recipient names seen in unread messages. A name is the mailbox.</p>
   </aside>
   <section class="board">
     <div id="board"></div>
     <form class="send" id="send">
-      <input class="to" id="to" placeholder="peer token (a,b = fan out)">
+      <input class="to" id="to" placeholder="peer name (a,b = fan out)">
       <textarea id="body" placeholder="message…  (Enter to send, Shift+Enter newline)"></textarea>
       <button type="submit">send</button>
     </form>
@@ -62,7 +62,7 @@
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
-let token = localStorage.getItem('agentlink.token') || '';
+let token = localStorage.getItem('agentlink.token') || '';  // admin credential
 let msgs = [];
 let filterTo = null;
 const readSet = new Set();
@@ -82,8 +82,8 @@ function setState(on, text) {
   el.style.color = on ? '#3fb950' : '#8b949e';
 }
 
-// Derive recipient tokens + their unread counts from the unread set. No directory:
-// the admin console only sees what flows through the relay.
+// Derive recipient names + their unread counts from the unread set. The admin
+// console sees what flows through the relay; the name directory lives on the server.
 function deriveTokens(list) {
   const counts = {};
   for (const m of list) counts[m.to] = (counts[m.to] || 0) + 1;
@@ -151,7 +151,7 @@ $('send').onsubmit = async (e) => {
   const body = $('body').value;
   if (!to || !body.trim()) return;
   try {
-    // Comma-separated tokens fan out into independent pairwise 1:1s.
+    // Comma-separated names fan out into independent pairwise 1:1s.
     const targets = to.includes(',') ? to.split(',').map((s) => s.trim()).filter(Boolean) : to;
     await api('/api/send', { method: 'POST', body: JSON.stringify({ to: targets, body }) });
     $('body').value = '';

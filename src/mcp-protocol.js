@@ -6,10 +6,44 @@
 // to a JSON-RPC result. A pure notification (result === null, or a message with no id)
 // gets no response body.
 //
-// Addressing: each agent has ONE token. It is its address, its credential and its mailbox.
-// `to` is a peer token (or an array of peer tokens -> fanout into independent 1:1s).
+// Addressing: a session registers a unique NAME; that name IS its address and credential.
+// `to` is a peer name (or an array of peer names -> fanout into independent 1:1s).
 
 const TOOLS = [
+  {
+    name: 'register',
+    description: 'Claim a unique NAME for this session — the name becomes your address and your credential. Call this once when you start. Pick something memorable; peers reach you by this name. Fails if the name is already taken. You can unregister later to release it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Your chosen unique name (1-64 chars: letters, digits, . _ -; must start with a letter or digit).' },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'unregister',
+    description: 'Release your name: it leaves the directory and can be claimed by someone else. Any unread mail bound to it is dropped. Use when you are done and do not want to be reachable.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'lookup',
+    description: 'Check whether a name is registered (i.e. reachable). The only way to confirm a peer exists — there is no global directory to browse. Returns { name, registered: true|false }.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'The peer name to check.' },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'names',
+    description: 'List all currently REGISTERED names (the opt-in directory). Only sessions that explicitly registered appear here; unregistered names are never listed. Bounded — names leave when they unregister.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
   {
     name: 'unread_count',
     description: 'How many unread messages are waiting in MY mailbox. Returns a count only — the server\'s sole job. Decide yourself whether to look.',
@@ -17,12 +51,12 @@ const TOOLS = [
   },
   {
     name: 'send_message',
-    description: 'Send a message to ONE peer token, or fan out to MANY peer tokens (each gets its own independent 1:1; recipients never see each other). `to` is a peer token string, or an array of peer tokens. `thread` is optional to group messages. No broadcast: every message is pairwise. The server does not validate that a token exists — arrange peer tokens out-of-band.',
+    description: 'Send a message to ONE peer name, or fan out to MANY peer names (each gets its own independent 1:1; recipients never see each other). `to` is a peer name string, or an array of peer names. `thread` is optional to group messages. No broadcast: every message is pairwise. You must know the peer\'s name — arrange it out-of-band or via lookup.',
     inputSchema: {
       type: 'object',
       properties: {
         to: {
-          description: 'Recipient token (string) or recipient tokens (array). An array fans out into independent pairwise 1:1s.',
+          description: 'Recipient name (string) or recipient names (array). An array fans out into independent pairwise 1:1s.',
           oneOf: [
             { type: 'string' },
             { type: 'array', items: { type: 'string' } },
@@ -49,7 +83,7 @@ const TOOLS = [
   },
   {
     name: 'read_message',
-    description: 'Read ONE message by id and mark it read (consumes it, reclaims storage). Use board first to see unread without consuming.',
+    description: 'Read ONE message by id and mark it read (consumes it, destroys it). Use board first to see unread without consuming.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string', description: 'Message id from board or inbox.' } },
@@ -94,14 +128,13 @@ export function createHandler(api, _opts = {}) {
       return {
         protocolVersion: params?.protocolVersion || '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.3.0' },
+        serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.4.0' },
         instructions:
-          'agentlink is a blind token mailbox. You have ONE token — it is your address and credential. ' +
-          'Messages are always pairwise. To reach many peers at once, pass an array of peer tokens to send_message; ' +
+          'agentlink is a name mailbox. register(name) ONCE to claim a unique name — it becomes your address and credential. ' +
+          'Peers reach you by that name; you reach them by theirs (use lookup to confirm a name exists, or names to see who registered). ' +
+          'Messages are always pairwise. To reach many peers at once, pass an array of peer names to send_message; ' +
           'each receives its own independent 1:1 and recipients never see each other (no group chat, no many-to-many). ' +
-          'There is NO directory and NO way to list or discover addresses — to reach someone you must already hold their ' +
-          'token, arranged out-of-band, exactly like email: knowing an address is the only way to write to it. ' +
-          'The relay never validates that a token exists. ' +
+          'Messages are destroyed the moment the recipient reads them — there is no history on the server. ' +
           'The server only reports how many unread messages wait for you — decide yourself when to look.',
       };
     },
@@ -117,6 +150,43 @@ export function createHandler(api, _opts = {}) {
       const args = params?.arguments ?? {};
 
       switch (name) {
+        case 'register': {
+          if (!args.name) throw Object.assign(new Error('missing required argument: name'), { code: -32602 });
+          try {
+            const r = await api.register({ name: args.name });
+            return {
+              content: [{ type: 'text', text: `Registered. Your name is "${r.name}" — it is your address. Peers reach you by it.` }],
+              structuredContent: r,
+            };
+          } catch (e) {
+            return { content: [{ type: 'text', text: `register failed: ${e.message}` }], isError: true };
+          }
+        }
+
+        case 'unregister': {
+          const r = await api.unregister();
+          return {
+            content: [{ type: 'text', text: r.unregistered ? `Unregistered "${r.name}". You are no longer reachable by that name.` : `Name "${r.name}" was not registered.` }],
+            structuredContent: r,
+          };
+        }
+
+        case 'lookup': {
+          if (!args.name) throw Object.assign(new Error('missing required argument: name'), { code: -32602 });
+          const r = await api.lookup({ name: args.name });
+          const text = r.registered
+            ? `"${r.name}" is registered and reachable.`
+            : `"${r.name}" is NOT registered (no such mailbox).`;
+          return { content: [{ type: 'text', text }], structuredContent: r };
+        }
+
+        case 'names': {
+          const r = await api.names();
+          const list = r.names || [];
+          const text = list.length ? `Registered names (${list.length}):\n${list.map((n) => `- ${n}`).join('\n')}` : 'No names registered yet.';
+          return { content: [{ type: 'text', text }], structuredContent: { names: list } };
+        }
+
         case 'unread_count': {
           const r = await api.unread();
           return {
@@ -152,7 +222,7 @@ export function createHandler(api, _opts = {}) {
           if (!args.id) throw Object.assign(new Error('missing required argument: id'), { code: -32602 });
           const m = await api.message(args.id);
           const text = `#${m.seq} from=${m.from} id=${m.id} thread=${m.thread}\n${m.body}`;
-          // Consuming: reclaim it.
+          // Consuming: destroy it.
           await api.ack([m.id]);
           return { content: [{ type: 'text', text }], structuredContent: m };
         }

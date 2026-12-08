@@ -4,10 +4,10 @@ import { Client, loadClientConfig } from './client.js';
 
 export async function runWatch({ json = true, env = process.env, logger = console.error } = {}) {
   const cfg = loadClientConfig(env);
-  if (!cfg.token) logger('[agentlink] warning: AGENTLINK_TOKEN not set');
+  if (!cfg.name) logger('[agentlink] warning: AGENTLINK_NAME not set');
   const client = new Client(cfg);
   let lastSeq = Number(env.AGENTLINK_START_SEQ || 0);
-  logger('[agentlink] watching token=' + (cfg.token ? cfg.token.slice(0, 6) + '…' : '(none)') + ' server=' + cfg.url);
+  logger('[agentlink] watching name=' + (cfg.name || '(none)') + ' server=' + cfg.url);
   let stopping = false;
   process.on('SIGINT', () => { stopping = true; process.exit(0); });
   while (!stopping) {

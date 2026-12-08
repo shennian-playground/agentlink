@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // agentlink CLI: relay server + HTTP client helpers.
 // There is no stdio/MCP mode: MCP clients connect over HTTP POST /mcp.
-// Addressing: a token IS the address and the credential. No names, no boxes, no registration.
+// Addressing: a NAME IS the address and the credential. Register a unique name to
+// become reachable; unregister to release it. No tokens.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.js';
@@ -14,16 +15,20 @@ const root = path.resolve(here, '..');
 const DATA = process.env.AGENTLINK_DATA || path.join(root, 'data');
 
 function usage() {
-  console.error(`agentlink — zero-dependency agent mailbox, pure HTTP. A token is the address.
+  console.error(`agentlink — zero-dependency agent mailbox, pure HTTP. A name is the address.
 
   node src/index.js serve            start the relay (HTTP API + /mcp + /hook/next + web console)
-  node src/index.js serve --persist  same, but also mirror unread messages to disk (survive restart)
-  node src/index.js admin            print (or generate) the admin/console token
+  node src/index.js serve --persist  also mirror unread messages to disk (survive restart)
+  node src/index.js admin            print (or generate) the admin/console credential
+  node src/index.js register <name>  claim a unique name as MY address (fails if taken)
+  node src/index.js unregister       release MY name; I am no longer reachable by it
+  node src/index.js lookup <name>    check whether a name is registered (reachable)
+  node src/index.js names            list registered names (the opt-in directory)
   node src/index.js watch            long-poll and print unread messages as JSON lines
-  node src/index.js unread           print how many unread messages MY token has
+  node src/index.js unread           print how many unread messages MY name has
   node src/index.js next [--wait N]  block until a message lands (hook-wake demo; consumes it)
-  node src/index.js send --to <token|token,token,...> --body "..." [--thread <id>]
-                                     to many tokens = fan out into independent 1:1s
+  node src/index.js send --to <name|name,name,...> --body "..." [--thread <id>]
+                                     to many names = fan out into independent 1:1s
   node src/index.js inbox [--wait N] [--since N]   print unread messages
   node src/index.js mcp <jsonrpc>    POST one JSON-RPC line to /mcp (debug)
   node src/index.js status           server health
@@ -31,20 +36,20 @@ function usage() {
 server env:
   AGENTLINK_HOST         default 127.0.0.1 (use 0.0.0.0 for LAN)
   AGENTLINK_PORT         default 7777
-  AGENTLINK_DATA         default ./data (only used with --persist)
+  AGENTLINK_DATA         default ./data
   AGENTLINK_MAX_WAIT     default 300 (seconds, listen/inbox cap)
-  AGENTLINK_ADMIN_TOKEN  optional: pin the console/admin token
+  AGENTLINK_ADMIN_TOKEN  optional: pin the console/admin credential
 
-By default the relay keeps everything IN MEMORY ONLY — no unread message is ever
-written to disk (ideal for testing; read-to-empty reclaim applies within the process).
-Pass --persist to mirror the unread set to data/messages.jsonl so it survives a restart.
+The directory (registered names) is mirrored to disk so names survive a restart.
+By default unread MESSAGES stay IN MEMORY ONLY (read-to-empty); pass --persist to
+mirror the unread set to data/messages.jsonl so messages survive a restart too.
 
 client env:
   AGENTLINK_URL          default http://127.0.0.1:7777
-  AGENTLINK_TOKEN        your token (= your mailbox address = your credential)
+  AGENTLINK_NAME         your name (= your mailbox address = your credential)
 
-There is no registration and no directory: pick a token out-of-band and share it
-with peers. Anyone holding a token can post to and read that mailbox.`);
+A name is unique and opt-in: register to be discoverable via lookup/names; unregister
+to vanish. Anyone who knows your name can write to you.`);
 }
 
 function argValue(argv, flag) {
@@ -67,8 +72,9 @@ async function main() {
     const port = Number(process.env.AGENTLINK_PORT || 7777);
     const maxWait = Number(process.env.AGENTLINK_MAX_WAIT || 300);
     const { server } = await startServer({ store, host, port, maxWait });
-    console.error('[agentlink] storage:', persist ? `disk (${DATA}/messages.jsonl)` : 'MEMORY ONLY (no disk writes; pass --persist to persist)');
-    console.error('[agentlink] admin/console token:', store.adminToken);
+    console.error('[agentlink] names dir:', `${DATA}/names.json (always on disk)`);
+    console.error('[agentlink] storage:', persist ? `messages on disk (${DATA}/messages.jsonl)` : 'messages MEMORY ONLY (no disk writes; pass --persist to persist)');
+    console.error('[agentlink] admin/console credential:', store.adminToken);
     process.on('SIGINT', () => server.close(() => process.exit(0)));
     process.on('SIGTERM', () => server.close(() => process.exit(0)));
     return;
@@ -78,8 +84,37 @@ async function main() {
     const persist = argv.includes('--persist');
     const store = new Store(DATA, { persist });
     const { token, created } = store.ensureAdmin();
-    if (created) console.error(`[agentlink] generated admin token${persist ? '' : ' (ephemeral — memory only, changes each start)'}`);
+    if (created) console.error(`[agentlink] generated admin credential`);
     console.log(token);
+    return;
+  }
+
+  if (cmd === 'register') {
+    const client = new Client(loadClientConfig(process.env));
+    const name = argv[1];
+    if (!name) throw new Error('usage: register <name>');
+    const r = await client.register(name);
+    console.log(JSON.stringify(r));
+    return;
+  }
+
+  if (cmd === 'unregister') {
+    const client = new Client(loadClientConfig(process.env));
+    console.log(JSON.stringify(await client.unregister()));
+    return;
+  }
+
+  if (cmd === 'lookup') {
+    const client = new Client(loadClientConfig(process.env));
+    const name = argv[1];
+    if (!name) throw new Error('usage: lookup <name>');
+    console.log(JSON.stringify(await client.lookup(name)));
+    return;
+  }
+
+  if (cmd === 'names') {
+    const client = new Client(loadClientConfig(process.env));
+    console.log(JSON.stringify(await client.names()));
     return;
   }
 
@@ -88,7 +123,7 @@ async function main() {
     const to = argValue(argv, '--to');
     const body = argValue(argv, '--body');
     const thread = argValue(argv, '--thread');
-    if (!to || !body) throw new Error('usage: send --to <token|token,token,...> --body "..." [--thread <id>]');
+    if (!to || !body) throw new Error('usage: send --to <name|name,name,...> --body "..." [--thread <id>]');
     // A comma-separated --to fans out into independent pairwise 1:1s.
     const targets = to.includes(',') ? to.split(',').map((s) => s.trim()).filter(Boolean) : to;
     const msg = await client.send({ to: targets, body, thread });
@@ -134,7 +169,7 @@ async function main() {
     const cfg = loadClientConfig(process.env);
     const res = await fetch(cfg.url.replace(/\/+$/, '') + '/mcp', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json', authorization: 'Bearer ' + cfg.token },
+      headers: { 'content-type': 'application/json', accept: 'application/json', authorization: 'Bearer ' + cfg.name },
       body: line,
     });
     console.log(await res.text());

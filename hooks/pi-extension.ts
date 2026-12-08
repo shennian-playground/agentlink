@@ -11,7 +11,7 @@
  * Install: copy to ~/.pi/agent/extensions/agentlink-wake.ts (or a subdir with
  * index.ts). Configure the relay URL and your token below, or via env:
  *   AGENTLINK_URL    default http://127.0.0.1:7777
- *   AGENTLINK_TOKEN  your token (address + credential)
+ *   AGENTLINK_NAME  your name (address + credential)
  *   AGENTLINK_WAIT   long-poll seconds per settle (default 60)
  */
 
@@ -21,13 +21,13 @@ interface ExtensionAPI {
 }
 
 const URL_ = (process.env.AGENTLINK_URL || 'http://127.0.0.1:7777').replace(/\/+$/, '');
-const TOKEN = process.env.AGENTLINK_TOKEN || '';
+const NAME = process.env.AGENTLINK_NAME || "";
 const WAIT = Number(process.env.AGENTLINK_WAIT || 60);
 const MAX_WAIT_CAP = Number(process.env.AGENTLINK_MAX_WAIT || 300);
 
 /** Long-poll /hook/next once. Returns the delivered message text, or null on timeout. */
 async function nextMessage(): Promise<string | null> {
-  if (!TOKEN) return null;
+  if (!NAME) return null;
   const wait = Math.min(WAIT, MAX_WAIT_CAP);
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), (wait + 20) * 1000);
@@ -36,7 +36,7 @@ async function nextMessage(): Promise<string | null> {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: `Bearer ${TOKEN}`,
+        authorization: `Bearer ${NAME}`,
       },
       body: JSON.stringify({ wait, limit: 5 }),
       signal: ac.signal,
@@ -55,7 +55,7 @@ async function nextMessage(): Promise<string | null> {
 }
 
 export default function agentlinkWake(pi: ExtensionAPI) {
-  if (!TOKEN) {
+  if (!NAME) {
     // No token configured — register nothing rather than spin on a dead endpoint.
     return;
   }

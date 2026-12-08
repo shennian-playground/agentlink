@@ -1,4 +1,4 @@
-// Central relay. A token IS the address, the credential and the mailbox.
+// Central relay. A name IS the address, the credential and the mailbox.
 // Pure HTTP: JSON API + MCP endpoint (/mcp) + hook wake endpoint (/hook/next) + web console.
 // No subprocess is ever spawned; MCP clients POST JSON-RPC to /mcp.
 import http from 'node:http';
@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHandler } from './mcp-protocol.js';
+import { validName } from './store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiDir = path.join(here, 'ui');
@@ -44,15 +45,15 @@ function serveStatic(res, pathname) {
 }
 
 export async function startServer({ store, host = '127.0.0.1', port = 7777, maxWait = 300, logger = console.error } = {}) {
-  // Block until a message arrives for `token`; returns the messages and consumes them
+  // Block until a message arrives for `name`; returns the messages and consumes them
   // when consume=true (used by the hook wake and by listen).
-  async function waitFor(token, { since = 0, wait = 0, limit = 10, consume = false }) {
+  async function waitFor(name, { since = 0, wait = 0, limit = 10, consume = false }) {
     const started = Date.now();
     const deadline = started + Math.min(Math.max(0, wait), maxWait) * 1000;
     for (;;) {
-      const messages = store.inbox(token, { since, limit });
+      const messages = store.inbox(name, { since, limit });
       if (messages.length > 0) {
-        if (consume) store.ack(token, messages.map((m) => m.id));
+        if (consume) store.ack(name, messages.map((m) => m.id));
         return { messages, waited: Math.round((Date.now() - started) / 1000) };
       }
       const left = deadline - Date.now();
@@ -74,22 +75,53 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { ok: true, uptime: process.uptime(), unread: store.messages.length });
       }
 
-      // The caller's token: its mailbox address and its credential, one and the same.
+      // The caller's name: its mailbox address and its credential, one and the same.
       const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-      const token = (req.headers['x-agent-token'] || bearer || '').toString().trim();
-      const isAdmin = store.isAdmin(token);
+      const name = (req.headers['x-agent-name'] || bearer || '').toString().trim();
+      const isAdmin = store.isAdmin(name);
 
-      if ((pathname.startsWith('/api/') || pathname === '/mcp' || pathname.startsWith('/hook/')) && !token) {
-        return json(res, 401, { error: 'missing token' });
+      // /register and /lookup are the only endpoints reachable before you have a name.
+      const openPath = pathname === '/api/register' || pathname === '/api/lookup';
+      if ((pathname.startsWith('/api/') || pathname === '/mcp' || pathname.startsWith('/hook/')) && !name && !openPath) {
+        return json(res, 401, { error: 'missing name (register first)' });
       }
 
-      // ---- hook wake: block until a peer message lands in this token's mailbox ----
+      // ---- register: claim a unique name; it becomes this session's address ----
+      if (req.method === 'POST' && pathname === '/api/register') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const want = String(body.name ?? '').trim();
+        try {
+          return json(res, 200, store.register(want));
+        } catch (e) {
+          return json(res, 409, { error: String(e?.message || e) });
+        }
+      }
+
+      // ---- lookup: resolve a registered name (the only way to find a peer) ----
+      if (req.method === 'GET' && pathname === '/api/lookup') {
+        const q = url.searchParams.get('name');
+        if (!q) return json(res, 400, { error: 'missing name' });
+        const found = store.isRegistered(q);
+        return json(res, 200, found ? { name: q, registered: true } : { name: q, registered: false });
+      }
+
+      // ---- unregister: release this name and vanish from the directory ----
+      if (req.method === 'POST' && pathname === '/api/unregister') {
+        return json(res, 200, store.unregister(name));
+      }
+
+      // ---- list registered names (opt-in directory) ----
+      if (req.method === 'GET' && pathname === '/api/names') {
+        return json(res, 200, { names: store.listNames() });
+      }
+
+      // ---- hook wake: block until a peer message lands in this name's mailbox ----
       if (req.method === 'POST' && pathname === '/hook/next') {
         const body = JSON.parse(await readBody(req) || '{}');
         const wait = Number(body.wait ?? url.searchParams.get('wait') ?? 60);
         const since = Number(body.since ?? 0);
         const limit = Math.min(Number(body.limit ?? 1), 50);
-        const { messages, waited } = await waitFor(token, { since, wait, limit, consume: true });
+        const { messages, waited } = await waitFor(name, { since, wait, limit, consume: true });
         if (!messages.length) {
           // continue:false lets the hook let the agent truly stop.
           return json(res, 200, { continue: false, waited });
@@ -99,14 +131,10 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       }
 
       // ---- Claude Code `Stop` hook adapter ----
-      // Claude POSTs here when it is about to stop. We long-poll /hook/next and translate:
-      //   peer message arrived -> { decision:'block', reason } (reason becomes the next turn)
-      //   nothing arrived      -> {} (let Claude stop cleanly)
-      // This is the first concrete "hook connection piece" — thin, stateless, per-client.
       if (req.method === 'POST' && pathname === '/hook/claude/stop') {
         const body = JSON.parse(await readBody(req) || '{}');
         const wait = Number(body.wait ?? 60);
-        const { messages } = await waitFor(token, { wait, limit: 5, consume: true });
+        const { messages } = await waitFor(name, { wait, limit: 5, consume: true });
         if (!messages.length) return json(res, 200, {});
         const reason = 'You have new agentlink message(s). Address them, then you may stop.\n' +
           messages.map((m) => `[from ${m.from}] ${m.body}`).join('\n');
@@ -121,37 +149,51 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         try { msg = JSON.parse(raw); } catch { return json(res, 400, { error: 'not JSON' }); }
 
         const api = {
+          register: (o) => {
+            const want = String(o?.name ?? '').trim();
+            try {
+              return store.register(want);
+            } catch (e) {
+              throw new Error(String(e?.message || e));
+            }
+          },
+          unregister: () => store.unregister(name),
+          lookup: (o) => {
+            const q = String(o?.name ?? '').trim();
+            if (!q) throw new Error('missing name');
+            return { name: q, registered: store.isRegistered(q) };
+          },
+          names: () => ({ names: store.listNames() }),
           send: (o) => {
-            if (!o.to) throw new Error('missing "to" (a peer token, or an array of peer tokens to fan out)');
-            const msgs = store.fanout({ from: token, to: o.to, body: o.body, thread: o.thread });
+            if (!o.to) throw new Error('missing "to" (a peer name, or an array of peer names to fan out)');
+            const msgs = store.fanout({ from: name, to: o.to, body: o.body, thread: o.thread });
             const first = msgs[0];
             return { seq: first.seq, id: first.id, thread: first.thread, to: msgs.map((m) => m.to), count: msgs.length };
           },
-          unread: () => ({ unread: isAdmin ? store.messages.length : store.unreadCount(token) }),
+          unread: () => ({ unread: isAdmin ? store.messages.length : store.unreadCount(name) }),
           inbox: ({ since = 0, wait = 0, limit = 20 }) => (
             isAdmin
               ? { messages: store.all({ limit: Math.min(limit, 1000) }) }
-              : waitFor(token, { since, wait, limit })
+              : waitFor(name, { since, wait, limit })
           ),
           message: (id) => {
             const m = store.getMessage(id);
             if (!m) throw new Error('message not found or already reclaimed');
-            if (!isAdmin && m.to !== token) throw new Error('not a recipient');
+            if (!isAdmin && m.to !== name) throw new Error('not a recipient');
             return m;
           },
           thread: (id) => ({
-            messages: store.thread(id).filter((m) => isAdmin || m.to === token),
+            messages: store.thread(id).filter((m) => isAdmin || m.to === name),
           }),
-          ack: (ids) => ({ acked: store.ack(token, ids) }),
+          ack: (ids) => ({ acked: store.ack(name, ids) }),
           wait: async ({ timeout_seconds = 50, limit = 10 }) => {
             if (isAdmin) return { messages: [], waited: Number(timeout_seconds) };
-            const { messages, waited } = await waitFor(token, { wait: timeout_seconds, limit, consume: true });
+            const { messages, waited } = await waitFor(name, { wait: timeout_seconds, limit, consume: true });
             return { messages, waited };
           },
         };
 
         const perRequest = createHandler(api, { logger });
-        // handle() returns a full JSON-RPC response object, or null for a pure notification.
         const response = await perRequest(msg);
         if (response === null) return json(res, 202, { jsonrpc: '2.0' });
         const accept = String(req.headers.accept || '');
@@ -168,16 +210,16 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const to = body.to;
         const text = String(body.body ?? '');
         const targets = Array.isArray(to) ? to : (to ? [String(to)] : []);
-        if (!targets.length) return json(res, 400, { error: 'missing "to" (a peer token or an array)' });
+        if (!targets.length) return json(res, 400, { error: 'missing "to" (a peer name or an array)' });
         if (!text) return json(res, 400, { error: 'missing "body"' });
-        const from = isAdmin ? String(body.from || 'admin') : token;
+        const from = isAdmin ? String(body.from || 'admin') : name;
         const msgs = store.fanout({ from, to: targets, body: text, thread: body.thread ? String(body.thread) : undefined });
         return json(res, 200, { thread: msgs[0].thread, to: msgs.map((m) => m.to), count: msgs.length });
       }
 
       if (req.method === 'GET' && pathname === '/api/unread') {
         if (isAdmin) return json(res, 403, { error: 'admin has no mailbox; use /api/all' });
-        return json(res, 200, { unread: store.unreadCount(token) });
+        return json(res, 200, { unread: store.unreadCount(name) });
       }
 
       if (req.method === 'GET' && pathname === '/api/inbox') {
@@ -185,7 +227,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const since = Number(url.searchParams.get('since') || 0);
         const wait = Number(url.searchParams.get('wait') || 0);
         const limit = Math.min(Number(url.searchParams.get('limit') || 100), 500);
-        const { messages } = await waitFor(token, { since, wait, limit });
+        const { messages } = await waitFor(name, { since, wait, limit });
         return json(res, 200, { messages });
       }
 
@@ -199,7 +241,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const id = url.searchParams.get('id');
         const m = id ? store.getMessage(id) : null;
         if (!m) return json(res, 404, { error: 'message not found or already reclaimed' });
-        if (!isAdmin && m.to !== token) return json(res, 403, { error: 'not a recipient' });
+        if (!isAdmin && m.to !== name) return json(res, 403, { error: 'not a recipient' });
         return json(res, 200, m);
       }
 
@@ -207,14 +249,14 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const id = url.searchParams.get('id');
         if (!id) return json(res, 400, { error: 'missing id' });
         const msgs = store.thread(id);
-        if (!isAdmin && !msgs.some((m) => m.to === token)) return json(res, 403, { error: 'not a recipient' });
+        if (!isAdmin && !msgs.some((m) => m.to === name)) return json(res, 403, { error: 'not a recipient' });
         return json(res, 200, { thread: msgs.length ? msgs[0].thread : String(id), messages: msgs });
       }
 
       if (req.method === 'POST' && pathname === '/api/ack') {
         const body = JSON.parse(await readBody(req) || '{}');
         const ids = Array.isArray(body.ids) ? body.ids : [];
-        return json(res, 200, { acked: store.ack(isAdmin ? 'admin' : token, ids) });
+        return json(res, 200, { acked: store.ack(isAdmin ? 'admin' : name, ids) });
       }
 
       return json(res, 404, { error: 'not found' });
