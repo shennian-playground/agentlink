@@ -80,9 +80,13 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       const name = (req.headers['x-agent-name'] || bearer || '').toString().trim();
       const isAdmin = store.isAdmin(name);
 
-      // /register and /lookup are the only endpoints reachable before you have a name.
-      const openPath = pathname === '/api/register' || pathname === '/api/lookup';
-      if ((pathname.startsWith('/api/') || pathname === '/mcp' || pathname.startsWith('/hook/')) && !name && !openPath) {
+      // /register and /lookup are the only REST endpoints reachable before you have a name.
+      // NOTE: /mcp is intentionally NOT gated here — MCP `initialize` and `tools/list` are
+      // protocol-level handshakes a client MUST be able to complete before it has claimed a
+      // name. Identity is enforced per tool-call inside the MCP handler (send/read/listen throw
+      // "missing name" if there's no Bearer), not at the transport boundary.
+      const openPath = pathname === '/api/register' || pathname === '/api/lookup' || pathname === '/mcp';
+      if ((pathname.startsWith('/api/') || pathname.startsWith('/hook/')) && !name && !openPath) {
         return json(res, 401, { error: 'missing name (register first)' });
       }
 
