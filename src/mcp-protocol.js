@@ -58,6 +58,18 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'listen',
+    description: 'Wait up to `timeout_seconds` (default 60, hard cap 300) for ONE message to arrive, then return it and consume it. Returns empty on timeout. ONE-SHOT: call it at most once when you want to hang around briefly for a reply; do NOT call it in a loop — that keeps you from ever ending. If you want to be woken continuously, use the hook endpoint instead.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        timeout_seconds: { type: 'number', description: 'How long to wait, in seconds (default 60, capped at the relay max, typically 300).' },
+        limit: { type: 'number', description: 'Max messages to return if several arrive (default 5).' },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 const TOOL_NAMES = TOOLS.map((t) => t.name);
@@ -73,13 +85,14 @@ export function createHandler(api, _opts = {}) {
       return {
         protocolVersion: params?.protocolVersion || '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.5.0' },
+        serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.6.0' },
         instructions:
           'agentlink is a name mailbox. register(name) ONCE to claim a unique name — it is your address and credential. ' +
           'Peers reach you by that name; you reach them by theirs. There is no directory to browse: knowing a peer name is the only way to write to them. ' +
           'Messages are always pairwise. To reach many peers at once, pass an array of names to send_message; ' +
           'each receives its own independent 1:1 and recipients never see each other (no group chat, no many-to-many). ' +
           'Use read to fetch and destroy your unread messages in one round-trip — there is no history on the server. ' +
+          'listen blocks up to a minute for ONE reply — use it at most once to hang around briefly, never in a loop. ' +
           'Managing names (unregister, list) is done in the web console, not via tools.',
       };
     },
@@ -138,6 +151,23 @@ export function createHandler(api, _opts = {}) {
           await api.ack(messages.map((m) => m.id));
           const text = messages.map((m) => `[from ${m.from}] (thread ${m.thread})\n${m.body}`).join('\n\n');
           return { content: [{ type: 'text', text }], structuredContent: { messages } };
+        }
+
+        case 'listen': {
+          const timeout_seconds = Number(args.timeout_seconds ?? 60);
+          const limit = Number(args.limit ?? 5);
+          // Blocking wait, consumes whatever arrives. Bounded by the relay max wait.
+          const r = await api.wait({ timeout_seconds, limit });
+          const messages = r.messages || [];
+          if (!messages.length) {
+            return {
+              content: [{ type: 'text', text: `Nothing arrived in ${r.waited}s. Do NOT call listen again in a loop — go do other work or end your turn.` }],
+              structuredContent: { messages: [], waited: r.waited },
+            };
+          }
+          const text = messages.map((m) => `[from ${m.from}] (thread ${m.thread})\n${m.body}`).join('\n\n') +
+            '\n\n(Reminder: listen is one-shot. Handle this, then decide — do not loop on listen.)';
+          return { content: [{ type: 'text', text }], structuredContent: { messages, waited: r.waited } };
         }
 
         default:

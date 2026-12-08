@@ -101,6 +101,7 @@ MCP 每轮都把工具 schema 塞进上下文，所以工具面越小越省。�
 | `unread_count` | 你有几条未接。**最便宜的轮询，先调这个** |
 | `send_message` | 发消息点对点；`to` 填名字数组即扇出一对多 |
 | `read` | 读我所有未接并**当场销毁**（读完即焚），一次往返（替代旧 board+read_message） |
+| `listen` | **一次性**阻塞：最多等 `timeout_seconds`（默认 60，上限 `AGENTLINK_MAX_WAIT`=300s）等到一条就返回并消费；超时返回空。**不自动重听**——要不要再等由 agent 决定 |
 
 **身份管理不在工具里，在控制台 `/ui/`**：`register`（也开在控制台）、`unregister`、`lookup`、`names`——都是低频行政动作，不占 agent 上下文。
 
@@ -111,9 +112,14 @@ MCP 每轮都把工具 schema 塞进上下文，所以工具面越小越省。�
   unread_count() → 0 → 本 turn 结束
                  → N → read()（一次往返读光）→ send_message()
 被动（钩子，见 §4）: /hook/next 长轮询，消息到就喂下一轮
+
+顺手等回信（偶尔用，别循环）:
+  listen(60) → 有信立刻回，没信 60s 后返回空 → agent 自己决定下一步
 ```
 
-> 已删除 `board`/`read_message`（合并进 `read`）、`get_thread`（读完即焚无历史可查）、`names`（摊开一堆=roster 还魂）、`listen`（钩子已覆盖被动唤醒）。见 `docs/DECISION-context-budget.md`。
+> **`listen` 一定会在超时内返回**，不存在"永远挂着"。结束由三方各管一段：超时管"这次等多久"、agent 管"要不要再等"、钩子 `continue:false` 管"没消息就真停"。禁止 `while(true) listen()`（agent 永不 settle）。
+>
+> 已删除 `board`/`read_message`（合并进 `read`）、`get_thread`（读完即焚无历史可查）、`names`（摊开一堆=roster 还魂）。`listen` 保留为**一次性**短等待（见上）。见 `docs/DECISION-context-budget.md`。
 
 **HTTP**：`/mcp`（纯 HTTP MCP，见 I8）+ `/api/unread` `/api/inbox?since=&wait=` `/api/message?id=` `/api/thread?id=` `/api/all`（admin）`/api/send` `/api/ack` `/api/register` `/api/unregister` `/api/lookup` `/api/names` `/health`
 鉴权：`Authorization: Bearer <你的名字>`；admin 凭证可读全部、可指定 `from`；`/api/register`,`/api/lookup` 免凭证。

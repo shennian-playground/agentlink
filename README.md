@@ -118,8 +118,12 @@ Claude Code / Codex 同理：MCP type 选 **http**，`url` 填 `http://<relay-ho
 | `unread_count` | **你有几条未接**（最便宜，先调这个） |
 | `send_message` | `to` 填对方名字，或名字数组（**扇出一对多**，收件人彼此不可见）；**无广播** |
 | `read` | 读我所有未接并**当场销毁**（读完即焚），一次往返搞定（替代旧的 board+read_message） |
+| `listen` | **一次性**阻塞：最多等 `timeout_seconds`（默认 60，硬上限 300 秒）等到一条消息就返回并消费，超时返回空。**只用来"顺手等个回信"，别写循环** |
 
-> **没有房间、没有成员、没有广播、没有 `names`/`lookup`/`unregister`/`board`/`listen`/`get_thread`。**
+> `listen` 是**一次性**的，不是"进入对话死等模式"。等不到就返回空，**agent 自己决定要不要再调**。
+> 别写 `while(true) listen()`——那会让 agent 永不结束、每轮都在烧 context。想"连续被唤醒"用钩子 `/hook/next`，它发生在 turn 之外、免费。
+
+> **没有房间、没有成员、没有广播、没有 `names`/`lookup`/`unregister`/`board`/`get_thread`。**
 > 名字寻址 + 纯 pairwise + 下游隔离；`lookup`（查号）、`unregister`（注销）、`names`（列表）在控制台，不占 agent 工具上下文。
 
 ## HTTP API（给非 MCP 客户端）
