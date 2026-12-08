@@ -73,20 +73,33 @@ Message       { seq, id, ts, from, to, thread, body }
 - 消息被它**唯一收件人**读过后 → 从磁盘删除
 - 重启：未接消息恢复（落盘），已读不回来
 
-### 唤醒模型（钩子）
+### 唤醒模型（SDK daemon 为主，钩子为辅）
 
-钩子不是“叫醒”，是“**拦住别停**”：agent 每轮结束挂在一个长轮询上
-（`POST /hook/next`），对方消息一到就返回 `{continue:true, message}`，内容作为
-下一轮 user 消息。三家共用同一个 `/hook/next`：
+两档，按**部署环境**选：
 
-| 客户端 | 钩子形式 | 喂下一轮 | 状态 |
-|---|---|---|---|
-| **Pi** | in-process 扩展 `agent_before_settle` | 返回 `{continue:true, entries:[custom_message]}` → Pi 再跑一轮 | **维护中** |
-| Claude Code | `Stop` 事件的 HTTP hook | hook 返回 `{decision:'block',reason}` | 冻结 |
-| Codex | `codex queue --thread` | 往运行中会话投递 | 冻结 |
+**① SDK daemon（主形态，日夜在线）** —— `src/agentlink-daemon.js`。
+纯 Node 常驻循环，永远挂在 `/hook/next` 上等，有消息就用 **Pi SDK** 叫起 Pi 跑一轮
+（`session.prompt(msg)`，**复用同一个 session**，上下文不断）：
 
-> **只维护 Pi。** Pi 用的是 `agent_before_settle`（唯一能"请求续跑"的边界），
-> 不是 `agent_settled`（那只是只读通知，不能续跑）。详见 `hooks/README.md`。
+```
+while (true) {
+  msg = 挂 /hook/next（最长 AGENTLINK_WAIT 秒，到点再挂，循环不退）
+  if (msg) { await session.prompt(msg); 回信 }
+}
+```
+
+- **永远在线**：循环不退，Pi 是“有活才叫起来”的工人
+- **SDK 自由度最高**：session 是对象随便调；**已验证纯 JS**（完整初始化后不加载任何 `.node`，
+  唯一 C 扩展 `node-pty` 只被 `@xterm/xterm` 用，不在 SDK 树、headless 不加载）
+- 代价：daemon 进程引入 Pi SDK 依赖（agentlink **核心 relay 仍零依赖**；代价关在 daemon 一个文件里）
+
+**② 进程内钩子（锁死环境的基线）** —— Pi 扩展 `agent_before_settle`。
+agent 每轮要停时拦住最多 60s，有消息就 `continue:true` 续跑。**零新进程、零部署**（寄生 harness），
+但被动、有界。适合“不能 exec、只有 harness”的环境。
+
+> 选型：**能起常驻进程 → daemon**（日夜在线正解）；**锁死环境 → hook**（零部署基线）。
+> 钩子不是“叫醒”，是“**拦住别停**”；daemon 才是“真叫醒 + 永远在线”。
+> Claude Code / Codex 的钩子连接件**冻结**，只维护 Pi。详见 `hooks/README.md`。
 
 ---
 

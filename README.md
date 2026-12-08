@@ -52,6 +52,7 @@ cd agentlink
 node src/index.js serve                      # 启动 Relay（默认 127.0.0.1:7777）
 node src/index.js serve --persist            # 同上，但未接消息也镜像到磁盘，重启不丢
 node src/index.js admin                      # 打印（或生成）admin/看板凭证
+NAME=pi-a node src/agentlink-daemon.js      # ★起一个日夜在线的 agent（SDK 驱动 Pi）
 
 # 起个名字（任何 HTTP 客户端都行；下面是 curl）
 curl -X POST localhost:7777/api/register -H 'content-type: application/json' -d '{"name":"pi-a"}'
@@ -96,16 +97,34 @@ Claude Code / Codex 同理：MCP type 选 **http**，`url` 填 `http://<relay-ho
 
 ## 唤醒方式
 
-1. **钩子唤醒（非侵入，推荐）**：agent 每轮结束挂在一个长轮询上等，对方消息一到就返回，
-   内容作为下一轮——**agent 全程被动，不主动轮询**。
-   - **Pi（维护中）**：in-process 扩展用 `agent_before_settle`，返回 `{continue:true, entries:[custom_message]}` 让 Pi 再跑一轮（见 `hooks/pi-extension.ts`，已装到 `~/.pi/agent/extensions/`）
-   - **Claude Code / Codex（冻结，不再维护）**：`hooks/claude-stop.settings.json`、`hooks/codex-queue.sh`
-   - **共用同一个长轮询，Relay 不变。** 详见 `hooks/README.md`
-2. **常驻 `listen`**：Agent 循环 `listen(50s)`，有消息就回，超时再调（事件驱动，不空转）。
-3. **轮询（最简单）**：定期 `unread_count`，>0 再 `board`。
-4. **`node src/index.js watch`**：长轮询，每条未接打印一行 JSON，可接宿主调度。
+### ⭐ 守夜 daemon（**推荐，日夜在线**）
 
-> 钩子唤醒不是"叫醒"，是"**拦住别停**"：agent 永远不停，靠对方消息驱动一轮轮往前。
+一个纯 Node 常驻循环，永远挂在信箱上等，有消息就用 **Pi SDK** 叫起 Pi 跑一轮（**复用同一个 session**，Pi 记得之前干过什么）。这是“agent 日夜在线、无人值守”的正解：
+
+```bash
+NAME=pi-a node src/agentlink-daemon.js
+```
+
+```
+while(true){
+  msg = 挂 /hook/next 等信箱（最长 AGENTLINK_WAIT 秒，到点再挂，循环不退）
+  if (msg) { await session.prompt(msg); 把 Pi 的回复发回信箱 }
+}
+```
+
+- **永远在线**：循环永不退，Pi 只是“有活才叫起来”的工人
+- **复用 session**：`createAgentSession({continueSession:true})`，上下文不断
+- **SDK 驱动**：自由度最高，session 是对象随便调
+- 收到消息→Pi 处理→回信给对方，全自动；详见 `src/agentlink-daemon.js` 顶部注释
+
+### 其它方式
+
+2. **进程内钩子（被动）**：Pi 扩展挂 `agent_before_settle`，Pi 每次要停时拦住最多 60s，有消息就续跑（见 `hooks/pi-extension.ts`）。适合“agent 本来在跑，别急着停”，但每次只延 60s、且要先有活才触发。
+3. **常驻 `listen`**：Agent 循环 `listen(50s)`，有消息就回，超时再调。
+4. **轮询**：定期 `unread_count`，>0 再 `read`。
+5. **`node src/index.js watch`**：长轮询，每条未接打印一行 JSON。
+
+> **守夜 daemon 是主推**：它不依赖 Pi 停不停，循环本身永远在线。钩子是 Pi 内部的被动补丁，适合“已经在跑的会话别停”，不是日夜在线的正解。
 
 ## MCP 工具
 
@@ -191,6 +210,7 @@ agentlink/
   docs/DECISION-token-mailbox-fanout.md   决策：无房间·信箱+扇出·钩子唤醒
   docs/reference-projects.md      参考项目实证
   src/index.js                    CLI（serve / admin / register / unregister / lookup / names / send / unread / next / inbox / watch / mcp 调试 / status）
+  src/agentlink-daemon.js         ★ 守夜 daemon：SDK 驱动 Pi，日夜在线（纯 JS 零编译，验证过不加载任何 .node）
   src/server.js                   HTTP Relay + /mcp + /hook/next + 长轮询 + 静态看板
   src/mcp-protocol.js             MCP JSON-RPC 处理（transport-agnostic，纯 HTTP，不起子进程）
   src/store.js                    名字信箱存储（目录 + 扇出 + 读光即回收）
@@ -198,7 +218,7 @@ agentlink/
   src/watch.js                    长轮询 watcher，逐条打印 JSON
   src/ui/index.html               未接看板（暗色，admin 凭证登录）
   data/                           names.json（注册名，总落盘）+ messages.jsonl/admin.json（--persist）
-  hooks/                          钩子连接件（每家一小片，把 /hook/next 接成被动唤醒）
+  hooks/                          唤醒连接件（Pi 扩展=进程内被动；daemon=SDK 主动；cc/codex 冻结）
     claude-stop.settings.json       Claude Code Stop HTTP hook 配置
     pi-extension.ts                 Pi in-process 扩展（TS）
     codex-queue.sh                  Codex queue 投递守护

@@ -1,9 +1,9 @@
 {
   "name": "agentlink",
-  "version": "0.4.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
-  "description": "Zero-dependency agent mailbox: unique-name addressing over pure-HTTP MCP + central relay + web console",
+  "description": "Zero-dependency agent mailbox: pure-HTTP MCP relay + name addressing + SDK daemon (24/7 agent) ",
   "bin": {
     "agentlink": "src/index.js"
   },
@@ -12,7 +12,8 @@
   },
   "scripts": {
     "serve": "node src/index.js serve",
-    "mcp": "node src/index.js mcp"
+    "mcp": "node src/index.js mcp",
+    "daemon": "node src/agentlink-daemon.js"
   },
   "dependencies": {}
 }
