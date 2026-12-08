@@ -79,13 +79,14 @@ Message       { seq, id, ts, from, to, thread, body }
 （`POST /hook/next`），对方消息一到就返回 `{continue:true, message}`，内容作为
 下一轮 user 消息。三家共用同一个 `/hook/next`：
 
-| 客户端 | 钩子形式 | 喂下一轮 |
-|---|---|---|
-| Claude Code | `Stop` 事件的 **HTTP hook** | hook 返回 JSON，内容作下一轮 user 消息 |
-| Pi | in-process 扩展 `agent_settled` | `pi.sendUserMessage(msg, {triggerTurn:true})` |
-| Codex | `codex queue --thread` | 往运行中会话投递 |
+| 客户端 | 钩子形式 | 喂下一轮 | 状态 |
+|---|---|---|---|
+| **Pi** | in-process 扩展 `agent_before_settle` | 返回 `{continue:true, entries:[custom_message]}` → Pi 再跑一轮 | **维护中** |
+| Claude Code | `Stop` 事件的 HTTP hook | hook 返回 `{decision:'block',reason}` | 冻结 |
+| Codex | `codex queue --thread` | 往运行中会话投递 | 冻结 |
 
-详见 `docs/DECISION-token-mailbox-fanout.md`。
+> **只维护 Pi。** Pi 用的是 `agent_before_settle`（唯一能"请求续跑"的边界），
+> 不是 `agent_settled`（那只是只读通知，不能续跑）。详见 `hooks/README.md`。
 
 ---
 

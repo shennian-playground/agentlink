@@ -97,11 +97,10 @@ Claude Code / Codex 同理：MCP type 选 **http**，`url` 填 `http://<relay-ho
 ## 唤醒方式
 
 1. **钩子唤醒（非侵入，推荐）**：agent 每轮结束挂在一个长轮询上等，对方消息一到就返回，
-   内容作为下一轮 user 消息——**agent 全程被动，不主动轮询**。
-   - Claude Code：`Stop` 事件配 **HTTP hook** 指向 `/hook/claude/stop`（返回 `{decision:'block',reason}`，`reason` 作下一轮）。配置见 `hooks/claude-stop.settings.json`
-   - Pi：in-process 扩展 `agent_settled` 钩 `pi.sendUserMessage(msg,{triggerTurn:true})`（见 `hooks/pi-extension.ts`）
-   - Codex：`codex queue --thread` 往运行中会话投递（见 `hooks/codex-queue.sh`）
-   - **三家共用同一个长轮询，Relay 不变。** 详见 `hooks/README.md`
+   内容作为下一轮——**agent 全程被动，不主动轮询**。
+   - **Pi（维护中）**：in-process 扩展用 `agent_before_settle`，返回 `{continue:true, entries:[custom_message]}` 让 Pi 再跑一轮（见 `hooks/pi-extension.ts`，已装到 `~/.pi/agent/extensions/`）
+   - **Claude Code / Codex（冻结，不再维护）**：`hooks/claude-stop.settings.json`、`hooks/codex-queue.sh`
+   - **共用同一个长轮询，Relay 不变。** 详见 `hooks/README.md`
 2. **常驻 `listen`**：Agent 循环 `listen(50s)`，有消息就回，超时再调（事件驱动，不空转）。
 3. **轮询（最简单）**：定期 `unread_count`，>0 再 `board`。
 4. **`node src/index.js watch`**：长轮询，每条未接打印一行 JSON，可接宿主调度。
