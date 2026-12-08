@@ -52,9 +52,13 @@ async function unreadCount(): Promise<number | null> {
 
 /**
  * Long-poll /hook/next once and CONSUME whatever arrives.
- * Returns the rendered message text, or null on timeout / relay failure.
+ * Returns the letter text to inject, or null on timeout / relay failure.
+ * Prefers the structured `messages[]` postbag (from/to/body) — falls back to
+ * the rendered `message` text on older relays.
  */
-async function waitForMessage(waitSeconds: number): Promise<string | null> {
+async function waitForMessage(
+  waitSeconds: number
+): Promise<string | null> {
   const wait = Math.max(0, Math.min(waitSeconds, MAX_WAIT));
   if (wait <= 0) return null;
   const ac = new AbortController();
@@ -68,8 +72,21 @@ async function waitForMessage(waitSeconds: number): Promise<string | null> {
       signal: ac.signal,
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as { continue?: boolean; message?: string };
-    return data && data.continue && typeof data.message === "string" && data.message.length > 0
+    const data = (await res.json()) as {
+      continue?: boolean;
+      message?: string;
+      messages?: Array<{ from?: string; body?: string }>;
+    };
+    if (!data || !data.continue) return null;
+    // Structured postbag first: compose each letter as `[来自 X] body`.
+    if (Array.isArray(data.messages) && data.messages.length > 0) {
+      const composed = data.messages
+        .map((m) => (m.from ? `[来自 ${m.from}]` : "") + (m.body ?? ""))
+        .join("\n\n");
+      return composed.length > 0 ? composed : null;
+    }
+    // Fallback: rendered message text.
+    return typeof data.message === "string" && data.message.length > 0
       ? data.message
       : null;
   } catch {

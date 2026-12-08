@@ -21,6 +21,12 @@
 > 下面的 relay + MCP + 信箱 + 唤醒，是**另一条路**：只在“要让外部 MCP 客户端把 agentlink 当工具用”时才需要。
 > 完整代码/API/纯 JS 验证见 [`docs/EXPERIENCE-sdk-drive.md`](docs/EXPERIENCE-sdk-drive.md)。
 
+> 📮 **邮局直注入（2026-12-09 唤醒架构升级）。** 客户端侧部署一个像邮局的常驻进程 `src/agentlink-daemon.js`：
+> 永远挂在 `/hook/next` 等，收到信（**结构化邮包** `messages[]`，含 from/to/body/thread，不再正则抠）后
+> 用 SDK `session.prompt()` **直接注入对应会话**，同步拿回复，回信给发件人。
+> 发送方不再瞎（同步回执）· 不 resume/fork · 纯 JS。
+> 进程内钩子（`agent_before_settle`）降为**锁死环境基线**：不能起常驻进程时用。
+
 ---
 
 ## 2. 核心不变量（不可协商）

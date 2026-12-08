@@ -1,28 +1,27 @@
 #!/usr/bin/env node
-// agentlink-daemon — 一个"日夜在线"的 agent 守夜进程。
+// agentlink-daemon — 邮局（post office）：一个常驻进程，收到消息直接注入对应会话。
 //
-// 这是 agentlink 唤醒的【主动形态】(区别于 Pi 内部的 agent_before_settle 被动钩子):
-// 一个纯 Node 常驻循环,永远挂在信箱上等,有消息就叫起 Pi 跑一轮(复用同一个 session)。
+// 这是 agentlink 客户端侧的部署单元。它做一个纯 Node 常驻循环：
 //
-//   while (true) {
-//     msg = 等信箱(/hook/next，最长 AGENTLINK_WAIT 秒)
-//     if (msg) { await session.prompt(msg); 收集 Pi 的回复 }
-//   }
+//   1. 用本进程的名字（NAME）在 relay 注册 —— 这个名字就是它的收件地址
+//   2. 永远挂在 /hook/next 上等（长轮询，循环不退）
+//   3. 收到信件 => 用 Pi SDK 注入对应会话（session.prompt），同步拿回复
+//   4. 把回复作为信件发回给发件人（同一 thread）
 //
-// 为什么用 SDK:session 是个对象,prompt/messages/dispose 全暴露,自由度最高;
-// 复用同一个 session => Pi 记得之前干过什么(像人接着聊)。
+// 关键性质：
+//   - 发送方不再瞎：session.prompt 是同步 await，注入完当场拿到 Pi 的回复
+//   - 直接注入：不用 resume 磁盘、不会 fork；一个 daemon 守一个会话
+//   - 纯 JS：Pi SDK 完整初始化后不加载任何 .node 原生模块（已验证），锁死环境也能跑
 //
-// 依赖:@earendil-works/pi-coding-agent(SDK)。它不在 agentlink 本地 node_modules 里,
-// 而是 Pi 全局安装的那份 —— 通过 PI_SDK_PATH 或常见路径自动解析(见 resolveSdk())。
-//
-// 用法:
+// 用法：
 //   NAME=pi-a node src/agentlink-daemon.js
-// 环境变量:
-//   AGENTLINK_URL    relay 地址   (默认 http://127.0.0.1:7777)
-//   NAME             本 agent 的名字(=地址=凭证,必填)
-//   AGENTLINK_WAIT   每次挂信箱最长秒数(默认 300;到点没消息就再挂,循环不退)
-//   PI_SDK_PATH      Pi SDK 的 index.js 绝对路径(不填则自动探测)
-//   PI_CWD           Pi 干活的工作目录(默认 process.cwd())
+// 环境变量：
+//   AGENTLINK_URL    relay 地址        (默认 http://127.0.0.1:7777)
+//   NAME             本进程的收件名    (必填，= 地址 = 凭证)
+//   AGENTLINK_WAIT   每次挂信箱秒数    (默认 300；到点没信就再挂，循环不退)
+//   PI_SDK_PATH      Pi SDK index.js   (不填则自动探测全局安装位置)
+//   PI_CWD           Pi 干活的工作目录 (默认 process.cwd())
+//   AGENTLINK_REPLY  是否回信          (默认 1；设 0 则只注入不回)
 import path from 'node:path';
 import fs from 'node:fs';
 import { Client } from './client.js';
@@ -32,32 +31,28 @@ const URL_ = (process.env.AGENTLINK_URL || 'http://127.0.0.1:7777').replace(/\/+
 const NAME = (process.env.NAME || process.env.AGENTLINK_NAME || '').trim();
 const WAIT = Math.max(0, Number(process.env.AGENTLINK_WAIT ?? 300));
 const PI_CWD = process.env.PI_CWD || process.cwd();
-const REPLY = (process.env.AGENTLINK_REPLY ?? '1') === '1'; // 收到消息后是否把 Pi 的回复发回给对方
+const REPLY = (process.env.AGENTLINK_REPLY ?? '1') === '1';
 
 if (!NAME) {
-  console.error('[daemon] 需要 NAME(本 agent 的名字)。例: NAME=pi-a node src/agentlink-daemon.js');
+  console.error('[post] 需要 NAME（本进程的收件名）。例: NAME=pi-a node src/agentlink-daemon.js');
   process.exit(1);
 }
 
-const log = (...a) => console.error(`[daemon:${NAME}]`, ...a);
+const log = (...a) => console.error(`[post:${NAME}]`, ...a);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---------- 解析 Pi SDK ----------
+// ---------- 解析 Pi SDK（纯 JS，无原生模块）----------
 function resolveSdk() {
   const candidates = [];
   if (process.env.PI_SDK_PATH) candidates.push(process.env.PI_SDK_PATH);
-  // Pi 全局安装的常见位置
   const roots = [
     '/usr/local/lib/node_modules/@agegr/pi-web/node_modules',
     '/usr/local/lib/node_modules',
     process.env.NODE_PATH,
   ].filter(Boolean);
-  for (const r of roots) {
-    candidates.push(path.join(r, '@earendil-works/pi-coding-agent/dist/index.js'));
-  }
+  for (const r of roots) candidates.push(path.join(r, '@earendil-works/pi-coding-agent/dist/index.js'));
   for (const p of candidates) {
-    try {
-      if (fs.existsSync(p)) return p;
-    } catch { /* ignore */ }
+    try { if (fs.existsSync(p)) return p; } catch { /* ignore */ }
   }
   return null;
 }
@@ -67,87 +62,100 @@ const client = new Client({ url: URL_, name: NAME });
 
 async function ensureRegistered() {
   const look = await client.lookup(NAME).catch(() => null);
-  if (look && look.registered) {
-    log(`名字 "${NAME}" 已注册,直接用`);
-    return;
-  }
+  if (look && look.registered) { log(`地址 "${NAME}" 已注册`); return; }
   const r = await client.register(NAME);
-  log(`已注册名字 "${r.name}"`);
+  log(`已注册收件地址 "${r.name}"`);
 }
 
-// ---------- 主循环 ----------
+// ---------- 邮局主循环 ----------
 async function main() {
   const sdkPath = resolveSdk();
   if (!sdkPath) {
-    console.error('[daemon] 找不到 Pi SDK。设 PI_SDK_PATH 指向 .../pi-coding-agent/dist/index.js');
+    console.error('[post] 找不到 Pi SDK。设 PI_SDK_PATH 指向 .../pi-coding-agent/dist/index.js');
     process.exit(1);
   }
   log('加载 Pi SDK:', sdkPath);
-  const { createAgentSession } = await import(sdkPath);
+  const { createAgentSession, ModelRuntime, resolveCliModel } = await import(sdkPath);
 
   await ensureRegistered();
 
-  // 建一个 session 并【接上次】—— 复用上下文,Pi 记得之前干过什么
-  const { session } = await createAgentSession({
-    cwd: PI_CWD,
-    continueSession: true,
+  // 选模型（默认跟 settings；可用 PI_PROVIDER / PI_MODEL 覆盖）
+  const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
+  const picked = resolveCliModel({
+    cliProvider: process.env.PI_PROVIDER,
+    cliModel: process.env.PI_MODEL,
+    modelRuntime,
   });
-  log(`Pi session 就绪 (cwd=${PI_CWD})`);
+  const model = picked.model; // undefined = 用 settings 默认
+  log('模型:', model ? `${model.provider}/${model.id}` : '(settings 默认)');
+
+  // 建/接会话。continueSession:true => 接该 cwd 最近会话，上下文连续
+  const { session } = await createAgentSession({ model, cwd: PI_CWD, continueSession: true });
+  log(`会话就绪 (cwd=${PI_CWD})，开始守邮局：挂 ${URL_}/hook/next，每轮最多 ${WAIT}s`);
 
   let stopping = false;
   const stop = () => { stopping = true; log('收到退出信号…'); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 
-  log(`开始守夜:挂 ${URL_}/hook/next,每轮最多 ${WAIT}s。Ctrl+C 退出。`);
-
   while (!stopping) {
     let r;
     try {
-      // 挂信箱:阻塞最多 WAIT 秒,有消息立刻返回 {continue:true,message}
-      r = await client.next({ wait: WAIT });
+      // 挂信箱：阻塞最多 WAIT 秒；有信立刻返回，含结构化 messages
+      r = await client.next({ wait: WAIT, limit: 5 });
     } catch (e) {
-      log('挂信箱出错( relay 没起?),10s 后重试:', e.message || e);
+      log('挂信箱出错（relay 没起？），10s 后重试:', e.message || e);
       await sleep(10_000);
       continue;
     }
+    if (!r || !r.continue) continue; // 超时空转，回头再挂
 
-    if (!r || !r.continue || !r.message) continue; // 超时空转,回头再挂
+    // 取结构化邮包（server 现在返回 messages[]）；老 relay 没有则退回解析 message 文本
+    const letters = Array.isArray(r.messages) && r.messages.length
+      ? r.messages
+      : [{ from: guessSender(r.message), body: r.message || '', thread: r.thread }];
 
-    log(`收到消息 (thread=${r.thread}),交给 Pi 处理…`);
+    log(`收到 ${letters.length} 封信 (thread=${r.thread})，注入会话…`);
+
+    // 把这一批信拼成一条喂给会话（同一 thread 的连续来信）
+    const composed = letters
+      .map((m) => (m.from ? `[来自 ${m.from}]` : '') + (m.body || ''))
+      .join('\n\n');
+
     let replyText = '';
     try {
-      await session.prompt(r.message);          // ← 喂给 Pi,复用同一 session
+      await session.prompt(composed);              // ← 直接注入对应会话
       replyText = session.getLastAssistantText() || '';
     } catch (e) {
-      log('Pi 处理出错:', e.message || e);
-      replyText = `(Pi 处理出错: ${e.message || e})`;
+      log('注入会话出错:', e.message || e);
+      replyText = `(处理出错: ${e.message || e})`;
     }
 
-    // 可选:把 Pi 的回复发回信箱(thread 内回复,对方能收到)
+    // 回信给发件人（同一 thread），发送方不再瞎
     if (REPLY && replyText.trim()) {
-      try {
-        await client.send({ to: extractSender(r.message), body: replyText, thread: r.thread });
-        log('已回信');
-      } catch (e) {
-        log('回信失败:', e.message || e);
+      const to = letters.map((m) => m.from).filter(Boolean);
+      if (to.length) {
+        try {
+          await client.send({ to, body: replyText, thread: r.thread });
+          log(`已回信给 [${to.join(', ')}]`);
+        } catch (e) {
+          log('回信失败:', e.message || e);
+        }
       }
     }
   }
 
   session.dispose();
-  log('已退出');
+  log('邮局已关闭');
 }
 
-// 从 /hook/next 渲染的消息里提取发送者名字(格式: "[from pi-b] ...")
-function extractSender(rendered) {
+// 兼容老 relay：从渲染文本 "[from X] ..." 抠发送者
+function guessSender(rendered) {
   const m = /\[from ([^\]]+)\]/.exec(rendered || '');
   return m ? m[1] : '';
 }
 
-function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
-
 main().catch((e) => {
-  console.error('[daemon] 致命错误:', e?.message || e);
+  console.error('[post] 致命错误:', e?.message || e);
   process.exit(1);
 });

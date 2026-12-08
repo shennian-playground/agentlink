@@ -126,8 +126,23 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
           // continue:false lets the hook let the agent truly stop.
           return json(res, 200, { continue: false, waited });
         }
+        // `message` = 渲染文本（向后兼容，给钩子/人看）。
+        // `messages` = 结构化邮包（from/to/body/thread/id），邮局直接注入会话，不用正则抠。
         const text = messages.map((m) => `[from ${m.from}] ${m.body}`).join('\n');
-        return json(res, 200, { continue: true, waited, thread: messages[0].thread, message: text });
+        return json(res, 200, {
+          continue: true,
+          waited,
+          thread: messages[0].thread,
+          message: text,
+          messages: messages.map((m) => ({
+            id: m.id,
+            from: m.from,
+            to: m.to,
+            thread: m.thread,
+            body: m.body,
+            ts: m.ts,
+          })),
+        });
       }
 
       // ---- Claude Code `Stop` hook adapter ----

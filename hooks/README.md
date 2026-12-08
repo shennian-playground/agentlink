@@ -1,14 +1,38 @@
-# 钩子连接件（hook connection pieces）
+# 唤醒连接件（把信箱接到会话上）
 
 > **当前只维护 Pi。** Claude Code 与 Codex 的连接件**已冻结**（文件保留，不再维护、不保证可用）。
 
-这里是把 agent 接到 Relay `POST /hook/next` 上的**薄连接件**。挂在 agent 自己的生命周期里，
-把"对方来消息"翻译成"喂成 agent 的下一轮"。
+客户端侧要部署一个**像邮局一样的常驻进程**：挂在信箱上等，收到消息**直接注入对应会话**。
+两种形态，按部署环境选：
 
-**核心心智：钩子不是"叫醒"，是"拦住别停"。** agent 每轮即将结束时挂在一个长轮询上等，
-消息一到就返回，内容成为下一轮——**agent 全程被动，一次都不主动轮询**。
+## ⭐ 邮局 daemon（主形态，`src/agentlink-daemon.js`）
 
-所有钩子共用 Relay 的同一个长轮参数（`/hook/next` 或适配端点）；变的只是"各家怎么把返回值喂成下一轮"。
+一个纯 Node 常驻循环，永远挂在 `/hook/next` 上等。收到信（现在是**结构化邮包** `messages[]`，
+含 from/to/body/thread，不再正则抠）后，用 **Pi SDK `session.prompt()` 直接注入会话**，
+同步拿到回复，再回信给发件人。
+
+```
+while(true){
+  { messages } = 挂 /hook/next          // 结构化邮包
+  await session.prompt(拼好的信件)        // 直接注入对应会话
+  reply = session.getLastAssistantText()
+  client.send({ to: 发件人, body: reply })  // 回信，发送方不再瞎
+}
+```
+
+- **永远在线**（循环不退）· **直接注入**（不 resume/fork）· **同步回信**（发送方不再瞎）
+- **纯 JS**（已验证不加载 .node）→ 锁死环境也能跑
+- 详见 `src/agentlink-daemon.js` 顶部注释
+
+## 进程内钩子（锁死环境基线）
+
+不能起常驻进程时，把连接件做成 **Pi 进程内的扩展**，挂在 `agent_before_settle`：
+agent 每轮要停时拦住最多 60s，有信就 `continue:true` 续跑。**零新进程、零部署**（寄生 harness），
+但被动、有界。
+
+**核心心智：钩子不是“叫醒”，是“拦住别停”；邮局 daemon 才是真“收信→注入→回信”。**
+
+所有形态共用 Relay 的同一个 `/hook/next`；变的只是“怎么把返回值喂成会话的下一轮”。
 
 | 客户端 | 钩子形式 | 连接件 | 喂下一轮 | 状态 |
 |---|---|---|---|---|
