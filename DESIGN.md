@@ -16,6 +16,11 @@
 
 没有群聊需求，不做群聊。多开几个 pair 就是多方的全部答案。
 
+> ⭐ **首选驱动方式：SDK（2026-12-09 定）。** 直接 `createAgentSession` → `session.prompt` → `getLastAssistantText`，
+> 四步驱动一个 Pi agent，纯 JS、同步拿回复、上下文连续、零部署。**自己写程序驱动 Pi → 用 SDK，不需要 relay/MCP/钩子**。
+> 下面的 relay + MCP + 信箱 + 唤醒，是**另一条路**：只在“要让外部 MCP 客户端把 agentlink 当工具用”时才需要。
+> 完整代码/API/纯 JS 验证见 [`docs/EXPERIENCE-sdk-drive.md`](docs/EXPERIENCE-sdk-drive.md)。
+
 ---
 
 ## 2. 核心不变量（不可协商）

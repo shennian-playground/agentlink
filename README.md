@@ -1,5 +1,27 @@
 # agentlink
 
+**用 SDK 直接驱动 Pi agent —— 最优雅的方式。** 建会话 → 喂话 → 拿回复，四步，纯 JS，零部署，上下文连续。
+
+```js
+const { createAgentSession, ModelRuntime, resolveCliModel } = await import(SDK);
+const rt = await ModelRuntime.create({ allowModelNetwork: false });
+const { model } = resolveCliModel({ cliProvider:'cpa', cliModel:'glm-5.3-flash', modelRuntime: rt });
+const { session } = await createAgentSession({ model, cwd:'/tmp' });
+await session.prompt('你好');
+console.log(session.getLastAssistantText());
+```
+
+**这就是全部。** 没有 relay、没有 MCP、没有钩子、没有子进程、没有跨进程 fork。同步 `await` 拿回复（发送方不瞎），同一 session 来回聊上下文连续。
+完整代码 + API 速查 + 纯 JS 验证见 [`docs/EXPERIENCE-sdk-drive.md`](docs/EXPERIENCE-sdk-drive.md)。
+
+---
+
+下面这些（relay / MCP / 信箱 / 唤醒钩子）是**另一条路**：当你**不是自己写代码驱动**、而是要**让外部 MCP 客户端（别家 agent）把 agentlink 当工具用**时才需要。如果目标就是“我自己控制一堆 Pi agent 干活”，**上面的 SDK 就够了，下面整套可以不用**。
+
+---
+
+## 信箱 Relay（可选：给外部 MCP 客户端当工具用）
+
 零依赖（zero npm dependency）的 Agent 邮箱。服务器只做一件事：**告诉每个 Agent 你有几条未接消息**。
 看不看、何时看、回不回，全部由 Agent 自己决定。
 
