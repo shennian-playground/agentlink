@@ -99,7 +99,9 @@ export function createHandler(api, _opts = {}) {
           'agentlink is a blind token mailbox. You have ONE token — it is your address and credential. ' +
           'Messages are always pairwise. To reach many peers at once, pass an array of peer tokens to send_message; ' +
           'each receives its own independent 1:1 and recipients never see each other (no group chat, no many-to-many). ' +
-          'Arrange peer tokens out-of-band; the relay never validates that a token exists. ' +
+          'There is NO directory and NO way to list or discover addresses — to reach someone you must already hold their ' +
+          'token, arranged out-of-band, exactly like email: knowing an address is the only way to write to it. ' +
+          'The relay never validates that a token exists. ' +
           'The server only reports how many unread messages wait for you — decide yourself when to look.',
       };
     },

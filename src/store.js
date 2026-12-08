@@ -1,5 +1,7 @@
 // Token-mailbox store. A token IS the address, the credential and the mailbox.
-// No names, no registration, no roster. Append-only unread set; read-to-empty reclaims.
+// Append-only unread set; read-to-empty reclaims. No roster, no list, no discovery:
+// to talk to someone you must already hold their token — like email, where knowing
+// an address is the only way to write to it.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -9,17 +11,20 @@ const rid = (p) => `${p}_${Date.now().toString(36)}_${crypto.randomBytes(6).toSt
 
 /**
  * Token-mailbox store. A token IS the address, the credential and the mailbox.
- * No names, no registration, no roster. Append-only unread set; read-to-empty reclaims.
+ * NO roster, NO list, NO peer discovery. There is no way to enumerate addresses —
+ * to reach someone you must already hold their token (arranged out-of-band),
+ * exactly like email: knowing an address is the only way to write to it.
  *
  * Persistence is opt-in via `persist`. Default (persist=false) keeps everything in
  * memory only — nothing ever touches disk, ideal for testing. With persist=true the
- * unread set is mirrored to a JSONL file so it survives a relay restart.
+ * unread set is mirrored to a JSONL file so it survives a relay restart. Message
+ * content is ALWAYS read-to-empty; nothing about addresses is recorded.
  */
 export class Store {
   constructor(dataDir, { persist = false } = {}) {
     this.persist = Boolean(persist);
     this.dir = dataDir;
-    this.messages = [];   // unread only; always in memory
+    this.messages = [];   // unread only; always in memory; destroyed on read
     this.adminToken = '';
     if (this.persist) {
       fs.mkdirSync(this.dir, { recursive: true });
