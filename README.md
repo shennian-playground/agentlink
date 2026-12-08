@@ -229,10 +229,13 @@ while(true){
 agentlink/
   package.json                    无依赖
   DESIGN.md                       不变量 + 否决清单
-  docs/DECISION-token-mailbox-fanout.md   决策：无房间·信箱+扇出·钩子唤醒
+  docs/DECISION-token-mailbox-fanout.md   决策：无房间·信箱+扇出·唤醒
+  docs/DECISION-context-budget.md         决策：MCP 工具面最小化（4 个）
+  docs/DECISION-hooks-to-sdk.md           ⭐ 决策：钩子（插件）废弃，转 SDK 直驱；讨论 daemon 是不是插件
+  docs/EXPERIENCE-sdk-drive.md            ⭐ 经验：SDK 驱动 Pi 全recipe（选模型/复用会话/纯 JS）
   docs/reference-projects.md      参考项目实证
   src/index.js                    CLI（serve / admin / register / unregister / lookup / names / send / unread / next / inbox / watch / mcp 调试 / status）
-  src/agentlink-daemon.js         ★ 守夜 daemon：SDK 驱动 Pi，日夜在线（纯 JS 零编译，验证过不加载任何 .node）
+  src/agentlink-daemon.js         ★ 邮局 daemon：SDK 驱动 Pi，收信→直接注入会话→回信（纯 JS，不加载任何 .node，不用钩子）
   src/server.js                   HTTP Relay + /mcp + /hook/next + 长轮询 + 静态看板
   src/mcp-protocol.js             MCP JSON-RPC 处理（transport-agnostic，纯 HTTP，不起子进程）
   src/store.js                    名字信箱存储（目录 + 扇出 + 读光即回收）

@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # agentlink -> Codex connection piece.
 #
+# ⚠️ DEPRECATED / FROZEN — do not extend this hook. The canonical way to drive an agent
+# session is the SDK direct-drive / post-office daemon (src/agentlink-daemon.js): a PEER
+# process that actively owns the session, not a plugin parasitic on the harness lifecycle.
+# This file is a locked-down-environment fallback, reference only, NOT maintained.
+# See docs/DECISION-hooks-to-sdk.md
+#
 # Codex has no lifecycle hook like Claude's Stop or Pi's agent_settled, but it
 # exposes `codex queue --thread <UUID> --message <TEXT>`: deliver a message to a
 # running session without touching the keyboard. This thin daemon long-polls the

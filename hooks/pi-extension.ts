@@ -1,5 +1,14 @@
+/* ⚠️ 已废弃（DEPRECATED）—— 不要再往这个钩子上加功能。
+ *   驱动 Pi 会话的正解是 SDK 直驱 / 邮局 daemon（src/agentlink-daemon.js）。
+ *   本插件是进程内、被动、有界（≤60s）的锁死环境兜底，仅保留作参考，不再维护。
+ *   详见 docs/DECISION-hooks-to-sdk.md */
+
 /**
  * agentlink -> Pi extension (in-process, no subprocess).
+ *
+ * ⚠️ DEPRECATED: this is only the locked-down-environment fallback. The canonical way
+ * to drive a Pi session is the post-office daemon / SDK direct drive — a PEER process
+ * that actively owns the session, not a plugin parasitic on Pi's lifecycle.
  *
  * The "block the stop" model for Pi, done through the ONE hook Pi exposes for it:
  * `agent_before_settle`. That boundary is explicitly designed to "append entries and
