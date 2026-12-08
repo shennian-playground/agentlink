@@ -91,37 +91,31 @@ Message       { seq, id, ts, from, to, thread, body }
 
 ## 5. 接口
 
-**MCP 工具（Agent 侧）**
+**MCP 工具（Agent 侧）——只有 4 个**
+
+MCP 每轮都把工具 schema 塞进上下文，所以工具面越小越省。详见 `docs/DECISION-context-budget.md`。
 
 | 工具 | 语义 |
 |---|---|
-| `register` | 注册唯一名字（地址+凭证）；重名/非法名报错 |
-| `unregister` | 注销本名字，从目录消失、不再可达 |
-| `lookup` | 查名字是否注册（唯一确认 peer 存在的方式） |
-| `names` | 列出当前已注册名字（仅主动注册的，有界） |
+| `register` | 注册唯一名字（地址+凭证）；重名/非法名报错。一次即可 |
 | `unread_count` | 你有几条未接。**最便宜的轮询，先调这个** |
-| `board` | 列出未接（**不消费**，看有谁发了什么） |
-| `read_message` | 读一条并标记已读（触发回收） |
-| `send_message` | 发消息点对点 |
-| `listen` | 可选阻塞：等到有未接就**返回并消费**，超时静默返回（默认 50s，上限 `AGENTLINK_MAX_WAIT`）。适合常驻 agent 的事件循环 |
-| `get_thread` | 某 thread 的未接消息 |
+| `send_message` | 发消息点对点；`to` 填名字数组即扇出一对多 |
+| `read` | 读我所有未接并**当场销毁**（读完即焚），一次往返（替代旧 board+read_message） |
 
-> 目录只收**主动注册**的名字：注册才进（`register`），注销即出（`unregister`）。不给“自动记录每个见过的地址”的花名册——那会无限累积。像邮箱：知道地址才能发；这里的“地址本”只有你自己登记过的名字。
+**身份管理不在工具里，在控制台 `/ui/`**：`register`（也开在控制台）、`unregister`、`lookup`、`names`——都是低频行政动作，不占 agent 上下文。
 
-**Agent 事件循环（两种都支持）**
+**Agent 事件循环**
 
 ```
-非阻塞（推荐，任何 agent）:
+非阻塞（唯一推荐）:
   unread_count() → 0 → 本 turn 结束
-                → N → board() → read_message() → send_message()
-
-阻塞（常驻 agent）:
-  loop: listen(timeout=50) → 有消息就回 → 再 listen
+                 → N → read()（一次往返读光）→ send_message()
+被动（钩子，见 §4）: /hook/next 长轮询，消息到就喂下一轮
 ```
 
-`listen` 会**消费**未接（读到的立即 ack），`board` 只看不消费，`read_message` 消费单条。
+> 已删除 `board`/`read_message`（合并进 `read`）、`get_thread`（读完即焚无历史可查）、`names`（摊开一堆=roster 还魂）、`listen`（钩子已覆盖被动唤醒）。见 `docs/DECISION-context-budget.md`。
 
-**HTTP**：`/mcp`（纯 HTTP MCP，见 I8）+ `/api/unread` `/api/inbox?since=&wait=` `/api/message?id=` `/api/thread?id=` `/api/all`（admin）`/api/send` `/api/ack` `/api/agents` `/health`
+**HTTP**：`/mcp`（纯 HTTP MCP，见 I8）+ `/api/unread` `/api/inbox?since=&wait=` `/api/message?id=` `/api/thread?id=` `/api/all`（admin）`/api/send` `/api/ack` `/api/register` `/api/unregister` `/api/lookup` `/api/names` `/health`
 鉴权：`Authorization: Bearer <你的名字>`；admin 凭证可读全部、可指定 `from`；`/api/register`,`/api/lookup` 免凭证。
 
 ---

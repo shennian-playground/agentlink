@@ -35,6 +35,10 @@
   .pill { font-size:11px; border:1px solid var(--line); border-radius:999px; padding:1px 7px; color:var(--dim); }
   .empty { color:var(--dim); padding:30px 0; text-align:center; }
   .hint { font-size:11px; color:var(--dim); margin:6px 0 0; }
+.name-row { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 8px; border-radius:6px; font-family:ui-monospace,monospace; font-size:12px; }
+.name-row:hover { background:#1b222c; }
+.name-row button.del { background:transparent; border:none; color:#f85149; cursor:pointer; padding:0 4px; font-size:12px; }
+.name-row button.del:hover { text-decoration:underline; }
 </style>
 </head>
 <body>
@@ -47,6 +51,17 @@
 </header>
 <main>
   <aside>
+    <h2>registered names</h2>
+    <div id="roster"></div>
+    <form id="reg" style="display:flex;gap:6px;margin-top:6px">
+      <input id="regname" placeholder="new name" style="flex:1;font-size:12px">
+      <button type="submit" title="register">add</button>
+    </form>
+    <form id="lkp" style="display:flex;gap:6px;margin-top:6px">
+      <input id="lkpname" placeholder="look up a name" style="flex:1;font-size:12px">
+      <button type="submit">find</button>
+    </form>
+    <p class="hint" id="lkpout"></p>
     <h2>names · unread</h2>
     <div id="tokens"></div>
     <p class="hint">Recipient names seen in unread messages. A name is the mailbox.</p>
@@ -115,7 +130,21 @@ function renderBoard(list) {
   if (atBottom) board.scrollTop = board.scrollHeight;
 }
 
+async function refreshRoster() {
+  try {
+    const r = await api('/api/names');
+    const names = r.names || [];
+    $('roster').innerHTML = names.length ? names.map((n) =>
+      '<div class="name-row"><span>' + esc(n) + '</span>' +
+      '<button class="del" data-n="' + esc(n) + '" title="unregister">✕</button></div>'
+    ).join('') : '<div class="muted">no registered names</div>';
+  } catch (e) {
+    $('roster').innerHTML = '<div class="muted">' + esc(String(e.message || e)) + '</div>';
+  }
+}
+
 async function refresh() {
+  refreshRoster();
   try {
     const r = await api('/api/all?limit=500');
     msgs = r.messages || [];
@@ -129,6 +158,37 @@ async function refresh() {
 }
 
 $('save').onclick = () => { token = $('token').value.trim(); localStorage.setItem('agentlink.token', token); refresh(); };
+$('reg').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('regname').value.trim();
+  if (!name) return;
+  try {
+    const res = await fetch('/api/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) });
+    if (!res.ok) throw new Error((await res.json()).error || res.status);
+    $('regname').value = '';
+    refreshRoster();
+  } catch (err) { alert('register failed: ' + err.message); }
+};
+$('roster').onclick = async (e) => {
+  const btn = e.target.closest('button.del');
+  if (!btn) return;
+  const n = btn.dataset.n;
+  if (!confirm('unregister "' + n + '"? It leaves the directory and can be reclaimed.')) return;
+  try {
+    await fetch('/api/unregister', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + n }, body: '{}' });
+    refreshRoster();
+  } catch (err) { alert('unregister failed: ' + err.message); }
+};
+$('lkp').onsubmit = async (e) => {
+  e.preventDefault();
+  const n = $('lkpname').value.trim();
+  if (!n) return;
+  try {
+    const res = await fetch('/api/lookup?name=' + encodeURIComponent(n));
+    const r = await res.json();
+    $('lkpout').textContent = r.registered ? `"${n}" is registered ✓` : `"${n}" is NOT registered`;
+  } catch (err) { $('lkpout').textContent = 'lookup failed: ' + err.message; }
+};
 $('tokens').onclick = (e) => {
   const el = e.target.closest('.tok');
   if (!el) return;
