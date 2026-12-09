@@ -15,7 +15,15 @@
     "mcp": "node src/index.js mcp",
     "daemon": "node src/agentlink-daemon.js",
     "test": "node --test",
-    "test:watch": "node --test --watch"
+    "test:watch": "node --test --watch",
+    "doctor": "node src/index.js doctor",
+    "version": "node src/index.js version"
   },
-  "dependencies": {}
+  "dependencies": {},
+  "agentlink": {
+    "sdk": {
+      "package": "@earendil-works/pi-coding-agent",
+      "expected": "1.4.0"
+    }
+  }
 }

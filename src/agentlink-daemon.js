@@ -22,9 +22,8 @@
 //   PI_SDK_PATH      Pi SDK index.js   (不填则自动探测全局安装位置)
 //   PI_CWD           Pi 干活的工作目录 (默认 process.cwd())
 //   AGENTLINK_REPLY  是否回信          (默认 1；设 0 则只注入不回)
-import path from 'node:path';
-import fs from 'node:fs';
 import { Client } from './client.js';
+import { probeSdk, readSdkVersion, sdkPkgPath, resolveSdkPath, BINDING } from './sdk-contract.js';
 
 // ---------- 配置 ----------
 const URL_ = (process.env.AGENTLINK_URL || 'http://127.0.0.1:7777').replace(/\/+$/, '');
@@ -42,20 +41,7 @@ const log = (...a) => console.error(`[post:${NAME}]`, ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- 解析 Pi SDK（纯 JS，无原生模块）----------
-function resolveSdk() {
-  const candidates = [];
-  if (process.env.PI_SDK_PATH) candidates.push(process.env.PI_SDK_PATH);
-  const roots = [
-    '/usr/local/lib/node_modules/@agegr/pi-web/node_modules',
-    '/usr/local/lib/node_modules',
-    process.env.NODE_PATH,
-  ].filter(Boolean);
-  for (const r of roots) candidates.push(path.join(r, '@earendil-works/pi-coding-agent/dist/index.js'));
-  for (const p of candidates) {
-    try { if (fs.existsSync(p)) return p; } catch { /* ignore */ }
-  }
-  return null;
-}
+// SDK 路径解析已提到 sdk-contract.js（resolveSdkPath），version/doctor 复用同一份。
 
 // ---------- 信箱客户端 ----------
 const client = new Client({ url: URL_, name: NAME });
@@ -69,13 +55,31 @@ async function ensureRegistered() {
 
 // ---------- 邮局主循环 ----------
 async function main() {
-  const sdkPath = resolveSdk();
+  const sdkPath = resolveSdkPath(process.env);
   if (!sdkPath) {
     console.error('[post] 找不到 Pi SDK。设 PI_SDK_PATH 指向 .../pi-coding-agent/dist/index.js');
     process.exit(1);
   }
   log('加载 Pi SDK:', sdkPath);
-  const { createAgentSession, ModelRuntime, resolveCliModel } = await import(sdkPath);
+  const sdk = await import(sdkPath);
+
+  // ---- SDK 契约探针：版本 + API 符号，不匹配就报警退出（避免跑一半崩）----
+  const contract = probeSdk(sdk);
+  const actualVer = readSdkVersion(sdkPkgPath(sdkPath));
+  const expectedVer = process.env.AGENTLINK_SDK_EXPECTED || BINDING.expectedVersion;
+  log(`Pi SDK 版本: ${actualVer ?? '未知'}（agentlink 绑定期望 ${expectedVer}）`);
+  if (!contract.ok) {
+    console.error(`[post] ⛔ SDK API 契约破裂！缺少导出: ${contract.missing.join(', ')}`);
+    console.error(`        当前 SDK ${actualVer ?? '?'} 可能与本 agentlink 不兼容（期望 ${expectedVer}）。`);
+    console.error(`        降级 SDK 或升级 agentlink；或设 AGENTLINK_SDK_SKIP_CONTRACT=1 强行跑。`);
+    if (process.env.AGENTLINK_SDK_SKIP_CONTRACT !== '1') process.exit(1);
+  } else if (actualVer && expectedVer && actualVer !== expectedVer) {
+    log(`⚠️  SDK 版本 ${actualVer} ≠ 期望 ${expectedVer}（API 契约仍匹配，继续；升级后请跑 npm test 确认）`);
+  } else {
+    log('✅ SDK API 契约匹配');
+  }
+
+  const { createAgentSession, ModelRuntime, resolveCliModel } = sdk;
 
   await ensureRegistered();
 

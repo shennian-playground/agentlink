@@ -4,11 +4,13 @@
 // Addressing: a NAME IS the address and the credential. Register a unique name to
 // become reachable; unregister to release it. No tokens.
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.js';
 import { startServer } from './server.js';
 import { runWatch } from './watch.js';
 import { Client, loadClientConfig, formatMessage } from './client.js';
+import { REQUIRED_API, REQUIRED_SESSION_API, probeSdk, readSdkVersion, sdkPkgPath, resolveSdkPath, BINDING } from './sdk-contract.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -179,6 +181,53 @@ async function main() {
   if (cmd === 'status' || cmd === 'health') {
     const client = new Client(loadClientConfig(process.env));
     console.log(JSON.stringify(await client.health(), null, 2));
+    return;
+  }
+
+  // ---- version: agentlink 版本 ↔ 绑定的 Pi SDK 版本 ----
+  if (cmd === 'version' || cmd === '-v' || cmd === '--version') {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const bound = pkg.agentlink?.sdk ?? { package: BINDING.sdkPackage, expected: BINDING.expectedVersion };
+    // 探测实际装的 SDK（用 sdk-contract 同款解析，不碰 daemon）
+    let actual = null;
+    let sdkPath = null;
+    try {
+      sdkPath = resolveSdkPath(process.env);
+      if (sdkPath) actual = readSdkVersion(sdkPkgPath(sdkPath));
+    } catch { /* ignore */ }
+    const match = actual === bound.expected;
+    console.log(`agentlink   ${pkg.version}`);
+    console.log(`pi-sdk 绑定  ${bound.package} ${bound.expected}`);
+    console.log(`pi-sdk 实装  ${actual ?? '未找到'}`);
+    console.log(`匹配        ${actual == null ? '?' : match ? '✅ 是' : '⚠️  否（跑 npm test 确认 API 契约）'}`);
+    if (sdkPath) console.log(`sdk 路径    ${sdkPath}`);
+    return;
+  }
+
+  // ---- doctor: 诊断 SDK 契约（API 符号是否都在）----
+  if (cmd === 'doctor') {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const bound = pkg.agentlink?.sdk ?? { package: BINDING.sdkPackage, expected: BINDING.expectedVersion };
+    const sdkPath = resolveSdkPath(process.env);
+    if (!sdkPath) {
+      console.error('⛔ 找不到 Pi SDK。设 PI_SDK_PATH 指向 .../pi-coding-agent/dist/index.js');
+      process.exit(1);
+    }
+    const sdk = await import(sdkPath);
+    const c = probeSdk(sdk);
+    const actual = readSdkVersion(sdkPkgPath(sdkPath));
+    console.log(`agentlink   ${pkg.version}`);
+    console.log(`pi-sdk      ${actual ?? '?'}（期望 ${bound.expected}）`);
+    console.log(`路径        ${sdkPath}`);
+    console.log(`API 契约    ${c.ok ? '✅ 完整' : '⛔ 破裂'}`);
+    console.log(`  需要符号  ${REQUIRED_API.join(', ')}`);
+    console.log(`  session   ${REQUIRED_SESSION_API.join(', ')}`);
+    if (!c.ok) {
+      console.error(`  缺少      ${c.missing.join(', ')}`);
+      console.error('⛔ SDK 与本 agentlink 不兼容。降级 SDK 或升级 agentlink。');
+      process.exit(1);
+    }
+    console.log('✅ agentlink 可用此 SDK。');
     return;
   }
 
