@@ -273,3 +273,43 @@ func toStrings(v any) []string {
 	}
 	return out
 }
+func TestRelayTokenGate(t *testing.T) {
+	// 设了 RelayToken -> 所有 /api/* /hook/* 都要 x-relay-token
+	st := store.New()
+	h := New(st, Options{RelayToken: "sekret"})
+	srv := httptest.NewServer(h.Handler())
+	defer srv.Close()
+
+	// 无 token -> 401（即使 register 也拦）
+	code, _ := post(t, srv, "/api/register", map[string]any{"name": "a"}, "")
+	if code != 401 {
+		t.Fatalf("no relay token register: code=%d", code)
+	}
+	// 带对 token -> 200
+	req, _ := http.NewRequest("POST", srv.URL+"/api/register", bytes.NewReader([]byte(`{"name":"a"}`)))
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set("x-relay-token", "sekret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("with relay token register: code=%d", resp.StatusCode)
+	}
+	// /health 不受门禁（公开）
+	code, j := get(t, srv, "/health", "")
+	if code != 200 || j["ok"] != true {
+		t.Fatalf("health behind token: code=%d", code)
+	}
+}
+
+func TestNoRelayTokenOpen(t *testing.T) {
+	// 不设 RelayToken -> 单机兜底开放（register 无需 token）
+	srv := newTestServer(t, "")
+	defer srv.Close()
+	code, _ := post(t, srv, "/api/register", map[string]any{"name": "a"}, "")
+	if code != 200 {
+		t.Fatalf("no-token-mode register: code=%d", code)
+	}
+}

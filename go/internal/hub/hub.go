@@ -117,6 +117,15 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 多设备强制鉴权：设了 RelayToken 则所有 /api/* + /hook/* + /federation/* 都要 x-relay-token。
+	// 不设 = 单机兜底开放（AGENTLINK_ALLOW_NO_AUTH 语义）。/health、/mcp、静态不受此门限制。
+	if h.opts.RelayToken != "" && (strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/hook/") || strings.HasPrefix(path, "/federation/")) {
+		if r.Header.Get("x-relay-token") != h.opts.RelayToken {
+			writeError(w, http.StatusUnauthorized, "missing or wrong x-relay-token")
+			return
+		}
+	}
+
 	cred := credential(r)
 	isAdmin := h.isAdmin(cred)
 	name := cred
