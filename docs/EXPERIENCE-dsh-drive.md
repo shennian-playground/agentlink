@@ -120,14 +120,90 @@
 - ✅ SDK 内置、版本精确配套（全 `0.2.2-rc.5`）
 - ✅ JSON-RPC 协议完整（握手/发话/等/恢复/事件，一整套），从 `.d.ts` 读出
 
-**未验证（需要连模型网关，会发请求，按指示没碰）：**
-- ❌ 没真正 boot 一次 dsh JSON-RPC 服务
-- ❌ 没跑通一轮 `initialize → session.prompt → 收 notification`
+**已实测跑通（2026-12-09，真发了一轮对话）：**
+- ✅ `dsh headless` + glm-4.5-flash **真聊通了**（见 §6 配方）
+- ✅ **多轮记住上下文**：第1轮告诉它“我叫小明”，第2轮 `--session-id` 续接，它准确答“小明”
+- ⚠️ 用的是 **CLI 子进程路**（`dsh headless`），不是 stdio JSON-RPC 常驻；JSON-RPC 那套协议（§3）仍是静态映射，未跑通
+
+**未验证（需连模型网关跑 JSON-RPC 常驻，未做）：**
+- ❌ 没 boot 过 dsh JSON-RPC 服务（stdio 常驻驱动）
+- ❌ 没跑通 JSON-RPC 的 `initialize → session.prompt → 收 notification`
 - ❌ 没确认 notification 里助手文本的确切字段路径
 
 ---
 
-## 6. 下一步（要做时）
+## 6. 实测跑通的配方（CLI 子进程路，2026-12-09）
+
+**这条路已真跑通：多轮对话 + 上下文记忆。** 用 `dsh headless` 子进程 + pi-ai 适配器指 OpenAI-compatible 网关。
+
+### 6.1 关键发现：`dsh-llm-pi-ai` 是突破口
+
+dsh 默认走 `deepseek-official`（我们没渠道）。但它内置 `@deepseek-ai/dsh-llm-pi-ai` —— **多 provider 适配器，支持 OpenAI-compatible 网关**。写个 patch overlay 就能把它指向任意 openai 网关（如 cpa）。
+
+### 6.2 两个必踩的坑
+
+| 坑 | 症状 | 解法 |
+|---|---|---|
+| **模型本身坏** | `glm-5.3-flash` → HTTP 500 `upstream error / do_request_failed`（跟 sensenova 一个毛病，上游没渠道） | 换 **`glm-4.5-flash`**（实测能回） |
+| **max_tokens 超限** | 400 `max_tokens 非法，限制[1,98304]`（dsh 默认发 128000） | provider 加 `defaultMaxTokens: 8192` |
+
+### 6.3 overlay patch（`/tmp/glm-patch.yml`）
+
+```yaml
+# 指向 cpa 网关的 glm-4.5-flash
+- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  config:
+    providers:
+      cpa:
+        displayName: CPA Gateway
+        apiKeyEnv: CPA_API_KEY
+        api: openai-completions
+        baseURL: http://192.168.31.213:3000/v1
+        defaultMaxTokens: 8192          # glm-4.5-flash 上限 98304，dsh 默认发 128000 会 400
+        models:
+          - id: glm-4.5-flash
+            name: GLM 4.5 Flash
+            contextWindow: 128000
+
+# 默认模型改成 cpa + glm-4.5-flash
+- id: agent-default-model
+  config:
+    provider: cpa
+    model: glm-4.5-flash
+```
+
+### 6.4 跑（多轮对话）
+
+```bash
+export CPA_API_KEY=123456
+
+# 第 1 轮
+CPA_API_KEY=123456 dsh --profile headless --patch /tmp/glm-patch.yml \
+  "我叫小明。记住我的名字。1+1等于几？"
+# → 你好小明！1+1等于2。
+
+# 找 session id（dsh 把会话存 ~/.dsh/sessions/<cwd>/session-<uuid>/）
+SID=$(ls -td ~/.dsh/sessions/--tmp--/session-* | head -1 | xargs basename)
+
+# 第 2 轮：复用 session，验证它记得上下文
+CPA_API_KEY=123456 dsh --profile headless --patch /tmp/glm-patch.yml \
+  --session-id "$SID" "我叫什么名字？"
+# → 小明
+```
+
+### 6.5 这对 agentlink 意味着什么
+
+dsh 可以当 agentlink 的“被驱动 agent”（跟 Pi 平级）。区别：
+- **Pi**：进程内 SDK，`session.prompt()` 同步拿回复
+- **dsh（CLI 路）**：子进程 `dsh headless --session-id`，靠 session-id 续会话；每次一个进程
+- **dsh（JSON-RPC 路）**：stdio 常驻，异步事件流（§3，未跑通）
+
+CLI 路已够用（多轮 + 记上下文），只是每次起子进程、不如 Pi 那种常驻优雅。
+
+---
+
+## 7. 下一步（要做时）
 
 1. 起 dsh 加载 `sdk-jsonrpc-server`（stdio），发 `initialize` 握手——**这一步会连模型网关**
 2. 发一轮 `session.prompt`，抓 notification 流，确认助手文本字段
