@@ -38,9 +38,9 @@ export function startDshRpc({ dshBin = '/usr/local/bin/dsh', profile = 'sdk', cw
         if (msg.error) p.reject(new Error(`RPC ${msg.id}: ${JSON.stringify(msg.error)}`));
         else p.resolve(msg.result);
       } else if (msg.method) {
-        notifications.push(msg);
         const w = waiters.shift();
-        if (w) w(msg);
+        if (w) w(msg);          // 有人等 → 直接送达，不入队（避免下次重复捞到）
+        else notifications.push(msg); // 没人等 → 入队暂存，等下次 nextNotification 取
       }
     }
   });
