@@ -61,11 +61,17 @@ async function ensureRegistered() {
 
 // ---------- 驱动一轮 dsh：prompt → 抽 assistant/message 正文 ----------
 // session/prompt 只回 {messageId}；正文走 session.event 通知，抽 type:'text' 块。
-async function driveTurn(dsh, sessionId, text) {
-  await dsh.request('session/prompt', {
+// 注：daemon 启动时 session/resume(NAME) 已接上 persisted session，之后终身复用同一个
+//     in-memory session，不再重复 create。绝不删 session.lock——那是内核 flock，删了会破坏排他。
+async function promptDsh(dsh, sessionId, text) {
+  return await dsh.request('session/prompt', {
     sessionId,
     contentBlocks: [{ type: 'text', text }],
   });
+}
+
+async function driveTurn(dsh, sessionId, text) {
+  await promptDsh(dsh, sessionId, text);
   let assistant = '';
   const deadline = Date.now() + DSH_TURN_MS;
   while (Date.now() < deadline) {
@@ -103,6 +109,16 @@ async function main() {
   });
   log('dsh 就绪:', init?.serverInfo?.name ?? '(unknown)',
       `(${DSH_PROVIDER}/${DSH_MODEL}, cwd=${DSH_CWD})`);
+
+  // 接上已有会话（sessionId=NAME）。若磁盘上已有同名 session（上轮残留/重启），
+  // 直接 prompt 会报 "already exists"；先 resume 接上，接不上（新名字）也不碍事——
+  // 后续 session/prompt 会创建。这保证 daemon 重启后上下文连续。
+  try {
+    await dsh.request('session/resume', { sessionId: NAME });
+    log(`已接上会话 ${NAME}（若有历史则上下文连续）`);
+  } catch (e) {
+    log(`会话 ${NAME} 尚不存在（首次启动，将由首次 prompt 创建）`);
+  }
   log(`开始守邮局：挂 ${URL_}/hook/next，每轮最多 ${WAIT}s`);
 
   let stopping = false;
@@ -133,14 +149,16 @@ async function main() {
       .join('\n\n');
 
     let replyText = '';
+    let failed = false;
     try {
       replyText = await driveTurn(dsh, NAME, composed); // sessionId 用 NAME（一 daemon 一会话）
     } catch (e) {
-      log('注入 dsh 出错:', e.message || e);
-      replyText = `(处理出错: ${e.message || e})`;
+      // 内部出错只记日志，**绝不**把错误文本当回信发出去（否则污染发件人信箱）。
+      log('注入 dsh 出错（不回信）:', e.message || e);
+      failed = true;
     }
 
-    if (REPLY && replyText) {
+    if (REPLY && !failed && replyText) {
       const to = letters.map((m) => m.from).filter(Boolean);
       if (to.length) {
         try {
