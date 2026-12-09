@@ -9,11 +9,13 @@ package hub
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	mcpapi "github.com/shennian-playground/agentlink/go/internal/mcp"
 	"github.com/shennian-playground/agentlink/go/internal/store"
 )
 
@@ -335,8 +337,23 @@ func (h *Hub) handleClaudeStop(w http.ResponseWriter, r *http.Request, name stri
 }
 
 func (h *Hub) handleMCP(w http.ResponseWriter, r *http.Request, name string, isAdmin bool) {
-	// MCP over HTTP POST /mcp —— 1:1 对齐 src/mcp-protocol.js，见 internal/mcp（后续补全）
-	writeError(w, http.StatusNotImplemented, "mcp: pending")
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST only")
+		return
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad body")
+		return
+	}
+	a := mcpapi.API{St: h.store, Name: name, IsAdmin: isAdmin, WaitFor: h.waitFor}
+	resp, status := mcpapi.Handle(a, body)
+	if resp == nil {
+		w.WriteHeader(http.StatusAccepted) // 通知：无响应体
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0"}`))
+		return
+	}
+	writeJSON(w, status, resp)
 }
 
 func atoi64(s string) int64 {
