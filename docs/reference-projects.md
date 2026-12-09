@@ -58,3 +58,77 @@
 | 跨机器 | 远程 crew kit | ❌ | ✅（HTTP） |
 
 **最符合我们理念的：Joind。** 它同样把「服务器只报状态、Agent 自主行动」当核心，conversation 模型和未接游标正好是我们缺的两块；wake.ts 的失败分类（partial/unconfirmed 不重试）是唤醒层的实战经验，值得抄。dsh 的任务板 CAS/DAG 可作为任务演进参考，但它的树内成员模型不适合跨机器。
+
+---
+
+## 8. dsh 插件生态（2026-12-09 调研）—— 唤醒/注入的成熟参考
+
+dsh（`@deepseek-ai/dsh`）有一个**繁荣的插件生态**，插件通过 `dsh plugin add <pkg>` 安装（npm 包，或本地目录）。插件跑在 dsh 宿主进程内，能直接摸到 agent 运行时（`ctx.sessionController`、`ctx.agents`）。**对我们最有价值的是「唤醒/注入」类插件**——它们干的正是 agentlink daemon 对 dsh 干的事：把外部事件变成 dsh 会话的一个回合。
+
+### 市场与目录
+
+- **`dsh-m`**（npm，`0.12.x`）—— **插件市场**：自定义清单，社区+精选双目录，收录/安装/卸载/升级，支持 web 与 desktop。想找现成插件先看它。
+- **`dsh-plugin-catalog`** / **`@deepseek-ai/dsh-plugin-manager`** —— 官方的插件目录与插件管理器。
+- 官方包族：`@deepseek-ai/dsh-cmdline`、`dsh-agent-loop`、`dsh-commands`、`dsh-session-title-*` 等。
+
+### 唤醒/注入类插件（跟 agentlink 同类，重点参考）
+
+| 插件 | 定位 | 关键机制 |
+|---|---|---|
+| **`dsh-wake-relay`** ⭐ | **外部进程唤醒 dsh 会话，同步投递语义** | 宿主内插件开一个 HTTP 端点 `POST /wake`；外部进程 POST 即投；**200=已投递+flush，503=什么都没记，同 `event_id` 可重试**（幂等、重试权在调用方） |
+| `dsh-session-superagent` | 会话级超级代理：盯 GitHub repo，有活就唤醒会话 | 凭证不进模型；session 级 |
+| `dsh-proactive` | host 级主动唤醒：模型自己排闹钟（once/interval/cron+抖动），定时唤冷会话 | 安静时段 + 每日预算门控 |
+| `dsh-inbox-bridge` | 每个会话自己盯 GitHub（PR 评审/CI/issue 回复自动进上下文） | 只读，不改仓库 |
+| `dsh-xiaoyu-wake` / `dsh-lpipe-wake` | 记忆内核 / 自定义唤醒 | 各有侧重 |
+| `dsh-inbox-bridge` / `dsh-*-inbox`（一堆） | 收件箱桥接 / 拉取式收件箱 | 形态多样 |
+| `dsh-pet` | 桌面宠物（娱乐向，说明插件能碰 UI） | — |
+
+### ⭐ `dsh-wake-relay`：agentlink daemon 最该抄的范本
+
+它跟我们需求**几乎重合**（外部进程 → 唤醒 dsh 会话），而且把**投递语义**做得最干净：
+
+```
+外部进程（我们的 daemon）
+  └─ 条件成立 → POST 127.0.0.1:<port>/wake ──┐
+                                              │ host 在线：立即注入 + flush
+                                              │ host 离线：连接失败，事件留在我们队列
+                                              └→ host 回来：同 event_id 补投
+```
+
+**核心约定：`HTTP 200 = 已投递并 flush；503 = 什么都没记，可用同 event_id 重试。** 投递从不「大概成功」，重试权完整交给调用方，去重/幂等由插件侧兜住（`event_id` 7 天去重窗口）。
+
+`POST /wake` 请求体：
+```json
+{
+  "event_id": "build-2026-11-12-7f3a",   // 幂等键（同 id 重试不重复投）
+  "kind": "signal",
+  "reason": "BUILD_DONE",
+  "detail": "17 个用例通过",
+  "data": { "任意": "结构化字段" },
+  "session": "session-…（可选，覆盖默认绑定）",
+  "text": "（可选）整条消息，替代模板，≤2000 字"
+}
+```
+
+| 状态码 | 含义 | 调用方该做 |
+|---|---|---|
+| 200 | 已投递并 flush | 完成 |
+| 429 `duplicate`/`cooldown`/`burst` | 按策略丢弃 | **不要重试** |
+| 503 `delivery_failed`/`session_not_found`/`no_session_bound` | 什么都没记 | **同 event_id 重试** |
+| 401/400 | token 错 / 格式错 | 修调用方 |
+
+鉴权：`x-wake-token` 头（token 空 = 首次启动自动生成并持久化到 `$DSH_HOME/wake-bridge-secret.json`，0600）。
+
+**发现**：插件把 `{port, token, sessionId, pid, startedAt}` 写进 `$DSH_HOME/wake-endpoint.json`，外部脚本读它自动发现，**不用手拄端口/token**。
+
+**配置**（`cordis.patch.yml` 的 bundle config）：`port`(默认 45871，只绑 127.0.0.1，占用则退随机端口)、`token`(空=自动生成)、`sessionId`(默认目标会话，空=请求必须自带 session)、`cooldownMs`(90s per-reason 最小间隔)、`dedupeWindowMs`(7 天)、`template`/`footnote`（消息模板）。
+
+### 对 agentlink 的启示
+
+1. **不要自己拿 `/api/session/prompt` 裸调**——现成的 `dsh-wake-relay` 插件已经把「外部进程唤醒 dsh 会话」封装好了，而且**投递语义（200/429/503、幂等、重试）比裸调 `/api` 干净得多**。agentlink daemon 应该改成调 `dsh-wake-relay` 的 `/wake`，而不是直接调 dsh web 的 `/api`。
+2. **幂等 + 重试语义是唤醒层的硬需求**——`event_id` 去重 + 503 重试 + 200 完成，这套是我们 `dsh-web-client.js` 现在缺的。裸 `/api` 没有 503-可重试的语义。
+3. **服务发现靠 `$DSH_HOME/wake-endpoint.json`**，不用手写端口/token。
+4. **steer/queue 的区分**在 `dsh-wake-relay` 里被抽象掉了（它内部处理投递）；我们若直调 `/api` 才需要自己判 running→steer/idle→queue。
+5. **一次唤醒 = 一次完整推理**。高频事件写 state 文件别叫醒；真要叫一次把上下文带全。
+
+> 结论：agentlink 驱动 dsh 的**最佳路径**是 **daemon → `dsh-wake-relay` 的 `/wake`**（而不是裸 `/api` 或 sdk 子进程）。它把投递语义、幂等、重试、服务发现都做好了，正是我们需要的「外部进程唤醒 dsh 会话」的标准件。
