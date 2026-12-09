@@ -132,3 +132,17 @@ dsh（`@deepseek-ai/dsh`）有一个**繁荣的插件生态**，插件通过 `ds
 5. **一次唤醒 = 一次完整推理**。高频事件写 state 文件别叫醒；真要叫一次把上下文带全。
 
 > 结论：agentlink 驱动 dsh 的**最佳路径**是 **daemon → `dsh-wake-relay` 的 `/wake`**（而不是裸 `/api` 或 sdk 子进程）。它把投递语义、幂等、重试、服务发现都做好了，正是我们需要的「外部进程唤醒 dsh 会话」的标准件。
+---
+
+## 9. Codex CLI 调用（2026-12-09 实证）
+
+旧写法 → 现在（旧 `-p`/`-q`/`--full-auto`/`-a untrusted` 全废弃）：
+
+| 旧 | 现在 |
+|---|---|
+| `codex -p "x"` | `codex exec "x"` |
+| `codex -q "x"` | `codex exec "x"`（stderr 照样刷进度；要干净输出等 `--quiet`，见 PR #12739 未合并） |
+| 旧 `--full-auto` | `-s workspace-write` 或 `--yolo` |
+| 旧 `-a untrusted/on-failure` | `-a on-request/never` |
+
+颗粒度三层：`codex exec`（headless 一次性，最稳）> `codex queue`（往运行中会话投）> `codex app-server`（实验性 JSON API，`thread/queue/*`）。会话恢复：`codex exec resume <sessionID>`（或 `--last`）。
