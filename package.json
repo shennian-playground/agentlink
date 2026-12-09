@@ -14,6 +14,7 @@
     "serve": "node src/index.js serve",
     "mcp": "node src/index.js mcp",
     "daemon": "node src/agentlink-daemon.js",
+    "dsh-daemon": "node src/dsh-daemon.js",
     "test": "node --test",
     "test:watch": "node --test --watch",
     "doctor": "node src/index.js doctor",
