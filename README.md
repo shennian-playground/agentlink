@@ -233,6 +233,7 @@ agentlink/
   docs/DECISION-context-budget.md         决策：MCP 工具面最小化（4 个）
   docs/DECISION-hooks-to-sdk.md           ⭐ 决策：钩子（插件）废弃，转 SDK 直驱；讨论 daemon 是不是插件
   docs/EXPERIENCE-sdk-drive.md            ⭐ 经验：SDK 驱动 Pi 全recipe（选模型/复用会话/纯 JS）
+  docs/EXPERIENCE-dsh-drive.md            经验：驱动 dsh（@deepseek-ai/dsh）会话——stdio JSON-RPC 协议地图（与 Pi 平级的 agent，但驱动模型不同）
   docs/reference-projects.md      参考项目实证
   src/index.js                    CLI（serve / admin / register / unregister / lookup / names / send / unread / next / inbox / watch / mcp 调试 / status）
   src/agentlink-daemon.js         ★ 邮局 daemon：SDK 驱动 Pi，收信→直接注入会话→回信（纯 JS，不加载任何 .node，不用钩子）
