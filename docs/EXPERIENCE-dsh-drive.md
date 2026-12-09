@@ -120,15 +120,15 @@
 - ✅ SDK 内置、版本精确配套（全 `0.2.2-rc.5`）
 - ✅ JSON-RPC 协议完整（握手/发话/等/恢复/事件，一整套），从 `.d.ts` 读出
 
-**已实测跑通（2026-12-09，真发了一轮对话）：**
-- ✅ `dsh headless` + glm-4.5-flash **真聊通了**（见 §6 配方）
-- ✅ **多轮记住上下文**：第1轮告诉它“我叫小明”，第2轮 `--session-id` 续接，它准确答“小明”
-- ⚠️ 用的是 **CLI 子进程路**（`dsh headless`），不是 stdio JSON-RPC 常驻；JSON-RPC 那套协议（§3）仍是静态映射，未跑通
+**已实测跑通（2026-12-09）：**
+- ✅ **路 1 — CLI 子进程**（`dsh headless --session-id`）：多轮对话 + 上下文记忆（见 §6）
+- ✅ **路 2 — stdio JSON-RPC 常驻**（`dsh --profile sdk`）：**完整跑通**（见 §7）——主攻路，像 Pi 那样常驻复用
+  - `initialize` 握手 → `session/prompt` 发话 → 从 `session.event` 通知里抽助手正文
+  - 已确认方法名（斜杠分隔）、通知流、助手文本字段路径（`assistant/message → content[] → type:'text'`）
 
-**未验证（需连模型网关跑 JSON-RPC 常驻，未做）：**
-- ❌ 没 boot 过 dsh JSON-RPC 服务（stdio 常驻驱动）
-- ❌ 没跑通 JSON-RPC 的 `initialize → session.prompt → 收 notification`
-- ❌ 没确认 notification 里助手文本的确切字段路径
+**未验证：**
+- ❌ 没把“dsh 版邮局 daemon”真正接到 agentlink（信箱来信念 → JSON-RPC 驱动 dsh → 回信）
+- ❌ 没 demo 两 agent 经 agentlink 信箱隔 dsh 对话（需 Go relay + daemon 全链）
 
 ---
 
@@ -203,10 +203,103 @@ CLI 路已够用（多轮 + 记上下文），只是每次起子进程、不如 
 
 ---
 
-## 7. 下一步（要做时）
+## 7. 主攻路：stdio JSON-RPC 常驻（已跑通，2026-12-09）
 
-1. 起 dsh 加载 `sdk-jsonrpc-server`（stdio），发 `initialize` 握手——**这一步会连模型网关**
-2. 发一轮 `session.prompt`，抓 notification 流，确认助手文本字段
-3. 把"dsh 版邮局 daemon"接到 agentlink（像 Pi daemon 那样，但用 JSON-RPC 客户端驱动）
+这是**主攻路**——像 Pi 那样常驻一个 dsh 进程，多次发话复用。已完整跑通。
 
-**这些都得发请求，等你点头再做。**
+### 7.1 建 `sdk` profile（挂 jsonrpc-server）
+
+`dsh-sdk-app` bundle 会挂 `sdk-jsonrpc-server`（stdout 只出 JSON-RPC 帧）。建 `~/.dsh/profiles/sdk/`：
+
+```jsonc
+// package.json — 用 dsh-sdk-app bundle
+{ "name": "dsh-profile-sdk", "private": true, "dependencies": {},
+  "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-sdk-app"] } } }
+```
+```yaml
+# cordis.yml — 空，树由 bundle patches 组成
+[]
+```
+```yaml
+# cordis.patch.yml — 模型路由指 cpa 网关 glm-4.5-flash
+- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  config:
+    providers:
+      cpa:
+        apiKeyEnv: CPA_API_KEY
+        api: openai-completions
+        baseURL: http://192.168.31.213:3000/v1
+        defaultMaxTokens: 8192   # glm-4.5-flash 上限 98304，dsh 默认发 128000 会 400
+        models:
+          - id: glm-4.5-flash
+            contextWindow: 128000
+- id: agent-default-model
+  config:
+    provider: cpa
+    model: glm-4.5-flash
+```
+
+### 7.2 真实方法名（斜杠分隔，不是点！）
+
+从 `dsh-sdk-jsonrpc-server/lib/index.js` 的 `handleRequest` switch 读出：
+
+| 方法 | 参数 | 返回 |
+|---|---|---|
+| `initialize` | `{cwd, provider, model}` | `{serverInfo:{name,version}}` |
+| `session/prompt` | `{sessionId, contentBlocks}` | `{messageId}`（**只回 id，正文走事件流**） |
+| `session/query` | `{sessionId, contentBlocks}` | |
+| `session/resume` | `{sessionId}` | |
+| `session/wait` | `{sessionId}` | 等到回合结束 |
+| `session/working-directory/get` | `{sessionId}` | |
+| `session/working-directory/set` | `{sessionId, path}` | |
+| `shutdown` | | |
+
+**坑**：用 `session.prompt`（点）会报 `unknown DeepSeek Harness SDK runtime method`。必须用斜杠 `session/prompt`。
+
+### 7.3 助手正文：从 `session.event` 通知里抽
+
+`session/prompt` 只回 `{messageId}`。**正文是异步的**，走 `session.event` 通知流：
+
+```
+session/prompt → {messageId}
+↓ notifications
+session.event  permission/preset, sandbox/mode, approval/policy,
+               agent/inbox/spliced, turn/start, step/start,
+               user/message, request/header, request/context, session/title,
+               **assistant/message**   ← 助手回复在这
+                 data.message.content[]: [{type:'reasoning',...}, {type:'**text**', text:"..."}]
+               step/end, turn/end(completed)
+session.status running → idle
+```
+
+**抽正文的确切路径**：`session.event` → `event.type === 'assistant/message'` → `data.message.content[]` → `type === 'text'` 块的 `text`。
+**忽略 `type:'reasoning'` 块**（思考链，不是给用户看的）。
+
+实测：发 `1+1等于几？一句话。` → 抽到正文 `1+1等于2。`。✅
+
+### 7.4 纯 JS 客户端（边缘端零依赖）
+
+`dsh-rpc-client.mjs`：spawn `dsh --profile sdk`，stdin/stdout 说 JSON-RPC。
+- 按行切 stdout JSON-RPC 帧；`id` 匹配 pending request，`method` 入 notification 队列
+- `request(method, params)` / `notify()` / `nextNotification(method, timeout)` / `dispose()`
+- 驱动：`initialize` → `session/prompt` → 轮 `nextNotification` 抽 `assistant/message` 的 `text` 块
+
+### 7.5 路 1 vs 路 2（agentlink 怎么用）
+
+| | 路 1 CLI 子进程 | 路 2 JSON-RPC 常驻（主攻） |
+|---|---|---|
+| 进程 | 每轮起 `dsh headless` 子进程 | spawn 一次常驻 |
+| 会话 | `--session-id` 续 | `sessionId` 复用，同进程 |
+| 正文 | stdout 直接出 | 从 `session.event` 通知抽 |
+| 优劣 | 简单但每轮一进程 | 像 Pi 常驻复用，优雅 |
+
+**agentlink 的 dsh daemon 用路 2**：常驻一个 dsh JSON-RPC 进程，信箱来信念 → `session/prompt` → 抽正文 → 回信。
+
+---
+
+## 8. 下一步（要做时）
+
+1. 把“dsh 版邮局 daemon”接到 agentlink：复用 `dsh-rpc-client.mjs`，守信箱 → JSON-RPC 驱动 dsh → 回信
+2. Go relay 重构（另接手）完成後，跑两 agent 经 agentlink 信箱隔 dsh 对话的全链 demo
+3. UI 可观测面板（另接手）
