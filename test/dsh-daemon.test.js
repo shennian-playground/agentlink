@@ -1,45 +1,27 @@
-// dsh-daemon.test.js — dsh 版邮局 daemon 端到端测试（web host + /api RPC 路）。
-// 起：真 relay（临时端口）+ mock dsh web host + dsh-daemon 子进程。
-// 测：发信给 daemon 的名字 -> daemon 收信 -> 通过 web host /api 注入会话 -> mock 记录投递（mode/content）。
-import { test, describe, before, after } from 'node:test';
+// dsh-daemon.test.js — dsh 后台收信守护（走 dsh-wake-relay 的 /wake）的 e2e 测试。
+// 端到端：真 relay（临时端口）← daemon 轮询 → mail → wake() 经 /wake 投到 mock wake-relay。
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { join } from 'node:path';
+
 import { Store } from '../src/store.js';
 import { startServer } from '../src/server.js';
-import { createMockDshWeb } from './helpers/mock-dsh-web.mjs';
+import { createDshDaemon } from '../src/dsh-daemon.js';
+import { createDshWake } from '../src/dsh-wake-client.js';
+import { createMockWakeRelay } from './helpers/mock-dsh-wake.mjs';
 
-const ROOT = resolve(join(fileURLToPath(import.meta.url), '..', '..'));
-const DAEMON = join(ROOT, 'src', 'dsh-daemon.js');
-const TOKEN = 'test-token';
-const SESSION_CWD = '/tmp/dsh-workspace';
+async function waitFor(fn, { timeout = 15000, step = 50 } = {}) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    if (fn()) return true;
+    await new Promise((r) => setTimeout(r, step));
+  }
+  return false;
+}
 
-let server, port, base, store, dir, logFile;
-let daemon;
-let mockWeb;
-
-const startDaemon = (name) => {
-  daemon = spawn(process.execPath, [DAEMON], {
-    env: {
-      ...process.env,
-      AGENTLINK_URL: base,
-      NAME: name,
-      DSH_WEB_HOST: mockWeb.url,
-      DSH_TOKEN: TOKEN,
-      DSH_CWD: SESSION_CWD,
-      AGENTLINK_WAIT: '2',
-      AGENTLINK_REPLY: '0',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  daemon.stderr.on('data', () => {}); // 吞掉 daemon 日志，避免污染测试输出
-  return daemon;
-};
-
-const post = (path, body, name) =>
+const post = (base, path, body, name) =>
   fetch(base + path, {
     method: 'POST',
     headers: {
@@ -47,83 +29,104 @@ const post = (path, body, name) =>
       ...(name ? { authorization: `Bearer ${name}` } : {}),
     },
     body: JSON.stringify(body ?? {}),
-  }).then(async (r) => ({ status: r.status, json: await r.json() }));
+  }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => ({})) }));
 
-const get = (path, name) =>
-  fetch(base + path, { headers: name ? { authorization: `Bearer ${name}` } : {} })
-    .then(async (r) => ({ status: r.status, json: await r.json() }));
+test('dsh daemon（/wake 范式）e2e：mail → wake 投到 dsh-wake-relay', { concurrency: false }, async (t) => {
+  const workDir = mkdtempSync(join(tmpdir(), 'agentlink-dshwake-'));
+  const store = new Store(workDir, { persist: false });
+  const { server, port } = await startServer({ store, host: '127.0.0.1', port: 0, logger: () => {} });
+  const base = `http://127.0.0.1:${port}`;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let mockWake, daemon, timer;
+  try {
+    mockWake = await createMockWakeRelay({ token: 'test-token' });
+    await mockWake.listen();
+    mockWake.setSessions(['sess-existing']); // 存在 → 200 可投递
 
-async function waitForInboxEntry(maxMs = 15000) {
-  const deadline = Date.now() + maxMs;
-  while (Date.now() < deadline) {
-    if (existsSync(logFile)) {
-      const lines = readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean);
-      if (lines.length > 0) return lines.map((l) => JSON.parse(l));
-    }
-    await sleep(300);
+    // 默认绑定 sessionId（模拟 wake-endpoint.json 的 sessionId）
+    const dsh = createDshWake({ host: mockWake.url(), token: 'test-token', sessionId: 'sess-existing' });
+    daemon = createDshDaemon({ name: 'main', relayUrl: base, dsh, pollMs: 50, log: () => {} });
+    timer = setInterval(() => daemon.run().catch(() => {}), 50);
+
+    // 派一封信（from=alice 经 Bearer 鉴权）
+    const send = await post(base, '/api/send', {
+      to: 'dsh-main', body: '开会提醒',
+    }, 'alice');
+    assert.equal(send.status, 200);
+
+    const delivered = await waitFor(() => mockWake.delivered.length >= 1);
+    assert.ok(delivered, 'dsh-wake-relay 应收到投递');
+    assert.match(mockWake.delivered[0].text, /开会提醒/);
+    assert.equal(mockWake.delivered[0].session, 'sess-existing');
+    assert.equal(mockWake.delivered[0].event_id.startsWith('agentlink-'), true);
+  } finally {
+    if (timer) clearInterval(timer);
+    if (daemon) daemon.stop();
+    if (mockWake) await mockWake.close();
+    server.close();
+    rmSync(workDir, { force: true, recursive: true });
   }
-  return [];
-}
-
-before(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'agentlink-dshweb-'));
-  logFile = join(dir, 'inbox-log.jsonl');
-  store = new Store(dir, { persist: false });
-  ({ server, port } = await startServer({ store, host: '127.0.0.1', port: 0, logger: () => {} }));
-  base = `http://127.0.0.1:${port}`;
-  // mock dsh web host：一个 idle 会话，cwd 匹配 DSH_CWD
-  mockWeb = await createMockDshWeb({
-    token: TOKEN,
-    logFile,
-    sessions: [{ sessionId: 'sess-1', running: false, cwd: SESSION_CWD, title: '工作会话' }],
-  });
 });
 
-after(() => {
-  if (daemon && daemon.exitCode === null) daemon.kill('SIGTERM');
-  server.close();
-  mockWeb.server.close();
+test('dsh daemon：503（session 不存在）→ 同 event_id 重试，session 出现后投递成功', { concurrency: false }, async (t) => {
+  const workDir = mkdtempSync(join(tmpdir(), 'agentlink-dshwake-retry-'));
+  const store = new Store(workDir, { persist: false });
+  const { server, port } = await startServer({ store, host: '127.0.0.1', port: 0, logger: () => {} });
+  const base = `http://127.0.0.1:${port}`;
+
+  let mockWake, daemon, timer;
+  try {
+    mockWake = await createMockWakeRelay({ token: 'test-token' });
+    await mockWake.listen();
+    mockWake.setSessions([]); // 初始无会话 → 503 retryable
+
+    // 默认绑定 sess-later（模拟 wake-endpoint.json）；初始不存在→503，出现后重试成功
+    const dsh = createDshWake({ host: mockWake.url(), token: 'test-token', sessionId: 'sess-later' });
+    daemon = createDshDaemon({ name: 'main', relayUrl: base, dsh, pollMs: 50, log: () => {} });
+    timer = setInterval(() => daemon.run().catch(() => {}), 50);
+
+    const send = await post(base, '/api/send', { to: 'dsh-main', body: '重试我' }, 'alice');
+    assert.equal(send.status, 200);
+
+    // 第一轮 503 → 同 event_id 重试；稍后让 session 出现 → 重试成功
+    await new Promise((r) => setTimeout(r, 800));
+    mockWake.setSessions(['sess-later']);
+
+    const delivered = await waitFor(() => mockWake.delivered.length >= 1, { timeout: 20000 });
+    assert.ok(delivered, 'session 出现后重试应投递成功');
+    assert.match(mockWake.delivered[0].text, /重试我/);
+  } finally {
+    if (timer) clearInterval(timer);
+    if (daemon) daemon.stop();
+    if (mockWake) await mockWake.close();
+    server.close();
+    rmSync(workDir, { force: true, recursive: true });
+  }
 });
 
-describe('dsh 版邮局 daemon（web host + /api 注入）', () => {
-  test('daemon 注册 + 守邮局 + 通过 /api 注入会话（idle=queue）', async () => {
-    startDaemon('dsh-web-post');
-    let registered = false;
-    for (let i = 0; i < 40; i++) {
-      const lk = await get('/api/lookup?name=dsh-web-post');
-      if (lk.json.registered) { registered = true; break; }
-      await sleep(200);
-    }
-    assert.ok(registered, 'daemon 应注册 dsh-web-post');
+test('dsh daemon：429 duplicate（同 event_id）不重复投递', { concurrency: false }, async (t) => {
+  const workDir = mkdtempSync(join(tmpdir(), 'agentlink-dshwake-dup-'));
+  const store = new Store(workDir, { persist: false });
+  const { server, port } = await startServer({ store, host: '127.0.0.1', port: 0, logger: () => {} });
+  const base = `http://127.0.0.1:${port}`;
 
-    await post('/api/register', { name: 'carol' });
-    await post('/api/send', { to: 'dsh-web-post', body: '你好 dsh web' }, 'carol');
+  let mockWake;
+  try {
+    mockWake = await createMockWakeRelay({ token: 'test-token' });
+    await mockWake.listen();
+    mockWake.setSessions(['sess-x']);
 
-    const entries = await waitForInboxEntry();
-    assert.ok(entries.length > 0, 'mock dsh web host 应收到注入');
-    assert.equal(entries[0].sessionId, 'sess-1', '应注入到 cwd 匹配的会话');
-    assert.equal(entries[0].mode, 'queue', 'idle 会话应走 queue 唤醒');
-    assert.match(entries[0].text, /来自 carol/, '注入文本应含结构化 [来自 发件人] 前缀');
-    assert.match(entries[0].text, /你好 dsh web/, '注入文本应含邮件正文');
-  });
-
-  test('running 会话应走 steer 打断（不是 queue）', async () => {
-    // 把 mock web host 的会话改成 running（同端口，不重启），再发一封，断言 mode=steer
-    mockWeb.setSessions([{ sessionId: 'sess-1', running: true, cwd: SESSION_CWD, title: '忙碌会话' }]);
-    await post('/api/send', { to: 'dsh-web-post', body: '插话测试', thread: 'th2' }, 'carol');
-    const deadline = Date.now() + 15000;
-    let hit = null;
-    while (Date.now() < deadline) {
-      if (existsSync(logFile)) {
-        const lines = readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
-        hit = lines.find((e) => e.text && e.text.includes('插话测试'));
-        if (hit) break;
-      }
-      await sleep(300);
-    }
-    assert.ok(hit, '应收到插话注入');
-    assert.equal(hit.mode, 'steer', 'running 会话应走 steer 打断');
-  });
+    const dsh = createDshWake({ host: mockWake.url(), token: 'test-token' });
+    const r1 = await dsh.wake({ text: 'hi', reason: 'T', eventId: 'evt-1', session: 'sess-x' });
+    const r2 = await dsh.wake({ text: 'hi', reason: 'T', eventId: 'evt-1', session: 'sess-x' });
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, false);
+    assert.equal(r2.status, 429);
+    assert.equal(r2.retryable, false); // 429 不要重试
+    assert.equal(mockWake.delivered.length, 1); // 只投一次
+  } finally {
+    if (mockWake) await mockWake.close();
+    server.close();
+    rmSync(workDir, { force: true, recursive: true });
+  }
 });

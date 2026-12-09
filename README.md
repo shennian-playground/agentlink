@@ -139,23 +139,23 @@ while(true){
 - **SDK 驱动**：自由度最高，session 是对象随便调
 - 收到消息→Pi 处理→回信给对方，全自动；详见 `src/agentlink-daemon.js` 顶部注释
 
-### 🟢 dsh 版邮局 daemon（**主攻路：web host + `/api` 注入**）
+### 🟢 dsh 版邮局 daemon（**主攻路：dsh-wake-relay 插件 + `/wake`**）
 
-跟 Pi 版同构，但驱动的是 **dsh**（`@deepseek-ai/dsh`，跟 Pi 平级的 agent）。范式：把 **dsh web 当常驻后端**（web UI 只是顺带的前端），daemon 通过 HTTP `/api/session/prompt` 把信**投进会话**——`running` 会话用 `steer` 打断插话，`idle` 会话用 `queue` 唤醒，**入队即返回**，不解析事件流。
+跟 Pi 版同构，但驱动的是 **dsh**（`@deepseek-ai/dsh`，跟 Pi 平级的 agent）。范式：**不裸调 dsh 的 `/api`，而是通过 [`dsh-wake-relay`](https://github.com/tendayst/dsh-wake-relay) 插件**。该插件跑在 dsh 宿主里，用**进程内方法**（`resolveAgent → followup → flush`）稳健驱动会话，再开一个本地 HTTP `/wake` 端点暴露给外部。daemon 调 `/wake`，就等于“外部进程唤醒 dsh 会话”——**投递语义、幂等、限流、服务发现全由插件做好**。
 
 ```bash
-# 前提：一个 dsh web host 常驻（模型由它 profile 定）；从它启动日志抓 launch token
-#      详见 docs/EXPERIENCE-dsh-web-host-drive.md
-DSH_WEB_HOST=http://127.0.0.1:3080 DSH_TOKEN=<launch-token> NAME=dsh-a node src/dsh-daemon.js
-# 或： npm run dsh-daemon  (需先设 NAME / DSH_TOKEN)
+# 前提：装并启用 dsh-wake-relay 插件（它把 {port, token, sessionId} 写进 ~/.dsh/wake-endpoint.json）
+#      详见 docs/EXPERIENCE-dsh-wake-relay-drive.md 与 docs/reference-projects.md §8
+NAME=dsh-a node src/dsh-daemon.js
+# 或： npm run dsh-daemon  (需先设 NAME)
 ```
 
-- **长驻 host + 注入**：不 spawn dsh、不解析通知流。`session/list` 找 cwd 匹配的会话、看 `running`，`session/prompt`(steer/queue) 投信，**入队即送达**
-- **能跑着插话**：`running` 会话用 `steer` 打断（对齐 Pi 的插队体验）；`idle` 用 `queue` 唤醒
-- **纯 JS 驱动**：`src/dsh-web-client.js`（零依赖，HTTP `/api` RPC）
-- 配置：`DSH_WEB_HOST`(默认 127.0.0.1:3080) / `DSH_TOKEN`(launch token) / `DSH_COOKIE`(可选，有就跳过换) / `DSH_CWD`(匹配目标会话)
-- **模型由 host profile 决定，客户端不碰**（web profile 的 `llm-pi-ai` + `agent-default-model`）
-- 详见 `src/dsh-daemon.js` 顶部注释 + `docs/EXPERIENCE-dsh-web-host-drive.md`（sdk 子进程路已废弃，见 `docs/old/`）
+- **进程内驱动，HTTP 暴露**：插件在宿主内用 `followup` 驱动会话（补上了 dsh “无独立 SDK” 的缺口），daemon 从外面 HTTP 调
+- **投递语义干净**：`200`=已投递+flush / `429`=别重试 / `503`=同 `event_id` 幂等重试（裸 `/api` 给不了这套）
+- **服务发现**：读 `~/.dsh/wake-endpoint.json` 自动拿端口/token，不用手拄
+- **纯 JS 客户端**：`src/dsh-wake-client.js`（零依赖，HTTP `/wake`）
+- **模型由 host profile 决定，客户端不碰**
+- 详见 `src/dsh-daemon.js` 顶部注释 + `docs/EXPERIENCE-dsh-wake-relay-drive.md`（裸 `/api` 路与 sdk 子进程路均已废弃，见 `docs/old/`）
 
 ### 其它方式
 
