@@ -1,45 +1,40 @@
 #!/usr/bin/env node
-// dsh-daemon — dsh 版邮局（post office）：一个常驻进程，收到消息驱动一个常驻 dsh 会话。
+// dsh-daemon — dsh 版邮局（post office）：一个常驻进程，收到消息注入 dsh web host 的会话。
 //
-// 跟 agentlink-daemon.js（Pi 版）同构，区别只在驱动方式：
-//   - Pi 版：进程内 SDK，session.prompt() 同步拿回复
-//   - dsh 版：spawn `dsh --profile sdk` 常驻子进程，走 stdio JSON-RPC，正文从
-//     session.event 通知流里抽（session/prompt 只回 messageId）
+// 范式：dsh web 是一个**常驻后端**（模型由它 profile 决定）。本 daemon 不 spawn dsh、
+// 不解析事件流——通过 HTTP `/api/session/prompt` 把信投进会话（running=steer 打断 /
+// idle=queue 唤醒），入队即返回。这是参考项目（a2a-mailbox、dsh-mesh）验证过的正解路。
+// 详见 docs/EXPERIENCE-dsh-web-host-drive.md。
 //
 // 纯 Node 常驻循环：
 //   1. 用本进程的名字（NAME）在 relay 注册 —— 这个名字就是它的收件地址
-//   2. spawn 一个常驻 dsh（JSON-RPC 服务模式），initialize 握手
-//   3. 永远挂在 /hook/next 上等（长轮询，循环不退）
-//   4. 收到信件 => session/prompt 注入 dsh 会话，等 assistant/message 通知，抽正文
-//   5. 把回复作为信件发回给发件人（同一 thread）
+//   2. 永远挂在 /hook/next 上等（长轮询，循环不退）
+//   3. 收到信件 => 通过 dsh web host 的 /api 注入会话（running=steer / idle=queue）
+//   4. 入队即送达，不等回复（dsh 自己消化；要回信由 dsh 侧的 mesh 类插件负责）
 //
 // 用法：
-//   NAME=dsh-a node src/dsh-daemon.js
+//   NAME=dsh-a DSH_WEB_HOST=http://127.0.0.1:3080 DSH_TOKEN=<launch-token> node src/dsh-daemon.js
 // 环境变量：
 //   AGENTLINK_URL    relay 地址        (默认 http://127.0.0.1:7777)
 //   NAME             本进程的收件名    (必填，= 地址 = 凭证)
 //   AGENTLINK_WAIT   每次挂信箱秒数    (默认 300)
-//   DSH_BIN          dsh 可执行        (默认 /usr/local/bin/dsh)
-//   DSH_PROFILE      dsh profile       (默认 sdk —— 挂 jsonrpc-server 那个)
-//   DSH_CWD          dsh 干活的工作目录 (默认 process.cwd())
-//   DSH_PROVIDER     模型 provider 路由名 (默认 cpa)
-//   DSH_MODEL        模型 id           (默认 glm-4.5-flash)
-//   DSH_TURN_MS      等一轮回复的超时  (默认 120000ms)
-//   AGENTLINK_REPLY  是否回信          (默认 1)
+//   DSH_WEB_HOST     dsh web host 地址 (默认 http://127.0.0.1:3080)
+//   DSH_TOKEN        launch token      (host 启动日志里的 ?token=...；有 DSH_COOKIE 可不填)
+//   DSH_COOKIE       已缓存的 cookie   (可选；有就跳过换 cookie)
+//   DSH_CWD          目标会话的 cwd    (默认 process.cwd()；按它匹配会话)
+//   AGENTLINK_REPLY  是否回信          (默认 0；web host 路通常不回信——入队即送达)
 import { Client } from './client.js';
-import { startDshRpc } from './dsh-rpc-client.js';
+import { createDshWeb } from './dsh-web-client.js';
 
 // ---------- 配置 ----------
 const URL_ = (process.env.AGENTLINK_URL || 'http://127.0.0.1:7777').replace(/\/+$/, '');
 const NAME = (process.env.NAME || process.env.AGENTLINK_NAME || '').trim();
 const WAIT = Math.max(0, Number(process.env.AGENTLINK_WAIT ?? 300));
-const DSH_BIN = process.env.DSH_BIN || '/usr/local/bin/dsh';
-const DSH_PROFILE = process.env.DSH_PROFILE || 'sdk';
+const DSH_WEB_HOST = process.env.DSH_WEB_HOST || 'http://127.0.0.1:3080';
+const DSH_TOKEN = process.env.DSH_TOKEN || '';
+const DSH_COOKIE = process.env.DSH_COOKIE || '';
 const DSH_CWD = process.env.DSH_CWD || process.cwd();
-const DSH_PROVIDER = process.env.DSH_PROVIDER || 'cpa';
-const DSH_MODEL = process.env.DSH_MODEL || 'glm-4.5-flash';
-const DSH_TURN_MS = Math.max(1000, Number(process.env.DSH_TURN_MS ?? 120000));
-const REPLY = (process.env.AGENTLINK_REPLY ?? '1') === '1';
+const REPLY = (process.env.AGENTLINK_REPLY ?? '0') === '1';
 
 if (!NAME) {
   console.error('[dsh-post] 需要 NAME（本进程的收件名）。例: NAME=dsh-a node src/dsh-daemon.js');
@@ -52,6 +47,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---------- 信箱客户端 ----------
 const client = new Client({ url: URL_, name: NAME });
 
+// ---------- dsh web host 客户端 ----------
+const dsh = createDshWeb({ host: DSH_WEB_HOST, token: DSH_TOKEN, cookie: DSH_COOKIE });
+
 async function ensureRegistered() {
   const look = await client.lookup(NAME).catch(() => null);
   if (look && look.registered) { log(`地址 "${NAME}" 已注册`); return; }
@@ -59,67 +57,19 @@ async function ensureRegistered() {
   log(`已注册收件地址 "${r.name}"`);
 }
 
-// ---------- 驱动一轮 dsh：prompt → 抽 assistant/message 正文 ----------
-// session/prompt 只回 {messageId}；正文走 session.event 通知，抽 type:'text' 块。
-// 注：daemon 启动时 session/resume(NAME) 已接上 persisted session，之后终身复用同一个
-//     in-memory session，不再重复 create。绝不删 session.lock——那是内核 flock，删了会破坏排他。
-async function promptDsh(dsh, sessionId, text) {
-  return await dsh.request('session/prompt', {
-    sessionId,
-    contentBlocks: [{ type: 'text', text }],
-  });
-}
-
-async function driveTurn(dsh, sessionId, text) {
-  await promptDsh(dsh, sessionId, text);
-  let assistant = '';
-  const deadline = Date.now() + DSH_TURN_MS;
-  while (Date.now() < deadline) {
-    const n = await dsh.nextNotification(undefined, Math.min(30_000, deadline - Date.now()));
-    if (!n) break; // 超时
-    if (n.method === 'session.event' && n.params?.event?.type === 'assistant/message') {
-      const content = n.params.event.data?.message?.content ?? [];
-      for (const block of content) {
-        if (block.type === 'text' && block.text) assistant += block.text; // 只取正文，忽略 reasoning
-      }
-    }
-    // 回合结束（completed/refused/...）就收工
-    if (n.method === 'session.event' && n.params?.event?.type === 'turn/end') break;
-  }
-  return assistant.trim();
-}
-
 // ---------- 邮局主循环 ----------
 async function main() {
   await ensureRegistered();
 
-  // spawn 一个常驻 dsh（JSON-RPC 服务模式），initialize 握手
-  // 用 --patch 指到 cpa 网关（glm-4.5-flash）；patch 由环境/默认给出
-  const dsh = startDshRpc({
-    dshBin: DSH_BIN,
-    profile: DSH_PROFILE,
-    cwd: DSH_CWD,
-    provider: DSH_PROVIDER,
-    model: DSH_MODEL,
-  });
-  dsh.proc.on('exit', (code, sig) => log(`dsh 进程退出 code=${code} sig=${sig}`));
-
-  const init = await dsh.request('initialize', {
-    cwd: DSH_CWD, provider: DSH_PROVIDER, model: DSH_MODEL,
-  });
-  log('dsh 就绪:', init?.serverInfo?.name ?? '(unknown)',
-      `(${DSH_PROVIDER}/${DSH_MODEL}, cwd=${DSH_CWD})`);
-
-  // 接上已有会话（sessionId=NAME）。若磁盘上已有同名 session（上轮残留/重启），
-  // 直接 prompt 会报 "already exists"；先 resume 接上，接不上（新名字）也不碍事——
-  // 后续 session/prompt 会创建。这保证 daemon 重启后上下文连续。
+  // 验证能连上 dsh web host（列一次会话，顺便换 cookie）
   try {
-    await dsh.request('session/resume', { sessionId: NAME });
-    log(`已接上会话 ${NAME}（若有历史则上下文连续）`);
+    const items = await dsh.listSessions();
+    log(`已连上 dsh web host ${DSH_WEB_HOST}，可见 ${items.length} 个会话`);
   } catch (e) {
-    log(`会话 ${NAME} 尚不存在（首次启动，将由首次 prompt 创建）`);
+    log(`⚠️  连 dsh web host 失败（host 没起？token 过期？）: ${e.message}`);
+    log('   将继续守信箱，投信时再重试。');
   }
-  log(`开始守邮局：挂 ${URL_}/hook/next，每轮最多 ${WAIT}s`);
+  log(`开始守邮局：挂 ${URL_}/hook/next，每轮最多 ${WAIT}s（目标 cwd=${DSH_CWD}）`);
 
   let stopping = false;
   const stop = () => { stopping = true; log('收到退出信号…'); };
@@ -143,27 +93,34 @@ async function main() {
 
     log(`收到 ${letters.length} 封信 (thread=${r.thread})，注入 dsh 会话…`);
 
-    // 同一 thread 的连续来信拼成一条喂给 dsh
+    // 同一 thread 的连续来信拼成一条注入
     const composed = letters
       .map((m) => (m.from ? `[来自 ${m.from}]` : '') + (m.body || ''))
       .join('\n\n');
 
-    let replyText = '';
-    let failed = false;
+    // 通过 dsh web host 的 /api 注入（running=steer 打断 / idle=queue 唤醒），入队即返回
+    let injected = false;
     try {
-      replyText = await driveTurn(dsh, NAME, composed); // sessionId 用 NAME（一 daemon 一会话）
+      const out = await dsh.inject(composed, { cwd: DSH_CWD });
+      if (out.ok) {
+        log(`已注入会话 ${out.sessionId} (mode=${out.mode})`);
+        injected = true;
+      } else {
+        log(`注入失败（不回信）: ${out.reason}`);
+      }
     } catch (e) {
-      // 内部出错只记日志，**绝不**把错误文本当回信发出去（否则污染发件人信箱）。
+      // 内部出错只记日志，**绝不**把错误文本当回信发出去（否则污染发件人信箱）
       log('注入 dsh 出错（不回信）:', e.message || e);
-      failed = true;
     }
 
-    if (REPLY && !failed && replyText) {
+    // web host 路通常不回信（入队即送达，dsh 侧自己处理）。要回信需显式开 AGENTLINK_REPLY=1，
+    // 且此时没有 dsh 的回复文本可发——只能发一个"已投递"回执。
+    if (REPLY && injected) {
       const to = letters.map((m) => m.from).filter(Boolean);
       if (to.length) {
         try {
-          await client.send({ to, body: replyText, thread: r.thread });
-          log(`已回信给 [${to.join(', ')}]`);
+          await client.send({ to, body: `(已投递到 ${NAME} 的 dsh 会话)`, thread: r.thread });
+          log(`已发投递回执给 [${to.join(', ')}]`);
         } catch (e) {
           log('回信失败:', e.message || e);
         }
@@ -171,7 +128,6 @@ async function main() {
     }
   }
 
-  dsh.dispose();
   log('邮局已关闭');
 }
 

@@ -139,21 +139,23 @@ while(true){
 - **SDK 驱动**：自由度最高，session 是对象随便调
 - 收到消息→Pi 处理→回信给对方，全自动；详见 `src/agentlink-daemon.js` 顶部注释
 
-### 🟢 dsh 版邮局 daemon（**主攻路：JSON-RPC 常驻**）
+### 🟢 dsh 版邮局 daemon（**主攻路：web host + `/api` 注入**）
 
-跟 Pi 版同构，但驱动的是 **dsh**（`@deepseek-ai/dsh`，跟 Pi 平级的 agent）。区别：Pi 走进程内 SDK（`session.prompt` 同步），dsh 走 **stdio JSON-RPC 常驻子进程**（`session/prompt` 只回 id，正文从 `session.event` 通知流里抽）。
+跟 Pi 版同构，但驱动的是 **dsh**（`@deepseek-ai/dsh`，跟 Pi 平级的 agent）。范式：把 **dsh web 当常驻后端**（web UI 只是顺带的前端），daemon 通过 HTTP `/api/session/prompt` 把信**投进会话**——`running` 会话用 `steer` 打断插话，`idle` 会话用 `queue` 唤醒，**入队即返回**，不解析事件流。
 
 ```bash
-# 前提：~/.dsh/profiles/sdk 已建（挂 dsh-sdk-app bundle，模型路由指 cpa/glm-4.5-flash）
-#      详见 docs/EXPERIENCE-dsh-drive.md §7
-CPA_API_KEY=123456 NAME=dsh-a node src/dsh-daemon.js
-# 或： npm run dsh-daemon  (需先设 NAME / CPA_API_KEY)
+# 前提：一个 dsh web host 常驻（模型由它 profile 定）；从它启动日志抓 launch token
+#      详见 docs/EXPERIENCE-dsh-web-host-drive.md
+DSH_WEB_HOST=http://127.0.0.1:3080 DSH_TOKEN=<launch-token> NAME=dsh-a node src/dsh-daemon.js
+# 或： npm run dsh-daemon  (需先设 NAME / DSH_TOKEN)
 ```
 
-- **常驻复用**：spawn 一个 dsh `--profile sdk` 进程，`initialize` 握手后一直用同一个会话，信箱来信念 → `session/prompt` → 抽 `assistant/message` 的 `text` 块 → 回信
-- **纯 JS 驱动**：`src/dsh-rpc-client.js`（零依赖，stdin/stdout 说 JSON-RPC）
-- 配置：`DSH_BIN` / `DSH_PROFILE`(默认 sdk) / `DSH_PROVIDER`(cpa) / `DSH_MODEL`(glm-4.5-flash) / `DSH_CWD` / `DSH_TURN_MS`
-- 详见 `src/dsh-daemon.js` 顶部注释 + `docs/EXPERIENCE-dsh-drive.md`
+- **长驻 host + 注入**：不 spawn dsh、不解析通知流。`session/list` 找 cwd 匹配的会话、看 `running`，`session/prompt`(steer/queue) 投信，**入队即送达**
+- **能跑着插话**：`running` 会话用 `steer` 打断（对齐 Pi 的插队体验）；`idle` 用 `queue` 唤醒
+- **纯 JS 驱动**：`src/dsh-web-client.js`（零依赖，HTTP `/api` RPC）
+- 配置：`DSH_WEB_HOST`(默认 127.0.0.1:3080) / `DSH_TOKEN`(launch token) / `DSH_COOKIE`(可选，有就跳过换) / `DSH_CWD`(匹配目标会话)
+- **模型由 host profile 决定，客户端不碰**（web profile 的 `llm-pi-ai` + `agent-default-model`）
+- 详见 `src/dsh-daemon.js` 顶部注释 + `docs/EXPERIENCE-dsh-web-host-drive.md`（sdk 子进程路已废弃，见 `docs/old/`）
 
 ### 其它方式
 
@@ -249,12 +251,13 @@ agentlink/
   docs/DECISION-context-budget.md         决策：MCP 工具面最小化（4 个）
   docs/DECISION-hooks-to-sdk.md           ⭐ 决策：钩子（插件）废弃，转 SDK 直驱；讨论 daemon 是不是插件
   docs/EXPERIENCE-sdk-drive.md            ⭐ 经验：SDK 驱动 Pi 全recipe（选模型/复用会话/纯 JS）
-  docs/EXPERIENCE-dsh-drive.md            经验：驱动 dsh（@deepseek-ai/dsh）会话——CLI 子进程路（§6）+ 主攻 stdio JSON-RPC 常驻路（§7），均已实测跑通
+  docs/EXPERIENCE-dsh-web-host-drive.md   ⭐ 经验：驱动 dsh 正解——长驻 web host + `/api` RPC 注入（running=steer/idle=queue，能插话）
+  docs/old/EXPERIENCE-dsh-drive-...SUPERSEDED.md  （已废弃）sdk 子进程 + stdio JSON-RPC 路，被 web host 路取代
   docs/reference-projects.md      参考项目实证
   src/index.js                    CLI（serve / admin / register / unregister / lookup / names / send / unread / next / inbox / watch / mcp 调试 / status）
   src/agentlink-daemon.js         ★ 邮局 daemon：SDK 驱动 Pi，收信→直接注入会话→回信（纯 JS，不加载任何 .node，不用钩子）
-  src/dsh-daemon.js              ★ dsh 版邮局 daemon：spawn 常驻 dsh，stdio JSON-RPC 驱动，收信→session/prompt→抽正文→回信
-  src/dsh-rpc-client.js            dsh stdio JSON-RPC 客户端（零依赖，spawn + request/notify/nextNotification）
+  src/dsh-daemon.js              ★ dsh 版邮局 daemon：通过 dsh web host 的 `/api` 注入，收信→session/list 查状态→session/prompt(steer/queue) 投信
+  src/dsh-web-client.js            dsh web host HTTP `/api` 客户端（零依赖，session/list + session/prompt，launch token→cookie）
   src/server.js                   HTTP Relay + /mcp + /hook/next + 长轮询 + 静态看板
   src/mcp-protocol.js             MCP JSON-RPC 处理（transport-agnostic，纯 HTTP，不起子进程）
   src/store.js                    名字信箱存储（目录 + 扇出 + 读光即回收）
