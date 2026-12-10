@@ -1,14 +1,16 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* 细滚动条（暗色） */
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: #232c3a; border-radius: 8px; }
-::-webkit-scrollbar-track { background: transparent; }
-
-/* 新消息淡入（与 Go demo 同款节奏） */
-@keyframes rise {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: none; }
+@layer base {
+  html { @apply antialiased; }
+  body { @apply bg-surface-950 text-surface-100; font-family: 'Inter', system-ui, sans-serif; }
+  ::selection { @apply bg-indigo-500/20 text-indigo-100; }
 }
+
+/* 细滚动条 */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-thumb { background: rgba(99,102,241,.25); border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(99,102,241,.45); }
+::-webkit-scrollbar-track { background: transparent; }

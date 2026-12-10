@@ -1,6 +1,6 @@
-// App.jsx — agentlink 可观测面板（React demo）
-// 定位：调试器/可观测层，只读旁观，不做聊天产品。
-// 数据源：默认浏览器内置 mock 模拟器；设置里可切到真实 relay。
+// App.jsx — agentlink 控制台(React)
+// 定位:可观测层,只读旁观,不做聊天产品。
+// 数据源:mock(默认)/ local(单机 agentlink --http)/ live(中央 relay)。
 
 import { useMemo, useState, useCallback, useRef, useEffect } from 'react'
 import { createApiClient } from './lib/api'
@@ -14,19 +14,19 @@ import SettingsDrawer from './components/SettingsDrawer'
 
 const loadSettings = () => ({
   mode: localStorage.getItem('panel.mode') || 'mock',
-  baseUrl: localStorage.getItem('panel.baseUrl') || 'http://127.0.0.1:7777',
+  baseUrl: localStorage.getItem('panel.baseUrl') || (localStorage.getItem('panel.lastMode') === 'local' ? 'http://127.0.0.1:8787' : 'http://127.0.0.1:7777'),
   token: localStorage.getItem('panel.token') || '',
 })
 
 export default function App() {
   const [settings, setSettings] = useState(loadSettings)
   const [tab, setTab] = useState('feed')          // feed | threads
-  const [filter, setFilter] = useState(null)      // 点名字筛选（from 或 to 命中即显示）
+  const [filter, setFilter] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paused, setPaused] = useState(false)
 
-  // api 实例按数据源缓存：React StrictMode 下渲染两次也不会创建两个 mock（否则消息翻倍）
+  // api 实例按数据源缓存
   const apiRef = useRef(null)
   const apiKey = `${settings.mode}|${settings.baseUrl}|${settings.token}`
   const lastKey = useRef(null)
@@ -37,20 +37,16 @@ export default function App() {
   }
   const api = apiRef.current
 
-  // 组件卸载时停掉 mock 模拟器定时器
   useEffect(() => () => apiRef.current?.stop?.(), [])
 
-  // mock 模式：把暂停状态同步给模拟器
   useEffect(() => {
     if (api.mode === 'mock') api.setPaused?.(paused)
   }, [api, paused])
 
-  // —— 三路温和轮询：health 5s / names 3s / 消息轨迹 2s ——
   const health = usePolling(() => api.health(), 5000, [api])
   const names = usePolling(() => api.names(), 3000, [api])
   const feed = usePolling(() => api.all({ limit: 500 }), paused ? null : 2000, [api, paused])
 
-  // 派生：每名字未读数 + thread 分组 + 名字目录（补齐只出现在消息里的收件人）
   const perNameUnread = useMemo(() => {
     const c = {}
     for (const m of feed.data?.messages ?? []) c[m.to] = (c[m.to] || 0) + 1
@@ -60,7 +56,7 @@ export default function App() {
   const allNames = useMemo(() => {
     const set = new Set(names.data?.names ?? [])
     for (const m of feed.data?.messages ?? []) { set.add(m.from); set.add(m.to) }
-    return [...set]
+    return [...set].sort()
   }, [names.data, feed.data])
 
   const threads = useMemo(() => {
@@ -89,7 +85,10 @@ export default function App() {
   const saveSettings = useCallback((next) => {
     setSettings(next)
     Object.entries({
-      'panel.mode': next.mode, 'panel.baseUrl': next.baseUrl, 'panel.token': next.token,
+      'panel.mode': next.mode,
+      'panel.baseUrl': next.baseUrl,
+      'panel.token': next.token,
+      'panel.lastMode': next.mode,
     }).forEach(([k, v]) => localStorage.setItem(k, v))
     setSettingsOpen(false)
   }, [])
@@ -99,14 +98,14 @@ export default function App() {
       const r = await api.simToggle()
       setPaused(!r.on)
     } else {
-      setPaused((p) => !p) // 真实 relay 模式：暂停轮询
+      setPaused((p) => !p)
     }
   }, [api])
 
   const connected = !health.error && health.data?.ok
 
   return (
-    <div className="h-screen flex flex-col bg-[#0b0e14] text-slate-200">
+    <div className="h-screen flex flex-col bg-surface-950 text-surface-200">
       <TopBar
         connected={connected}
         mode={settings.mode}
@@ -118,7 +117,6 @@ export default function App() {
       />
 
       <div className="flex flex-1 min-h-0">
-        {/* 侧栏：名字目录（移动端抽屉） */}
         <Sidebar
           names={allNames}
           perNameUnread={perNameUnread}
@@ -128,39 +126,51 @@ export default function App() {
           onClose={() => setSidebarOpen(false)}
         />
 
-        {/* 主区 */}
-        <main className="flex-1 min-w-0 flex flex-col gap-3 p-4 overflow-hidden">
+        <main className="flex-1 min-w-0 flex flex-col gap-3 p-4 lg:p-5 overflow-hidden">
           <StatsRow names={allNames.length} unread={health.data?.unread} threads={threads.length}
                     uptime={health.data?.uptime} mode={api.mode} paused={paused} />
 
           {filter && (
-            <div className="flex items-center gap-2 text-xs text-slate-400 bg-indigo-500/10 border border-indigo-500/30 rounded-xl px-3 py-1.5">
-              正在筛选：<b className="font-mono text-indigo-300">{filter}</b>
+            <div className="flex items-center gap-2.5 text-xs text-surface-400 bg-indigo-500/8 border border-indigo-500/25 rounded-xl px-3.5 py-2">
+              <svg className="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+                <path strokeLinecap="round" d="M12 3c2.755 0 5.455.232 8.083.678.503.09.955.328 1.27.691.296.337.443.754.443 1.188v9.801" />
+              </svg>
+              筛选：<b className="font-mono text-indigo-300">{filter}</b>
               <button onClick={() => setFilter(null)}
-                      className="ml-1 px-2 py-0.5 rounded-full border border-slate-700 hover:border-indigo-400 text-[11px]">✕ 清除</button>
+                      className="ml-auto px-2.5 py-1 rounded-lg border border-surface-700 hover:border-indigo-400/50 hover:bg-indigo-500/10 text-[11px] transition-all">
+                清除
+              </button>
             </div>
           )}
 
           {feed.error && (
-            <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
-              拉取轨迹失败：{feed.error}（若是真实 relay，请检查设置里的 base URL / admin token）
+            <div className="flex items-center gap-2 text-xs text-rose-300 bg-rose-500/8 border border-rose-500/25 rounded-xl px-3.5 py-2.5">
+              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+                <path strokeLinecap="round" d="M12 9v3.75m0 3.75h.008M12 9V4.5" />
+                <circle cx="12" cy="12" r="9" />
+              </svg>
+              <span>拉取轨迹失败：{feed.error}</span>
+              <span className="ml-auto text-[10px] text-rose-400/70">检查 base URL / token</span>
             </div>
           )}
 
           {/* Tab 切换 */}
-          <nav className="flex items-center gap-1.5">
-            {[['feed', '实时消息流'], ['threads', 'Thread 分组']].map(([k, label]) => (
+          <div className="flex items-center gap-1.5">
+            {[['feed', '消息流'], ['threads', 'Threads']].map(([k, label]) => (
               <button key={k} onClick={() => setTab(k)}
-                className={`px-3.5 py-1.5 rounded-lg text-[13px] transition-colors border ${
+                className={`relative px-4 py-2 rounded-lg text-[13px] font-medium transition-all ${
                   tab === k
-                    ? 'bg-slate-800/80 border-slate-700 text-slate-100'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                    ? 'bg-surface-800 text-surface-100 border border-surface-700 shadow-sm'
+                    : 'text-surface-400 hover:text-surface-200 hover:bg-surface-800/40'
                 }`}>
                 {label}
+                {tab === k && <div className="absolute -bottom-px left-1/2 -translate-x-1/2 w-6 h-0.5 bg-indigo-400 rounded-full" />}
               </button>
             ))}
-            <span className="ml-auto text-[11px] text-slate-500">只读旁观 · 轮询 2s</span>
-          </nav>
+            <span className="ml-auto text-[11px] text-surface-600">
+              只读旁观 · {paused ? '已暂停' : '轮询 2s'}
+            </span>
+          </div>
 
           {tab === 'feed'
             ? <Feed messages={shownMessages} loading={feed.loading} />
