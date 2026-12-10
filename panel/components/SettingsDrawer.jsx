@@ -57,12 +57,13 @@ export default function SettingsDrawer({ open, settings, onSave, onClose }) {
           <div className="flex flex-col gap-3.5 mb-6">
             <label className="block">
               <span className="text-[12px] text-surface-400 font-medium">端点地址</span>
-              <input value={draft.baseUrl} onChange={set('baseUrl')} placeholder="http://127.0.0.1:49188"
+              <input value={draft.baseUrl} onChange={set('baseUrl')} placeholder="(留空 = 同源嵌入,默认)"
                      className="mt-1.5 w-full bg-surface-800/60 border border-surface-700 rounded-lg px-3 py-2.5 font-mono text-[13px] text-surface-100
                                 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 transition-all placeholder:text-surface-600" />
             </label>
-            <div className="text-[11.5px] text-surface-500 leading-relaxed bg-surface-800/40 rounded-lg px-3 py-2.5 font-mono">
+            <div className="text-[11.5px] text-surface-500 leading-relaxed bg-surface-800/40 rounded-lg px-3 py-2.5 font-mono whitespace-pre">
               $ node src/agentlink.js --agents alice:pi,bob:pi --http 49188
+              $ 浏览器开 http://127.0.0.1:49188/ 即面板(同源嵌入)
             </div>
           </div>
         )}
