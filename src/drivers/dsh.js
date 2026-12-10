@@ -1,0 +1,61 @@
+// dsh 驱动 —— 用 dsh 官方 npm SDK(@deepseek-ai/dsh-sdk-client)驱动 DeepSeek Harness。
+//
+// API: new DeepSeekHarness({ launch:{command,args}, provider, model, maxTokens }) → harness.run(text) → result.finalResponse。
+// 底层:spawn dsh runtime 子进程 + stdio JSON-RPC(sdk-minimal profile 含 JSON-RPC server 行),子进程懒启动、跨 run() 复用。
+// 见 docs/DECISION-official-sdk-integration.md —— 官方 SDK 是唯一稳定集成路径。
+//
+// 启动命令:dsh SDK 不做 bundled-runtime 解析,必须显式给 launch。默认用全局 dsh 的 bin.js + sdk-minimal profile
+// (跟 Python 官方 SDK 的 `dsh --profile sdk-minimal` 同款),可用 DSH_LAUNCH_COMMAND / DSH_LAUNCH_ARGS 覆盖。
+import { extractLastAssistantText } from './index.js';
+
+const DSH_BIN_JS =
+  process.env.DSH_BIN_JS || '/usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js';
+const DSH_PROFILE = process.env.DSH_PROFILE || 'sdk-minimal';
+
+/** 组装 launch spec(command + args)。默认 `node <bin.js> --profile <profile>`。 */
+function buildLaunch() {
+  if (process.env.DSH_LAUNCH_COMMAND) {
+    return {
+      command: process.env.DSH_LAUNCH_COMMAND,
+      args: process.env.DSH_LAUNCH_ARGS ? process.env.DSH_LAUNCH_ARGS.split(' ') : [],
+    };
+  }
+  return {
+    command: 'node',
+    args: [DSH_BIN_JS, '--profile', DSH_PROFILE],
+  };
+}
+
+/**
+ * @type {import('./index.js').Driver}
+ * session = DeepSeekHarness 实例(子进程懒启动,跨 drive 复用上下文)。
+ */
+export default {
+  name: 'dsh',
+
+  async create({ cwd, model } = {}) {
+    const { DeepSeekHarness } = await import('@deepseek-ai/dsh-sdk-client');
+    const harness = new DeepSeekHarness({
+      launch: buildLaunch(),
+      ...(cwd ? { cwd } : {}),
+      ...(model ? { model } : {}),
+    });
+    return harness;
+  },
+
+  async drive(harness, text) {
+    // run() 返回 RunResult { sessionId, finalResponse, events, notifications }
+    const result = await harness.run(text);
+    const resp = String(result?.finalResponse ?? '');
+    if (resp) return resp;
+    // 兜底:从事件流抠最后一条 assistant 文本
+    return extractLastAssistantText(result?.events ?? []);
+  },
+
+  async dispose(harness) {
+    // close() 必须调,否则子进程不被回收(走 stdin-EOF→SIGTERM→SIGKILL 阶梯)
+    if (harness && typeof harness.close === 'function') {
+      await harness.close();
+    }
+  },
+};

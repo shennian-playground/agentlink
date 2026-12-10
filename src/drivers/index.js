@@ -1,11 +1,8 @@
 // 统一 agent 驱动抽象 —— 把各家 SDK 收成一个接口,daemon 用同一套代码驱动任意 agent。
 //
-// 终局架构(docs/DECISION-node-sdk-direct-drive.md):纯 Node 单进程,import 各家 SDK 直驱。
-// 四家里 dsh/Pi/Claude/Codex 都有 SDK;但 dsh 是 harness 本体(profile-boot/cordis,
-// 要 Node 24.9+),不是"import 就驱动"的干净 SDK,单独走 web-host/插件那套(见 drivers/dsh.js)。
-// 这里统一定义 Driver 接口,Pi/Claude/Codex 三家干净 SDK 各一个实现。
-//
-// SDK 全部 lazy load(用到才 import),缺哪个不崩 —— 装了才能驱动对应 agent。
+// 终局架构(docs/DECISION-official-sdk-integration.md):四家全用**官方 SDK** 进主线。
+// Claude/Codex/dsh 的官方 SDK 底层都是 spawn 子进程 + stdio(厂商维护的监督层,最稳);
+// Pi 是唯一真进程内 SDK。统一 Driver 接口,四家各一个实现,惰性 import(缺包不崩)。
 //
 // Driver 接口(每个驱动一个 session,复用上下文):
 //   name                      驱动名("pi"|"claude"|"codex")
@@ -23,11 +20,12 @@
  * @property {(session:any) => Promise<void>} dispose
  */
 
-/** 驱动注册表:名字 → 惰性加载函数(返回 Driver)。 */
+/** 驱动注册表:名字 → 惰性加载函数(返回 Driver)。四家全进主线。 */
 const REGISTRY = {
   pi: () => import('./pi.js'),
   claude: () => import('./claude.js'),
   codex: () => import('./codex.js'),
+  dsh: () => import('./dsh.js'),
 };
 
 /**

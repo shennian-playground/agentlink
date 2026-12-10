@@ -50,9 +50,10 @@
 - **Claude 居中**(steer/interrupt + SDKMessage 流 + tools/hooks),官方成熟。
 - **Codex 控制最少但最简**(`thread.run`→`finalResponse`),官方成熟。
 
-**agentlink 主线**:daemon 通过 `AGENTLINK_DRIVER=pi|claude|codex` 切官方 SDK;三者都是 spawn+stdio(Pi 进程内)的官方监督层,方法稳。dsh 暂不进主线(极早期 RC)。
+**agentlink 主线**:daemon 通过 `AGENTLINK_DRIVER=pi|claude|codex|dsh` 切官方 SDK;四家全进主线。前三者是 spawn+stdio(Pi 进程内)的官方监督层,dsh 用官方 npm SDK `@deepseek-ai/dsh-sdk-client`(spawn runtime + stdio JSON-RPC,同款模型)。dsh 虽 0.0.1-rc.1 较早,但**集成方法与其他三家同构(官方 SDK),照样进主线**;启动命令 env 可配(`DSH_LAUNCH_COMMAND`/`DSH_BIN_JS`/`DSH_PROFILE`)。
 
 ## 五、agentlink 已落地
 
-- `src/drivers/`:统一 `Driver` 接口 `{name, create, drive, dispose}`,惰性 import 各家 SDK,缺包不崩。
+- `src/drivers/`:统一 `Driver` 接口 `{name, create, drive, dispose}`,惰性 import 各家 SDK,缺包不崩。**四家全注册:pi / claude / codex / dsh。**
 - `src/agentlink-daemon.js`:接驱动抽象,`AGENTLINK_DRIVER` 切换,49/49 测试绿,Pi 真实端到端通过。
+- dsh 驱动:`new DeepSeekHarness({launch, cwd, model})` → `run()`→`finalResponse` → `close()`;默认 spawn 全局 `dsh` 的 `bin.js --profile sdk-minimal`,env 可覆盖。

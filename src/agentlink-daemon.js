@@ -18,7 +18,7 @@
 // 环境变量：
 //   AGENTLINK_URL      relay 地址        (默认 http://127.0.0.1:7777)
 //   NAME               本进程的收件名    (必填，= 地址 = 凭证)
-//   AGENTLINK_DRIVER   驱动名           (默认 pi；可选 pi|claude|codex)
+//   AGENTLINK_DRIVER   驱动名           (默认 pi；可选 pi|claude|codex|dsh)
 //   AGENTLINK_WAIT     每次挂信箱秒数    (默认 300；到点没信就再挂，循环不退)
 //   AGENTLINK_CWD      agent 干活的工作目录 (默认 process.cwd())
 //   AGENTLINK_MODEL    覆盖模型          (默认跟各驱动/settings)
