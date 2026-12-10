@@ -29,6 +29,7 @@ import { Supervisor } from './supervisor.js';
 import { SupervisorChannel } from './supervisor-channel.js';
 import { createServer } from 'node:http';
 import { remoteHistorySource } from './history-source.js';
+import { loadAndProbe } from './driver-contracts.js';
 
 // ---------- 配置 ----------
 const URL_ = (process.env.AGENTLINK_URL || 'http://127.0.0.1:7777').replace(/\/+$/, '');
@@ -59,10 +60,12 @@ async function ensureRegistered() {
 
 // ---------- 邮局主循环 ----------
 async function main() {
-  // 加载所选驱动（pi|claude|codex），SDK 惰性 import，缺包抛清晰错误
+  // 加载所选驱动（pi|claude|codex|dsh|opencode），SDK 惰性 import，缺包抛清晰错误
   let driver;
   try {
     driver = await getDriver(DRIVER_NAME);
+    // SDK API 契约检查：升级改了导出符号就装好就报警，而不是跑一半崩
+    await loadAndProbe(DRIVER_NAME);
   } catch (e) {
     console.error(`[post] 加载驱动 "${DRIVER_NAME}" 失败: ${e.message || e}`);
     process.exit(1);

@@ -11,6 +11,7 @@ import { startServer } from './server.js';
 import { runWatch } from './watch.js';
 import { Client, loadClientConfig, formatMessage } from './client.js';
 import { REQUIRED_API, REQUIRED_SESSION_API, probeSdk, readSdkVersion, sdkPkgPath, resolveSdkPath, BINDING } from './sdk-contract.js';
+import { probeAllDrivers } from './driver-contracts.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -33,6 +34,7 @@ function usage() {
                                      to many names = fan out into independent 1:1s
   node src/index.js inbox [--wait N] [--since N]   print unread messages
   node src/index.js mcp <jsonrpc>    POST one JSON-RPC line to /mcp (debug)
+  node src/index.js doctor           check all five driver SDKs (installed? API contract ok?)
   node src/index.js status           server health
 
 server env:
@@ -207,27 +209,40 @@ async function main() {
   // ---- doctor: 诊断 SDK 契约（API 符号是否都在）----
   if (cmd === 'doctor') {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    console.log(`agentlink   ${pkg.version}`);
+    console.log('');
+    console.log('驱动 SDK 状态（五家官方 SDK）：');
+    const rows = await probeAllDrivers();
+    for (const r of rows) {
+      const mark = r.installed ? (r.ok ? '✅' : '⛔') : '—';
+      console.log(`  ${mark} ${r.name.padEnd(9)} ${r.pkg}`);
+      if (!r.ok && r.installed) console.log(`      ${r.missing.join('; ')}`);
+      if (!r.installed) console.log(`      未安装（npm install ${r.pkg}）`);
+    }
+    console.log('');
+
+    // Pi 的版本绑定单独查（旧 sdk-contract 路径）
     const bound = pkg.agentlink?.sdk ?? { package: BINDING.sdkPackage, expected: BINDING.expectedVersion };
     const sdkPath = resolveSdkPath(process.env);
-    if (!sdkPath) {
-      console.error('⛔ 找不到 Pi SDK。设 PI_SDK_PATH 指向 .../pi-coding-agent/dist/index.js');
-      process.exit(1);
+    if (sdkPath) {
+      const sdk = await import(sdkPath);
+      const c = probeSdk(sdk);
+      const actual = readSdkVersion(sdkPkgPath(sdkPath));
+      console.log(`pi-sdk      ${actual ?? '?'}（期望 ${bound.expected}）`);
+      console.log(`路径        ${sdkPath}`);
+      console.log(`API 契约    ${c.ok ? '✅ 完整' : '⛔ 破裂'}`);
+      console.log(`  需要符号  ${REQUIRED_API.join(', ')}`);
+      console.log(`  session   ${REQUIRED_SESSION_API.join(', ')}`);
+      if (!c.ok) {
+        console.error(`  缺少      ${c.missing.join(', ')}`);
+        console.error('⛔ SDK 与本 agentlink 不兼容。降级 SDK 或升级 agentlink。');
+        process.exit(1);
+      }
+    } else {
+      console.log('pi-sdk      找不到（可选；用 AGENTLINK_DRIVER 选其他驱动）');
     }
-    const sdk = await import(sdkPath);
-    const c = probeSdk(sdk);
-    const actual = readSdkVersion(sdkPkgPath(sdkPath));
-    console.log(`agentlink   ${pkg.version}`);
-    console.log(`pi-sdk      ${actual ?? '?'}（期望 ${bound.expected}）`);
-    console.log(`路径        ${sdkPath}`);
-    console.log(`API 契约    ${c.ok ? '✅ 完整' : '⛔ 破裂'}`);
-    console.log(`  需要符号  ${REQUIRED_API.join(', ')}`);
-    console.log(`  session   ${REQUIRED_SESSION_API.join(', ')}`);
-    if (!c.ok) {
-      console.error(`  缺少      ${c.missing.join(', ')}`);
-      console.error('⛔ SDK 与本 agentlink 不兼容。降级 SDK 或升级 agentlink。');
-      process.exit(1);
-    }
-    console.log('✅ agentlink 可用此 SDK。');
+    console.log('');
+    console.log('✅ 检查完成。');
     return;
   }
 
