@@ -212,7 +212,8 @@ describe('跨进程监工(远程只读历史 + 同渠道旁路)', () => {
         SUPERVISOR_API_KEY: 'fake-key',
         SUPERVISOR_INTERVAL: '1',
         AGENTLINK_SUPERVISOR_TARGET_URL: `http://127.0.0.1:${histPort}`,
-        AGENTLINK_SUPERVISOR_FEED: '监工结论：{verdict}。请据此采取必要行动。',
+        AGENTLINK_SUPERVISOR_TARGET_NAME: 'supervised2',
+        AGENTLINK_SUPERVISOR_FEED: '监工结论：{verdict}。被监控者是 {target}，请据此采取必要行动。',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -232,5 +233,10 @@ describe('跨进程监工(远程只读历史 + 同渠道旁路)', () => {
       await sleep(300);
     }
     assert.ok(fed, `监管者应把判读结论注入自己的会话。日志:\n${watcherLog.slice(-800)}`);
+
+    // {target} 占位符应被替换成被监工的名字
+    const feedText = readFileSync(supLog, 'utf8');
+    assert.ok(feedText.includes('supervised2'), 'feed 模板里的 {target} 应被替换为被监工名字');
+    assert.ok(!feedText.includes('{target}'), '{target} 不应原样残留');
   });
 });

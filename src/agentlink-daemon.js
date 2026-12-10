@@ -150,6 +150,7 @@ async function main() {
       const supEvery = Math.max(30, Number(process.env.SUPERVISOR_INTERVAL ?? 300)) * 1000;
       // 监管者 agent 模式：把判读结果 drive 进**自己的**会话（被监工那边仍然零改动）
       const supFeed = (process.env.AGENTLINK_SUPERVISOR_FEED || '').trim();
+      const supTargetName = (process.env.AGENTLINK_SUPERVISOR_TARGET_NAME || '').trim();
       stopSupervisor = sup.start(supEvery, async (result, err) => {
         if (err) { log('监工出错:', err.message || err); return; }
         log(`监工判读: ${String(result.text).slice(0, 200)}`);
@@ -161,7 +162,10 @@ async function main() {
         if (supFeed) {
           // 只有监管者自己的会话被写入；被监工会话依旧零痕迹
           try {
-            await driver.drive(session, supFeed.replace('{verdict}', result.text));
+            const prompt = supFeed
+              .replace('{verdict}', result.text)
+              .replace('{target}', supTargetName || '(未知)');
+            await driver.drive(session, prompt);
             log('监工结论已注入监管者会话');
           } catch (e) { log('监工结论注入失败:', e.message || e); }
         }
