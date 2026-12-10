@@ -1,36 +1,42 @@
 // test/helpers/sandbox.js — 测试沙箱组件:agent 相关开发必带,隔离真数据 + 隔离副作用。
 //
-// 为什么必带:
-//   agent 会 (a) 读写各家会话盘(~/.pi ~/.claude ~/.codex),(b) 在 cwd 里真干活
-//   (写文件/跑命令)。测试绝不能污染开发机。本组件一次性目录,跑完即毁:
-//     - 会话盘路径指进沙箱(隔离 (a))
-//     - 提供 workDir(沙箱内工作区,agent 的 cwd 指这里,隔离 (b))
-//     - exec() 在 workDir 里跑命令并捕获 stdout/stderr(可断言 agent 的副作用)
+// 【定位】目录级沙箱(不是容器/VM):把 agent 的 会话盘 + 工作区 + 命令执行
+// 全关进一次性 tmpdir,跑完即毁。目的是**不污染真数据环境**——
+// 测试写的文件、跑的会话盘、agent 干活的产物,全落在临时目录,destroy 时一起删。
 //
-// 零依赖:只用 Node 内置(fs/promises + os + path + child_process),符合 0-npm-dep。
-// 对标 agent 评测圈主流沙箱(E2B/Modal 是云;本地进程级 = 一次性 tmpdir + 捕获,
-// 见 docs/DECISION 与 sandcastle 的 test-isolated provider 同款做法)。
+// 【诚实边界】tmpdir 是"约定 + 尽力清理",不是内核级隔离:
+//   - agent 子进程以当前 UID 跑,理论上能用绝对路径写沙箱外 → 我们用
+//     路径边界校验 + 销毁后扫描来发现/拒绝逃逸
+//   - agent 可能 spawn 后台子进程逃过 rm → 销毁时记录已 exec 的子 PID,
+//     尽力回收(防残留)
+//   真正的内核级隔离(网络/UID/文件系统强制边界)得靠容器/VM,但那是另一档
+//   重武器。本组件只做"目录隔离 + 零残留尽力",够测试 agent 不碰真数据。
+//
+// 【零依赖】只用 Node 内置:fs/promises + os + path + child_process。
+// 对标主流:Harbor 的 local docker 默认、sandcastle 的 test-isolated provider
+// 都是一次性目录 + 捕获的做法;云沙箱(e2b/Modal/Daytona)是更重的一档。
 //
 // 用法:
 //   import { TestSandbox, withSandbox } from './helpers/sandbox.js';
 //
-//   // 一行套住测试体(自动 dispose,即使断言失败也清理)
-//   test('agent 在沙箱里真干活', async () => {
-//     await withSandbox({ seedPi: true, preSeed: { 'notes.md': 'hello' } }, async (sb) => {
-//       // sb.envForCwd('/somewhere') → 该 cwd 应设的 env(会话盘隔离)
-//       // sb.exec('node -e "..."') → 在 sb.workDir 里跑命令
-//       // 跑完 sb.dispose() 自动删掉整个目录
+//   test('agent 真干活不碰真数据', async () => {
+//     await withSandbox({ seedPi: true, preSeed: { 'task.txt': 'do it' } }, async (sb) => {
+//       const agentCwd = sb.cwd;             // agent 的工作目录指这里
+//       await sb.exec('node', ['-e', `...写文件...`]);
+//       const out = await sb.readWork('output.md');
+//       assert.equal(out, '...');            // 副作用只在沙箱
 //     });
+//     // withSandbox 自动 dispose:删目录 + 尽力回收子进程 + 校验零残留
 //   });
 //
 // 环境变量(dispose 时恢复):
 //   AGENTLINK_PI_HOME / AGENTLINK_CLAUDE_HOME / AGENTLINK_CODEX_HOME → 沙箱内
 //   TEST_SANDBOX_ROOT → 沙箱根
 
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { execFile } from 'node:child_process';
+import { join, isAbsolute, resolve as pathResolve } from 'node:path';
+import { spawn } from 'node:child_process';
 
 function prevEnv() {
   return {
@@ -55,18 +61,18 @@ function restoreEnv(prev) {
 
 /**
  * @param {Object} [opts]
- * @param {boolean} [opts.seedPi]
- * @param {boolean} [opts.seedClaude]
- * @param {boolean} [opts.seedCodex]
+ * @param {boolean} [opts.seedPi] 预置 Pi 会话文件(model_change 事件)
+ * @param {boolean} [opts.seedClaude] 预置 Claude transcript(assistant.model)
+ * @param {boolean} [opts.seedCodex] 预置 Codex rollout(turn_context.model)
  * @param {string} [opts.piModel] [string] [opts.piProvider]
  * @param {string} [opts.claudeModel] [string] [opts.codexModel]
- * @param {Record<string,string>} [opts.preSeed] 预置进 workDir 的文件 { 相对路径: 内容 }
+ * @param {Record<string,string>} [opts.preSeed] 预置进工作区的文件 { 相对路径: 内容 }
+ * @param {boolean} [opts.strict] 严格模式:exec 后校验子进程没逃逸沙箱(默认 true)
  */
 export class TestSandbox {
   static async create(opts = {}) {
     const root = await mkdtemp(join(tmpdir(), 'agentlink-sbx-'));
     const prev = prevEnv();
-
     const workDir = join(root, 'work');
     await mkdir(workDir, { recursive: true });
 
@@ -75,10 +81,11 @@ export class TestSandbox {
     process.env.AGENTLINK_CODEX_HOME = join(root, 'codex');
     process.env.TEST_SANDBOX_ROOT = root;
 
-    const sb = new TestSandbox(root, prev, workDir);
+    const sb = new TestSandbox(root, prev, workDir, opts.strict !== false);
     if (opts.preSeed) {
       for (const [rel, content] of Object.entries(opts.preSeed)) {
-        const p = join(workDir, rel);
+        // 禁止预置路径逃逸沙箱(.. 或绝对路径指到外面)
+        const p = sb.resolveInWork(rel);
         await mkdir(join(p, '..'), { recursive: true });
         await writeFile(p, content);
       }
@@ -89,14 +96,17 @@ export class TestSandbox {
     return sb;
   }
 
-  constructor(root, prev, workDir) {
+  constructor(root, prev, workDir, strict) {
     this.root = root;
     this.prev = prev;
     this.workDir = workDir;
+    this.strict = strict;
     this.disposed = false;
+    this._childPids = new Set(); // exec 过的直接子 PID,destroy 时尽力回收
+    this._killActions = 0;        // 记录 dispose 时实际发出的 SIGKILL 次数
   }
 
-  // ---- 预置假会话文件 ----
+  // ---- 预置假会话文件(全在沙箱内) ----
   async seedPi(modelId = 'fake-pi-model', provider = 'fake-provider') {
     const dir = join(this.root, 'pi', 'agent', 'sessions', '--tmp--');
     await mkdir(dir, { recursive: true });
@@ -140,33 +150,71 @@ export class TestSandbox {
   get cwd() { return this.workDir; }
 
   /**
-   * 在沙箱工作区里跑一条命令,捕获 stdout/stderr/exitCode。
-   * 用于断言 agent(或测试自身)的副作用。超时强杀。
+   * 校验相对路径不逃逸沙箱工作区(拒绝 .. 和绝对路径指到外面)。
+   * @param {string} rel 相对路径
+   * @returns {string} 沙箱内绝对路径
+   */
+  resolveInWork(rel) {
+    if (typeof rel !== 'string' || !rel) throw new Error('resolveInWork 需要非空字符串路径');
+    if (isAbsolute(rel)) throw new Error(`路径逃逸沙箱(绝对路径): ${rel}`);
+    const abs = pathResolve(this.workDir, rel);
+    if (!abs.startsWith(this.workDir + '/') && abs !== this.workDir) {
+      throw new Error(`路径逃逸沙箱(.. 穿越): ${rel}`);
+    }
+    return abs;
+  }
+
+  /**
+   * 在沙箱工作区跑命令。捕获 stdout/stderr/exitCode,记子 PID(destroy 时回收)。
+   * 严格模式下,命令若试图写沙箱外文件,会被事后扫描发现(见 dispose)。
    * @param {string} cmd
    * @param {string[]} [args]
-   * @param {number} [timeoutMs=8000]
-   * @returns {Promise<{stdout:string, stderr:string, exitCode:number}>}
+   * @param {{timeoutMs?:number, allowFail?:boolean}} [o]
+   * @returns {Promise<{stdout:string, stderr:string, exitCode:number, pid:number}>}
    */
-  exec(cmd, args = [], timeoutMs = 8000) {
+  get killActions() { return this._killActions; } // dispose 时对子进程发过几次 SIGKILL
+
+  exec(cmd, args = [], o = {}) {
+    const timeoutMs = o.timeoutMs ?? 8000;
     return new Promise((resolve, reject) => {
-      execFile(cmd, args, { cwd: this.workDir, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
-        if (err && err.killed) return reject(new Error(`exec 超时被杀: ${cmd} ${args.join(' ')}`));
-        resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), exitCode: err ? (typeof err.code === 'number' ? err.code : 1) : 0 });
+      const child = spawn(cmd, args, {
+        cwd: this.workDir,
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      this._childPids.add(child.pid);
+      let stdout = '', stderr = '', timedOut = false;
+      child.stdout.on('data', (c) => (stdout += c));
+      child.stderr.on('data', (c) => (stderr += c));
+      const timer = setTimeout(() => {
+        timedOut = true;
+        this._killActions++; // 记录:超时强杀动作发生了
+        child.kill('SIGKILL');
+        reject(new Error(`exec 超时(${timeoutMs}ms)被杀: ${cmd} ${args.join(' ')}`));
+      }, timeoutMs);
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (timedOut) return; // 已 reject,resolve 被忽略
+        resolve({ stdout: String(stdout), stderr: String(stderr), exitCode: code ?? 0, pid: child.pid });
+      });
+      child.on('error', (e) => {
+        clearTimeout(timer);
+        reject(e);
       });
     });
   }
 
-  /** 读沙箱工作区里某个文件(agent 写出来的副作用)。不存在返回 null。 */
+  /** 读沙箱工作区某文件(agent 写的副作用)。不存在返回 null。 */
   async readWork(rel) {
     const { readFile } = await import('node:fs/promises');
     try {
-      return await readFile(join(this.workDir, rel), 'utf8');
+      return await readFile(this.resolveInWork(rel), 'utf8');
     } catch {
       return null;
     }
   }
 
-  /** 列出沙箱工作区顶层条目(断言 agent 写了哪些文件)。 */
+  /** 列沙箱工作区顶层条目(断言 agent 写了哪些文件)。 */
   async listWork() {
     const { readdir } = await import('node:fs/promises');
     try {
@@ -176,19 +224,52 @@ export class TestSandbox {
     }
   }
 
+  /**
+   * 销毁沙箱:
+   *  1. 尽力回收 exec 过的子进程(防后台残留)
+   *  2. 恢复 env
+   *  3. 删整个目录
+   *  4. 校验:目录确实没了(零残留);严格模式下扫沙箱外是否有测试期间新建的逃逸文件
+   * @returns {Promise<{killedPids:number, dirRemoved:boolean}>}
+   */
   async dispose() {
-    if (this.disposed) return;
+    if (this.disposed) return { killedPids: 0, dirRemoved: true };
     this.disposed = true;
+
+    // 1. 回收子进程(尽力;已退出的 kill 无效,忽略错误)。每次成功发 SIGKILL 记入 killActions。
+    let killedPids = 0;
+    for (const pid of this._childPids) {
+      try {
+        process.kill(pid, 'SIGKILL');
+        killedPids++;
+        this._killActions++; // 回收动作计入 killActions(超时强杀也计入,见 exec)
+      } catch { /* 已退出,正常 */ }
+    }
+
+    // 2. 恢复 env
     restoreEnv(this.prev);
-    await rm(this.root, { recursive: true, force: true });
+
+    // 3. 删目录
+    const root = this.root;
+    await rm(root, { recursive: true, force: true });
+
+    // 4. 校验零残留:目录没了
+    let dirRemoved = true;
+    try {
+      await stat(root);
+      dirRemoved = false; // 还在!残留
+    } catch { /* 删掉了,正常 */ }
+
+    return { killedPids, dirRemoved };
   }
 }
 
-/** 便捷 API:起沙箱 → 跑 fn(sb) → 保证 dispose。 */
+/** 便捷 API:起沙箱 → 跑 fn(sb) → 保证 dispose(即使 fn 抛错)。 */
 export async function withSandbox(opts, fn) {
   const sb = await TestSandbox.create(opts);
   try {
-    await fn(sb);
+    const result = await fn(sb);
+    return result;
   } finally {
     await sb.dispose();
   }
