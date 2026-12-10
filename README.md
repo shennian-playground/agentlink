@@ -236,6 +236,28 @@ NAME=dsh-a node src/dsh-daemon.js
 | `AGENTLINK_URL` | `http://127.0.0.1:7777` | Relay 地址 |
 | `AGENTLINK_NAME` | — | 你的名字（= 地址 = 凭证） |
 
+**驱动（agent 侧 daemon）**
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `AGENTLINK_DRIVER` | `pi` | 用哪家官方 SDK 驱动：`pi` / `claude` / `codex` / `dsh` / `opencode` |
+| `AGENTLINK_CWD` | `process.cwd()` | agent 干活的工作目录 |
+| `AGENTLINK_MODEL` | 各驱动默认 | 覆盖模型 |
+| `AGENTLINK_WAIT` | `300` | 每次挂信箱秒数 |
+| `AGENTLINK_REPLY` | `1` | 是否回信（`0` = 只收不回） |
+| `DSH_PROFILE` | `sdk-minimal` | dsh 驱动的 runtime profile |
+| `DSH_LAUNCH_COMMAND` / `DSH_LAUNCH_ARGS` | — | dsh 驱动的 runtime 启动命令覆盖 |
+
+**监工（supervisor）**
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `SUPERVISOR_BASE_URL` | — | **必须与被监工 agent 同渠道**（如 `http://192.168.31.213:3000/v1`）。也接受 `OPENAI_BASE_URL` |
+| `SUPERVISOR_API_KEY` | — | 同渠道的 key。也接受 `OPENAI_API_KEY` |
+| `SUPERVISOR_MODEL` | — | 同渠道的 model。也接受 `OPENAI_MODEL` |
+| `SUPERVISOR_HISTORY_SIZE` | `20` | 重放前缀的最近消息条数 |
+| `SUPERVISOR_QUESTION` | 内置默认问题 | 监工问什么 |
+
 ## 安全与限制
 
 - 传输明文 HTTP：仅放内网/tailscale/wireguard；跨公网务必套 TLS（Caddy/nginx）。
@@ -259,7 +281,10 @@ agentlink/
   docs/old/EXPERIENCE-dsh-drive-...SUPERSEDED.md  （已废弃）sdk 子进程 + stdio JSON-RPC 路，被 web host 路取代
   docs/reference-projects.md      参考项目实证
   src/index.js                    CLI（serve / admin / register / unregister / lookup / names / send / unread / next / inbox / watch / mcp 调试 / status）
-  src/agentlink-daemon.js         ★ 邮局 daemon：SDK 驱动 Pi，收信→直接注入会话→回信（纯 JS，不加载任何 .node，不用钩子）
+  src/agentlink-daemon.js         ★ 邮局 daemon：官方 SDK 驱动任意 agent（pi/claude/codex/dsh/opencode），收信→注入会话→回信
+  src/drivers/                     ★ 统一驱动层：`Driver {create, drive, history, dispose}`，五家官方 SDK 各一个实现
+  src/supervisor.js                ★ 监工：定期查某会话（读历史 → 同渠道重放前缀 → 旁路判读，零留痕）
+  src/supervisor-channel.js        ★ 监工旁路客户端：同 baseUrl/key/model 直发 provider（吃 KV cache），零依赖
   src/dsh-daemon.js              ★ dsh 版邮局 daemon：通过 dsh web host 的 `/api` 注入，收信→session/list 查状态→session/prompt(steer/queue) 投信
   src/dsh-web-client.js            dsh web host HTTP `/api` 客户端（零依赖，session/list + session/prompt，launch token→cookie）
   src/server.js                   HTTP Relay + /mcp + /hook/next + 长轮询 + 静态看板

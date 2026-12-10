@@ -63,6 +63,16 @@ C 也能用（无痕），但 transcript 全价、不吃缓存——**监工低�
 - 这条旁路**绕过 agent SDK 的写入路径**,复用主线程缓存、零留痕。
 - 落地时需要:能读到 session 的 context/历史(给统一 `Driver` 加 `history(session, n)`,或直接读各家 transcript),再有一个"同渠道直发 provider"的旁路客户端(不走 Driver)。
 
+### 已落地(代码位置)
+
+| 组件 | 文件 | 作用 |
+|---|---|---|
+| `Driver.history(session, n)` | `src/drivers/*.js` | 纯读最近 N 条消息(五家各自实现:Pi 内存 / OpenCode `messages.list` / Claude·Codex 磁盘 JSONL / dsh 事件流) |
+| `SupervisorChannel` | `src/supervisor-channel.js` | 同渠道(baseUrl/key/model)直发 provider;`toChatMessages` 把各家历史转成不变前缀;零依赖 fetch |
+| `Supervisor` | `src/supervisor.js` | `check()` = 读历史 → 重放前缀 → 旁路判读;`start(interval)` 定期查。**全程不调 `drive()`**(零留痕不变式) |
+
+用法:先拿到被监工 agent 的 `driver` + `session`,再 `supervisorFromEnv({driver, session})`(需 `SUPERVISOR_BASE_URL`/`SUPERVISOR_MODEL`,或 `OPENAI_*` 等价变量,必须与主线程同渠道)。
+
 ## 七、一句话
 
 **监工 = 抓主线程 context,用同一渠道、原样前缀,直发模型,末尾加监工问题 → 吃缓存、零留痕、主线程不动。关键就是"同一渠道发",仅此而已。**
