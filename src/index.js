@@ -13,6 +13,7 @@ import { Client, loadClientConfig, formatMessage } from './client.js';
 import { REQUIRED_API, REQUIRED_SESSION_API, probeSdk, readSdkVersion, sdkPkgPath, resolveSdkPath, BINDING } from './sdk-contract.js';
 import { probeAllDrivers } from './driver-contracts.js';
 import { getDriver } from './drivers/index.js';
+import { runAgentlink } from './agentlink-cli.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -36,6 +37,10 @@ function usage() {
   node src/index.js inbox [--wait N] [--since N]   print unread messages
   node src/index.js mcp <jsonrpc>    POST one JSON-RPC line to /mcp (debug)
   node src/index.js doctor           check all five driver SDKs (installed? API contract ok?)
+  node src/index.js agentlink --agents alice:pi,bob:pi [--say "hello"] [--rounds N] [--http PORT]
+                                   single-machine multi-agent mailbox (in-process, zero network;
+                                   --http adds a read-only HTTP endpoint for the React panel;
+                                   AGENTLINK_URL env connects to a central relay for cross-device)
   node src/index.js status           server health
 
 server env:
@@ -255,6 +260,24 @@ async function main() {
     }
     console.log('');
     console.log('✅ 检查完成。');
+    return;
+  }
+
+  // ---- agentlink: 单机多 agent 信箱(主程序) ----
+  if (cmd === 'agentlink') {
+    const val = (n) => {
+      const i = argv.indexOf(`--${n}`);
+      return i >= 0 ? argv[i + 1] : undefined;
+    };
+    await runAgentlink({
+      agents: val('agents'),
+      say: val('say'),
+      rounds: val('rounds') ? Number(val('rounds')) : 1,
+      pollMs: val('poll-ms') ? Number(val('poll-ms')) : 200,
+      verbose: argv.includes('--verbose'),
+      httpPort: val('http') ? Number(val('http')) : 0,
+      relayUrl: process.env.AGENTLINK_URL,
+    });
     return;
   }
 
