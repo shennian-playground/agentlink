@@ -5,18 +5,23 @@
 
 ## 一、核心事实(逐个查证,2026-12-09)
 
-四个 agent **全有官方 SDK**,全部能从一个 Node 进程 `import` 进来、进程内编程驱动:
+四个 agent **并非全有可直接 import 的干净 SDK** —— 逐个查证后（2026-12-09）实情如下。初版本文曾把四家都当成“干净 SDK”，**错了两家**（Claude、dsh），此处已纠正：
 
-| agent | SDK 包 | 底层 | 进程内 import |
+| agent | 真实情况 | 底层 | 进程内 import |
 |---|---|---|---|
-| **dsh** | `@deepseek-ai/dsh`(Node 原生) | 进程内 | ✅ |
-| **Pi** | `@earendil-works/pi-coding-agent` | 进程内 | ✅ |
-| **Claude Code** | `@anthropic-ai/claude-code` | 进程内 | ✅ |
-| **Codex** | `@openai/codex-sdk` | spawn CLI + JSONL(已封装成 `thread.run()`) | ✅ |
+| **Pi** | ✅ `@earendil-works/pi-coding-agent` 是干净 SDK | 进程内 | ✅ **已实证**（含上下文连续） |
+| **Codex** | ✅ `@openai/codex-sdk` 是干净 SDK（本机未装） | spawn CLI + JSONL，已封装成 `thread.run()` | ✅ |
+| **Claude** | ⚠️ 真 SDK 是 `@anthropic-ai/claude-agent-sdk`（`query()`，**本机未装**） | 进程内 | ✅ |
+| **Claude（警告）** | ❌ `@anthropic-ai/claude-code` **不是 SDK**——它是 CLI 二进制包（`bin/claude.exe`，无 `query` 导出） | spawn CLI | ❌ 只能 spawn |
+| **dsh** | ⚠️ `@deepseek-ai/dsh` 是 **harness 本体**（profile-boot/cordis，要 Node 24.9+），非“import 就驱动” | 进程内但复杂 | ⚠️ 走 web-host/插件 |
+
+**两个关键纠正**：
+1. **Claude**：带 `query()` 的 SDK 是 **`@anthropic-ai/claude-agent-sdk`**（独立包），**不是** `@anthropic-ai/claude-code`（后者本机装的是 2.1.233，纯 CLI 二进制 `bin/claude.exe`，`sdk-tools.d.ts` 只是 CLI 工具的 JSON Schema 类型）。所以驱动写 `import('@anthropic-ai/claude-agent-sdk')`，且需先装该包。
+2. **dsh**：`@deepseek-ai/dsh` 不是“import 就驱动”的 SDK，它是 harness 本体（exports `profile-boot`/`lib/*`，要 Node 24.9+）。驱动 dsh 仍走 web-host + `/api` 或插件那套，**不套用本抽象**。
 
 **Codex 的 SDK 底层虽是 spawn CLI + 传 JSONL**,但它把这套封装成了优雅的 `new Codex()` → `startThread()` → `run()` → `finalResponse` 接口,调用体验跟其他三家一样是"建线程→喂话→拿结果"。所以我们调用它跟调 dsh/Pi/Claude 没区别。
 
-## 二、正解架构
+## 二、正解架构（适用于有干净 SDK 的 Pi / Codex / Claude-agent-sdk；dsh 另论）
 
 ```
               一个纯 Node 进程(agentlink daemon)
