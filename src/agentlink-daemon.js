@@ -25,6 +25,8 @@
 //   AGENTLINK_REPLY    是否回信          (默认 1；设 0 则只注入不回)
 import { Client } from './client.js';
 import { getDriver } from './drivers/index.js';
+import { Supervisor } from './supervisor.js';
+import { SupervisorChannel } from './supervisor-channel.js';
 
 // ---------- 配置 ----------
 const URL_ = (process.env.AGENTLINK_URL || 'http://127.0.0.1:7777').replace(/\/+$/, '');
@@ -82,6 +84,44 @@ async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 
+  // ---- 监工（可选）：定期查本会话的进展，零留痕 ----
+  // 配置了同渠道变量(SUPERVISOR_BASE_URL/SUPERVISOR_MODEL 或 OPENAI_* 等价变量)才启用。
+  // 机制：读本会话最近 N 条消息(纯读) → 同渠道重放前缀 → 直发 provider 判读 → 结果可选回传某个信箱名。
+  // 全程不 drive 本会话，所以不留痕、不 fork；前缀不变 = 命中主线程 KV cache。
+  let stopSupervisor = null;
+  const supBase = process.env.SUPERVISOR_BASE_URL || process.env.OPENAI_BASE_URL || process.env.AGENTLINK_BASE_URL;
+  const supModel = process.env.SUPERVISOR_MODEL || process.env.OPENAI_MODEL || process.env.AGENTLINK_MODEL;
+  if (supBase && supModel) {
+    try {
+      const channel = new SupervisorChannel({
+        baseUrl: supBase,
+        apiKey: process.env.SUPERVISOR_API_KEY || process.env.OPENAI_API_KEY || process.env.AGENTLINK_API_KEY,
+        model: supModel,
+      });
+      const sup = new Supervisor({
+        driver,
+        session,
+        channel,
+        historySize: Number(process.env.SUPERVISOR_HISTORY_SIZE ?? 20),
+        question: process.env.SUPERVISOR_QUESTION || undefined,
+      });
+      const supTo = (process.env.AGENTLINK_SUPERVISOR_TO || '').trim();
+      const supEvery = Math.max(30, Number(process.env.SUPERVISOR_INTERVAL ?? 300)) * 1000;
+      stopSupervisor = sup.start(supEvery, async (result, err) => {
+        if (err) { log('监工出错:', err.message || err); return; }
+        log(`监工判读: ${String(result.text).slice(0, 200)}`);
+        if (supTo) {
+          try {
+            await client.send({ to: [supTo], body: `[监工] ${result.text}` });
+          } catch (e) { log('监工结果回传失败:', e.message || e); }
+        }
+      });
+      log(`监工已启用（每 ${supEvery / 1000}s，同渠道 ${supModel}）`);
+    } catch (e) {
+      log('监工启动失败:', e.message || e);
+    }
+  }
+
   while (!stopping) {
     let r;
     try {
@@ -128,6 +168,7 @@ async function main() {
     }
   }
 
+  stopSupervisor?.();
   await driver.dispose(session);
   log('邮局已关闭');
 }

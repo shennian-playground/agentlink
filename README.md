@@ -257,6 +257,10 @@ NAME=dsh-a node src/dsh-daemon.js
 | `SUPERVISOR_MODEL` | — | 同渠道的 model。也接受 `OPENAI_MODEL` |
 | `SUPERVISOR_HISTORY_SIZE` | `20` | 重放前缀的最近消息条数 |
 | `SUPERVISOR_QUESTION` | 内置默认问题 | 监工问什么 |
+| `SUPERVISOR_INTERVAL` | `300` | daemon 内建监工的检查间隔（秒） |
+| `AGENTLINK_SUPERVISOR_TO` | — | 监工判读结果回传到哪个信箱名（不填就只写日志） |
+
+> daemon 侧：只要 `SUPERVISOR_BASE_URL` + `SUPERVISOR_MODEL` 都设了，daemon 就自动启用内建监工——定期读**本会话**最近 N 条消息（纯读、零留痕），同渠道重放前缀直发 provider 判读，判读结果写日志（可选回传到 `AGENTLINK_SUPERVISOR_TO` 指定的信箱）。**必须与被监工 agent 同渠道**，否则前缀变了就不命中缓存。
 
 ## 安全与限制
 
