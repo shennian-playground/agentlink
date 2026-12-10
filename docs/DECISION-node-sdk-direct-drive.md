@@ -1,0 +1,72 @@
+# 终局架构:纯 Node 单进程 SDK 直驱四家 agent
+
+> 2026-12-09。本文推翻之前所有绕路方案(Go agentd、JS 子进程桥、裸 CLI 注入),给出最终正解。
+> **一句话:四个 agent 全有官方 SDK,一个纯 Node 进程 `import` 直驱,零桥接、零子进程、零 Go。**
+
+## 一、核心事实(逐个查证,2026-12-09)
+
+四个 agent **全有官方 SDK**,全部能从一个 Node 进程 `import` 进来、进程内编程驱动:
+
+| agent | SDK 包 | 底层 | 进程内 import |
+|---|---|---|---|
+| **dsh** | `@deepseek-ai/dsh`(Node 原生) | 进程内 | ✅ |
+| **Pi** | `@earendil-works/pi-coding-agent` | 进程内 | ✅ |
+| **Claude Code** | `@anthropic-ai/claude-code` | 进程内 | ✅ |
+| **Codex** | `@openai/codex-sdk` | spawn CLI + JSONL(已封装成 `thread.run()`) | ✅ |
+
+**Codex 的 SDK 底层虽是 spawn CLI + 传 JSONL**,但它把这套封装成了优雅的 `new Codex()` → `startThread()` → `run()` → `finalResponse` 接口,调用体验跟其他三家一样是"建线程→喂话→拿结果"。所以我们调用它跟调 dsh/Pi/Claude 没区别。
+
+## 二、正解架构
+
+```
+              一个纯 Node 进程(agentlink daemon)
+              ┌────────────────────────────────────┐
+              │  import dsh      → dsh SDK 驱动      │
+              │  import pi       → Pi SDK 驱动       │
+              │  import claude   → Claude SDK 驱动   │
+              │  import codex    → Codex SDK 驱动    │
+              │                                    │
+              │  + 邮局逻辑(收信/扇出/投递)          │
+              └────────────────────────────────────┘
+```
+
+**一个进程,四份 `import`,直接调 SDK 对象。** 没有第二个进程、没有桥、没有 Go。
+
+## 三、为什么这是终局(推翻之前所有绕路)
+
+| 之前的绕路方案 | 错在哪 | 终局纠正 |
+|---|---|---|
+| Go agentd + JS 子进程桥 | Go 碰不了 JS SDK,得为每个 JS agent 开子进程桥,**凭空多进程** | 纯 Node 直接 import,**零桥接** |
+| Go agentd 驱动本机 agent | 同上,Go 驱动 JS agent 必须桥接 | 本机驱动**不用 Go** |
+| 裸 CLI 注入(codex exec / claude -p 敲命令) | 粗颗粒度,抓 stdout,难控制 | 四家都有 SDK,**进程内细颗粒度** |
+| dsh 走 dsh-wake-relay 插件 / 裸 /api | 绕远,WSL 桥 | dsh 是 Node 库,**直接 import** |
+| "边缘端必须纯 JS 亲民" vs "邮局也 Go" | 纠结错了对象——**本机驱动根本不需要 Go** | 本机驱动纯 Node;**Go 只在真需要跨机器高并发传输时才考虑 relay** |
+
+## 四、Codex 的旧 CLI 写法(已废弃,仅存档)
+
+如果某些场景仍要用 CLI(比如没 SDK 的旧版),旧写法全废:
+
+| 旧 | 现在 |
+|---|---|
+| `codex -p "x"` | `codex exec "x"` |
+| `codex -q "x"` | `codex exec "x"`(stderr 仍刷进度;干净输出等 `--quiet`,PR #12739 未合并) |
+| `--full-auto` | `-s workspace-write` 或 `--yolo` |
+| `-a untrusted/on-failure` | `-a on-request/never` |
+
+**但优先用 SDK**(`@openai/codex-sdk`),别敲 CLI。CLI 只是 SDK 的底层细节,SDK 已封装。
+
+## 五、不变量(仍然成立)
+
+- 服务器只投递与状态(I1)、无历史(I2)、双向自愿(I3)、配对隔离无组聊(I5)、无逻辑(I6)、上下文是接收方私产(I7)、注册式目录(I9)、名字即地址(I10)。
+- agentlink 的 daemon 调 SDK 驱动 agent —— SDK 调用是"本机驱动",不出机器。
+
+## 六、待办(按终局架构)
+
+1. **本机 daemon**:纯 Node 单进程,`import` 四家 SDK,统一驱动接口(建线程→喂话→拿回复)。
+2. **relay**:仍用现有 JS(单机),**除非**真做跨机器高并发才考虑 Go relay(那时 Go 只做传输,不碰 agent 驱动)。
+3. **废弃**:Go agentd 的"驱动本机 agent"职责(改为纯 Node SDK 直驱);dsh-wake-relay 路线;裸 CLI 注入路线。
+4. 现有 Go relay 代码保留作**跨机器传输**的备选(它不碰 agent 驱动,无桥接问题),但本机驱动一律 Node SDK。
+
+## 七、一句话总结
+
+**四个 agent 全有 SDK,一个纯 Node 进程 `import` 直驱,是唯一优雅解。** 之前所有 Go 桥、子进程桥、CLI 注入、wake-relay 都是没查清"四家全有 SDK"这个事实前的绕路。现在查清了,收敛到这一条。
