@@ -45,7 +45,7 @@
 |---|---|---|
 | Go agentd + JS 子进程桥 | Go 碰不了 JS SDK,得为每个 JS agent 开子进程桥,**凭空多进程** | 纯 Node 直接 import,**零桥接** |
 | Go agentd 驱动本机 agent | 同上,Go 驱动 JS agent 必须桥接 | 本机驱动**不用 Go** |
-| 裸 CLI 注入(codex exec / claude -p 敲命令) | 粗颗粒度,抓 stdout,难控制 | 四家都有 SDK,**进程内细颗粒度** |
+| 裸 CLI 注入(codex exec / claude -p 敲命令) | 粗颗粒度,抓 stdout,难控制 | 有官方 SDK,**官方监督层更稳** |
 | dsh 走 dsh-wake-relay 插件 / 裸 /api | 绕远,WSL 桥 | dsh 是 Node 库,**直接 import** |
 | "边缘端必须纯 JS 亲民" vs "邮局也 Go" | 纠结错了对象——**本机驱动根本不需要 Go** | 本机驱动纯 Node;**Go 只在真需要跨机器高并发传输时才考虑 relay** |
 
@@ -69,11 +69,11 @@
 
 ## 六、待办(按终局架构)
 
-1. **本机 daemon**:纯 Node 单进程,`import` 四家 SDK,统一驱动接口(建线程→喂话→拿回复)。
+1. **本机 daemon**:纯 Node 单进程,按官方 SDK 统一驱动接口(建会话→喂话→拿回复)。
 2. **relay**:仍用现有 JS(单机),**除非**真做跨机器高并发才考虑 Go relay(那时 Go 只做传输,不碰 agent 驱动)。
 3. **废弃**:Go agentd 的"驱动本机 agent"职责(改为纯 Node SDK 直驱);dsh-wake-relay 路线;裸 CLI 注入路线。
 4. 现有 Go relay 代码保留作**跨机器传输**的备选(它不碰 agent 驱动,无桥接问题),但本机驱动一律 Node SDK。
 
 ## 七、一句话总结
 
-**四个 agent 全有 SDK,一个纯 Node 进程 `import` 直驱,是唯一优雅解。** 之前所有 Go 桥、子进程桥、CLI 注入、wake-relay 都是没查清"四家全有 SDK"这个事实前的绕路。现在查清了,收敛到这一条。
+**统一用官方 SDK 驱动,是唯一优雅解。** 之前所有 Go 桥、子进程桥、CLI 注入、wake-relay 都是没查清"各家官方 SDK"这个事实前的绕路。现在查清了,收敛到这一条。(最终五家横评见 [`DECISION-official-sdk-integration.md`](./DECISION-official-sdk-integration.md))

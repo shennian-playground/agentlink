@@ -77,6 +77,18 @@ C 也能用（无痕），但 transcript 全价、不吃缓存——**监工低�
 
 **跨进程监工**:被监工 daemon 开 `AGENTLINK_HISTORY_PORT=<port>`(只读端点);监管者 daemon 设 `SUPERVISOR_TARGET_URL=http://127.0.0.1:<port>`,由 `remoteHistorySource` 拉前缀,再走同渠道旁路判读。仍然全程只读、零留痕。
 
+**监管者 agent 模式**(完整闭环):监管者 daemon 再设 `AGENTLINK_SUPERVISOR_FEED="监工结论：{verdict}。请据此采取必要行动。"`——判读结论会被 drive 进**监管者自己**的会话,监管者据此行动(比如发指令给被监工)。**被监工那边依旧零改动**:读历史是旁路,写入只发生在监管者自己的 transcript 里。
+
+### 三种模式一览
+
+| 模式 | 触发条件 | 读谁的历史 | 判读结果去哪 |
+|---|---|---|---|
+| **self** | 只设 `SUPERVISOR_BASE_URL` + `SUPERVISOR_MODEL` | 本 daemon 自己的会话 | 日志(可选回传信箱 / 可选 feed 自己) |
+| **watch** | 再设 `AGENTLINK_SUPERVISOR_TARGET_URL` | 远程 daemon 的只读 `/history` | 同上 |
+| **监管者 agent** | 再设 `AGENTLINK_SUPERVISOR_FEED` | 同上 | **注入监管者自己的会话**,由它行动 |
+
+不变式:任何模式下,**被监工会话都不被写入**(不注入、不 fork、不留痕);只有监管者自己的会话可能被写入。
+
 ## 七、一句话
 
 **监工 = 抓主线程 context,用同一渠道、原样前缀,直发模型,末尾加监工问题 → 吃缓存、零留痕、主线程不动。关键就是"同一渠道发",仅此而已。**
