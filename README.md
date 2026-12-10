@@ -261,10 +261,14 @@ NAME=dsh-a node src/dsh-daemon.js
 | `AGENTLINK_SUPERVISOR_TO` | — | 监工判读结果回传到哪个信箱名（不填就只写日志） |
 | `AGENTLINK_HISTORY_PORT` | — | **被监工 daemon** 的本地只读历史端口（默认不开）。开则只绑 `127.0.0.1`，只提供 `GET /history?n=N` |
 | `SUPERVISOR_TARGET_URL` | — | **监管者 daemon** 要监的远程只读端点（如 `http://127.0.0.1:8899`），用于跨进程监控 |
+| `AGENTLINK_SUPERVISOR_TARGET_URL` | — | 同上（监管者侧别名） |
+| `AGENTLINK_SUPERVISOR_FEED` | — | 判读结论注入**监管者自己**会话的模板，`{verdict}` 会被判读文本替换 |
 
 > daemon 侧：只要 `SUPERVISOR_BASE_URL` + `SUPERVISOR_MODEL` 都设了，daemon 就自动启用内建监工——定期读**本会话**最近 N 条消息（纯读、零留痕），同渠道重放前缀直发 provider 判读，判读结果写日志（可选回传到 `AGENTLINK_SUPERVISOR_TO` 指定的信箱）。**必须与被监工 agent 同渠道**，否则前缀变了就不命中缓存。
 
 > 跨进程监工：被监工 daemon 设 `AGENTLINK_HISTORY_PORT=<port>` 开一个**只读**历史端点；监管者 daemon 设 `SUPERVISOR_TARGET_URL=http://127.0.0.1:<port>` 拉取前缀（仍走同渠道旁路判读）。全程只读、不注入、不 fork、不留痕。
+
+> 监管者 agent 模式：监管者 daemon 再设 `AGENTLINK_SUPERVISOR_FEED="监工结论：{verdict}。请据此采取必要行动。"`，判读结果就会进入**监管者自己**的会话（`{verdict}` 替换为判读文本），监管者据此行动。被监工那边依旧零改动。
 
 > daemon 侧：只要 `SUPERVISOR_BASE_URL` + `SUPERVISOR_MODEL` 都设了，daemon 就自动启用内建监工——定期读**本会话**最近 N 条消息（纯读、零留痕），同渠道重放前缀直发 provider 判读，判读结果写日志（可选回传到 `AGENTLINK_SUPERVISOR_TO` 指定的信箱）。**必须与被监工 agent 同渠道**，否则前缀变了就不命中缓存。
 

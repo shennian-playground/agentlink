@@ -5,7 +5,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -161,5 +161,76 @@ describe('跨进程监工(远程只读历史 + 同渠道旁路)', () => {
   test('远程端点 404/错误时抛清晰异常', async () => {
     const src = remoteHistorySource('http://127.0.0.1:18999'); // 没有服务监听
     await assert.rejects(() => src(5), /读远程历史失败/);
+  });
+
+  test('监管者 daemon: watch 模式远程读历史 → 判读 → drive 自己的会话(被监工零改动)', async () => {
+    providerHits = [];
+
+    // 被监工 daemon：开只读历史端点
+    const histPort = 18898;
+    const target = spawn(process.execPath, [DAEMON], {
+      env: {
+        ...process.env,
+        AGENTLINK_URL: base,
+        NAME: 'supervised2',
+        PI_SDK_PATH: MOCK_SDK,
+        PI_CWD: dir,
+        AGENTLINK_WAIT: '2',
+        MOCK_SESSION_LOG: join(dir, 'session-log2.jsonl'),
+        AGENTLINK_HISTORY_PORT: String(histPort),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    daemons.push(target);
+    let targetLog = '';
+    target.stderr.on('data', (d) => { targetLog += String(d); });
+
+    let ready = false;
+    for (let i = 0; i < 60; i++) {
+      const lk = await get('/api/lookup?name=supervised2');
+      if (lk.json.registered) {
+        const probe = await fetch(`http://127.0.0.1:${histPort}/history?n=5`).catch(() => null);
+        if (probe && probe.ok) { ready = true; break; }
+      }
+      await sleep(200);
+    }
+    assert.ok(ready, `被监工 daemon 应就绪。日志:\n${targetLog.slice(-500)}`);
+
+    // 监管者 daemon：watch 模式 + 把判读结论 feed 进自己的会话
+    const supLog = join(dir, 'session-log-sup.jsonl');
+    const watcher = spawn(process.execPath, [DAEMON], {
+      env: {
+        ...process.env,
+        AGENTLINK_URL: base,
+        NAME: 'watcher',
+        PI_SDK_PATH: MOCK_SDK,
+        PI_CWD: dir,
+        AGENTLINK_WAIT: '2',
+        MOCK_SESSION_LOG: supLog,
+        SUPERVISOR_BASE_URL: `http://127.0.0.1:${fakeProviderPort}/v1`,
+        SUPERVISOR_MODEL: 'fake-model',
+        SUPERVISOR_API_KEY: 'fake-key',
+        SUPERVISOR_INTERVAL: '1',
+        AGENTLINK_SUPERVISOR_TARGET_URL: `http://127.0.0.1:${histPort}`,
+        AGENTLINK_SUPERVISOR_FEED: '监工结论：{verdict}。请据此采取必要行动。',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    daemons.push(watcher);
+    let watcherLog = '';
+    watcher.stderr.on('data', (d) => { watcherLog += String(d); });
+
+    // 等监管者发出旁路请求
+    const deadline = Date.now() + 25000;
+    while (providerHits.length === 0 && Date.now() < deadline) await sleep(300);
+    assert.ok(providerHits.length > 0, `监管者应发旁路请求。日志:\n${watcherLog.slice(-800)}`);
+
+    // 等监管者把结论 drive 进自己的会话（mock SDK 写 session-log）
+    let fed = false;
+    for (let i = 0; i < 60; i++) {
+      if (existsSync(supLog) && readFileSync(supLog, 'utf8').includes('监工结论')) { fed = true; break; }
+      await sleep(300);
+    }
+    assert.ok(fed, `监管者应把判读结论注入自己的会话。日志:\n${watcherLog.slice(-800)}`);
   });
 });

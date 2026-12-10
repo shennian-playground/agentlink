@@ -28,6 +28,7 @@ import { getDriver } from './drivers/index.js';
 import { Supervisor } from './supervisor.js';
 import { SupervisorChannel } from './supervisor-channel.js';
 import { createServer } from 'node:http';
+import { remoteHistorySource } from './history-source.js';
 
 // ---------- 配置 ----------
 const URL_ = (process.env.AGENTLINK_URL || 'http://127.0.0.1:7777').replace(/\/+$/, '');
@@ -111,13 +112,19 @@ async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 
-  // ---- 监工（可选）：定期查本会话的进展，零留痕 ----
+  // ---- 监工（可选）：定期查被监工会话的进展，零留痕 ----
   // 配置了同渠道变量(SUPERVISOR_BASE_URL/SUPERVISOR_MODEL 或 OPENAI_* 等价变量)才启用。
-  // 机制：读本会话最近 N 条消息(纯读) → 同渠道重放前缀 → 直发 provider 判读 → 结果可选回传某个信箱名。
-  // 全程不 drive 本会话，所以不留痕、不 fork；前缀不变 = 命中主线程 KV cache。
+  // 机制：读被监工会话最近 N 条消息(纯读) → 同渠道重放前缀 → 直发 provider 判读 → 结果可选回传某个信箱名。
+  // 全程不 drive **被监工**的会话，所以对它不留痕、不 fork；前缀不变 = 命中主线程 KV cache。
+  //
+  // 两种模式:
+  //   self(默认)：监工 = 本 daemon 自己的会话（自监）
+  //   watch     ：AGENTLINK_SUPERVISOR_TARGET_URL 指向另一个 daemon 的只读 /history 端点，
+  //               本 daemon 就是**监管者 agent**；判读结果可 drive 进**自己的**会话去采取行动。
   let stopSupervisor = null;
   const supBase = process.env.SUPERVISOR_BASE_URL || process.env.OPENAI_BASE_URL || process.env.AGENTLINK_BASE_URL;
   const supModel = process.env.SUPERVISOR_MODEL || process.env.OPENAI_MODEL || process.env.AGENTLINK_MODEL;
+  const supTarget = (process.env.AGENTLINK_SUPERVISOR_TARGET_URL || process.env.SUPERVISOR_TARGET_URL || '').trim();
   if (supBase && supModel) {
     try {
       const channel = new SupervisorChannel({
@@ -125,15 +132,24 @@ async function main() {
         apiKey: process.env.SUPERVISOR_API_KEY || process.env.OPENAI_API_KEY || process.env.AGENTLINK_API_KEY,
         model: supModel,
       });
-      const sup = new Supervisor({
+      const supOpts = {
         driver,
         session,
         channel,
         historySize: Number(process.env.SUPERVISOR_HISTORY_SIZE ?? 20),
-        question: process.env.SUPERVISOR_QUESTION || undefined,
-      });
+      };
+      if (process.env.SUPERVISOR_QUESTION) supOpts.question = process.env.SUPERVISOR_QUESTION;
+      // watch 模式：历史来自被监工 daemon 的只读端点
+      if (supTarget) {
+        supOpts.historyProvider = remoteHistorySource(supTarget);
+        supOpts.driver = null;
+        supOpts.session = null;
+      }
+      const sup = new Supervisor(supOpts);
       const supTo = (process.env.AGENTLINK_SUPERVISOR_TO || '').trim();
       const supEvery = Math.max(30, Number(process.env.SUPERVISOR_INTERVAL ?? 300)) * 1000;
+      // 监管者 agent 模式：把判读结果 drive 进**自己的**会话（被监工那边仍然零改动）
+      const supFeed = (process.env.AGENTLINK_SUPERVISOR_FEED || '').trim();
       stopSupervisor = sup.start(supEvery, async (result, err) => {
         if (err) { log('监工出错:', err.message || err); return; }
         log(`监工判读: ${String(result.text).slice(0, 200)}`);
@@ -142,8 +158,15 @@ async function main() {
             await client.send({ to: [supTo], body: `[监工] ${result.text}` });
           } catch (e) { log('监工结果回传失败:', e.message || e); }
         }
+        if (supFeed) {
+          // 只有监管者自己的会话被写入；被监工会话依旧零痕迹
+          try {
+            await driver.drive(session, supFeed.replace('{verdict}', result.text));
+            log('监工结论已注入监管者会话');
+          } catch (e) { log('监工结论注入失败:', e.message || e); }
+        }
       });
-      log(`监工已启用（每 ${supEvery / 1000}s，同渠道 ${supModel}）`);
+      log(`监工已启用（${supTarget ? 'watch 模式' : 'self 模式'}，每 ${supEvery / 1000}s，同渠道 ${supModel}）`);
     } catch (e) {
       log('监工启动失败:', e.message || e);
     }
