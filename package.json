@@ -20,7 +20,10 @@
     "doctor": "node src/index.js doctor",
     "version": "node src/index.js version"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+    "@openai/codex-sdk": "^0.175.0"
+  },
   "agentlink": {
     "sdk": {
       "package": "@earendil-works/pi-coding-agent",
