@@ -26,6 +26,7 @@ const REGISTRY = {
   claude: () => import('./claude.js'),
   codex: () => import('./codex.js'),
   dsh: () => import('./dsh.js'),
+  opencode: () => import('./opencode.js'),
 };
 
 /**
