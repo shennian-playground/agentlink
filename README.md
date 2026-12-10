@@ -259,6 +259,12 @@ NAME=dsh-a node src/dsh-daemon.js
 | `SUPERVISOR_QUESTION` | 内置默认问题 | 监工问什么 |
 | `SUPERVISOR_INTERVAL` | `300` | daemon 内建监工的检查间隔（秒） |
 | `AGENTLINK_SUPERVISOR_TO` | — | 监工判读结果回传到哪个信箱名（不填就只写日志） |
+| `AGENTLINK_HISTORY_PORT` | — | **被监工 daemon** 的本地只读历史端口（默认不开）。开则只绑 `127.0.0.1`，只提供 `GET /history?n=N` |
+| `SUPERVISOR_TARGET_URL` | — | **监管者 daemon** 要监的远程只读端点（如 `http://127.0.0.1:8899`），用于跨进程监控 |
+
+> daemon 侧：只要 `SUPERVISOR_BASE_URL` + `SUPERVISOR_MODEL` 都设了，daemon 就自动启用内建监工——定期读**本会话**最近 N 条消息（纯读、零留痕），同渠道重放前缀直发 provider 判读，判读结果写日志（可选回传到 `AGENTLINK_SUPERVISOR_TO` 指定的信箱）。**必须与被监工 agent 同渠道**，否则前缀变了就不命中缓存。
+
+> 跨进程监工：被监工 daemon 设 `AGENTLINK_HISTORY_PORT=<port>` 开一个**只读**历史端点；监管者 daemon 设 `SUPERVISOR_TARGET_URL=http://127.0.0.1:<port>` 拉取前缀（仍走同渠道旁路判读）。全程只读、不注入、不 fork、不留痕。
 
 > daemon 侧：只要 `SUPERVISOR_BASE_URL` + `SUPERVISOR_MODEL` 都设了，daemon 就自动启用内建监工——定期读**本会话**最近 N 条消息（纯读、零留痕），同渠道重放前缀直发 provider 判读，判读结果写日志（可选回传到 `AGENTLINK_SUPERVISOR_TO` 指定的信箱）。**必须与被监工 agent 同渠道**，否则前缀变了就不命中缓存。
 
@@ -289,6 +295,7 @@ agentlink/
   src/drivers/                     ★ 统一驱动层：`Driver {create, drive, history, dispose}`，五家官方 SDK 各一个实现
   src/supervisor.js                ★ 监工：定期查某会话（读历史 → 同渠道重放前缀 → 旁路判读，零留痕）
   src/supervisor-channel.js        ★ 监工旁路客户端：同 baseUrl/key/model 直发 provider（吃 KV cache），零依赖
+  src/history-source.js            ★ 历史来源：同进程（driver.history）/ 跨进程（远程只读 /history 端点）
   src/dsh-daemon.js              ★ dsh 版邮局 daemon：通过 dsh web host 的 `/api` 注入，收信→session/list 查状态→session/prompt(steer/queue) 投信
   src/dsh-web-client.js            dsh web host HTTP `/api` 客户端（零依赖，session/list + session/prompt，launch token→cookie）
   src/server.js                   HTTP Relay + /mcp + /hook/next + 长轮询 + 静态看板

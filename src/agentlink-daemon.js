@@ -27,6 +27,7 @@ import { Client } from './client.js';
 import { getDriver } from './drivers/index.js';
 import { Supervisor } from './supervisor.js';
 import { SupervisorChannel } from './supervisor-channel.js';
+import { createServer } from 'node:http';
 
 // ---------- 配置 ----------
 const URL_ = (process.env.AGENTLINK_URL || 'http://127.0.0.1:7777').replace(/\/+$/, '');
@@ -78,6 +79,32 @@ async function main() {
     process.exit(1);
   }
   log(`会话就绪 (driver=${driver.name}, cwd=${CWD})，开始守邮局：挂 ${URL_}/hook/next，每轮最多 ${WAIT}s`);
+
+  // ---- 可选:本地只读历史端点(供跨进程监管者拉历史)----
+  // 默认不开;开则只绑 127.0.0.1,只有 GET /history?n=N,只读、不注入、不留痕。
+  let historyServer = null;
+  const histPort = Number(process.env.AGENTLINK_HISTORY_PORT || 0);
+  if (histPort > 0) {
+    historyServer = createServer(async (req, res) => {
+      const url = new URL(req.url, `http://127.0.0.1:${histPort}`);
+      if (req.method === 'GET' && url.pathname === '/history') {
+        const n = Number(url.searchParams.get('n') || 20);
+        try {
+          const msgs = typeof driver.history === 'function' ? await driver.history(session, n) : [];
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ messages: Array.isArray(msgs) ? msgs : [] }));
+        } catch (e) {
+          res.writeHead(500, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: String(e.message || e) }));
+        }
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not found' }));
+    });
+    await new Promise((r) => historyServer.listen(histPort, '127.0.0.1', r));
+    log(`历史只读端点已开启: http://127.0.0.1:${histPort}/history?n=20`);
+  }
 
   let stopping = false;
   const stop = () => { stopping = true; log('收到退出信号…'); };
@@ -169,6 +196,10 @@ async function main() {
   }
 
   stopSupervisor?.();
+  if (historyServer) {
+    await new Promise((r) => historyServer.close(r));
+    log('历史只读端点已关闭');
+  }
   await driver.dispose(session);
   log('邮局已关闭');
 }
