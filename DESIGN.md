@@ -16,16 +16,22 @@
 
 没有群聊需求，不做群聊。多开几个 pair 就是多方的全部答案。
 
-> ⭐ **首选驱动方式：SDK（2026-12-09 定）。** 直接 `createAgentSession` → `session.prompt` → `getLastAssistantText`，
-> 四步驱动一个 Pi agent，纯 JS、同步拿回复、上下文连续、零部署。**自己写程序驱动 Pi → 用 SDK，不需要 relay/MCP/钩子**。
+> ⭐ **首选驱动方式：官方 SDK（2026-12-10 定）。** 统一驱动层 `src/drivers/`：`Driver {create, drive, history, dispose}`，
+> 五家 agent 全走**各自官方 SDK**：`AGENTLINK_DRIVER=pi|claude|codex|dsh|opencode`。
+> **自己写程序驱动 agent → 用官方 SDK，不需要 relay/MCP/钩子。**
 > 下面的 relay + MCP + 信箱 + 唤醒，是**另一条路**：只在“要让外部 MCP 客户端把 agentlink 当工具用”时才需要。
-> 完整代码/API/纯 JS 验证见 [`docs/EXPERIENCE-sdk-drive.md`](docs/EXPERIENCE-sdk-drive.md)。
+> 五家控制面横评见 [`docs/DECISION-official-sdk-integration.md`](docs/DECISION-official-sdk-integration.md)；
+> Pi 的完整代码/API/纯 JS 验证见 [`docs/EXPERIENCE-sdk-drive.md`](docs/EXPERIENCE-sdk-drive.md)。
 
 > 📮 **邮局直注入（2026-12-09 唤醒架构升级）。** 客户端侧部署一个像邮局的常驻进程 `src/agentlink-daemon.js`：
 > 永远挂在 `/hook/next` 等，收到信（**结构化邮包** `messages[]`，含 from/to/body/thread，不再正则抠）后
-> 用 SDK `session.prompt()` **直接注入对应会话**，同步拿回复，回信给发件人。
-> 发送方不再瞎（同步回执）· 不 resume/fork · 纯 JS。
+> 用驱动抽象 `driver.drive(session, msg)` **直接注入对应会话**，同步拿回复，回信给发件人。
+> 发送方不再瞎（同步回执）· 不 resume/fork · 纯 Node。
 > 进程内钩子（`agent_before_settle`）降为**锁死环境基线**：不能起常驻进程时用。
+
+> 🔎 **监工（2026-12-10）。** 定期看某个 agent 的会话进展：**读**历史（旁路、纯读）→ **同渠道**重放前缀 →
+> 直发 provider 判读 → 结果可选注入**监管者自己**的会话。被监工会话零改动（不注入/不 fork/不留痕），
+> 且前缀不变 = 命中主线程 KV cache。机制与对比见 [`docs/DECISION-supervisor-zero-trace-cache-hit.md`](docs/DECISION-supervisor-zero-trace-cache-hit.md)。
 
 ---
 
@@ -89,20 +95,21 @@ Message       { seq, id, ts, from, to, thread, body }
 两档，按**部署环境**选：
 
 **① SDK daemon（主形态，日夜在线）** —— `src/agentlink-daemon.js`。
-纯 Node 常驻循环，永远挂在 `/hook/next` 上等，有消息就用 **Pi SDK** 叫起 Pi 跑一轮
-（`session.prompt(msg)`，**复用同一个 session**，上下文不断）：
+纯 Node 常驻循环，永远挂在 `/hook/next` 上等，有消息就用**所选官方 SDK** 叫起 agent 跑一轮
+（`driver.drive(session, msg)`，**复用同一个 session**，上下文不断）：
 
 ```
 while (true) {
   msg = 挂 /hook/next（最长 AGENTLINK_WAIT 秒，到点再挂，循环不退）
-  if (msg) { await session.prompt(msg); 回信 }
+  if (msg) { await driver.drive(session, msg); 回信 }
 }
 ```
 
-- **永远在线**：循环不退，Pi 是“有活才叫起来”的工人
-- **SDK 自由度最高**：session 是对象随便调；**已验证纯 JS**（完整初始化后不加载任何 `.node`，
+- **永远在线**：循环不退，agent 是“有活才叫起来”的工人
+- **SDK 自由度最高**：session 是对象随便调；Pi 已验证纯 JS（完整初始化后不加载任何 `.node`，
   唯一 C 扩展 `node-pty` 只被 `@xterm/xterm` 用，不在 SDK 树、headless 不加载）
-- 代价：daemon 进程引入 Pi SDK 依赖（agentlink **核心 relay 仍零依赖**；代价关在 daemon 一个文件里）
+- **五家可切**：`AGENTLINK_DRIVER=pi|claude|codex|dsh|opencode`，统一 `Driver` 接口；各家 SDK 惰性 import，缺包不崩
+- 代价：daemon 进程引入各家 SDK 依赖（agentlink **核心 relay 仍零依赖**；代价关在 daemon + drivers 两个地方）
 
 **② 进程内钩子（锁死环境的基线）** —— Pi 扩展 `agent_before_settle`。
 agent 每轮要停时拦住最多 60s，有消息就 `continue:true` 续跑。**零新进程、零部署**（寄生 harness），
