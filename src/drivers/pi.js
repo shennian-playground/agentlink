@@ -33,6 +33,12 @@ export default {
     return extractLastAssistantText(session.messages);
   },
 
+  async history(session, n = 20) {
+    // Pi 消息全在内存 session.messages 里,纯读,零留痕
+    const msgs = Array.isArray(session?.messages) ? session.messages : [];
+    return n > 0 ? msgs.slice(-n) : msgs.slice();
+  },
+
   async dispose(session) {
     if (session && typeof session.dispose === 'function') {
       await session.dispose();

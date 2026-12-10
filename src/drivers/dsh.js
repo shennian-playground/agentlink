@@ -47,9 +47,18 @@ export default {
     // run() 返回 RunResult { sessionId, finalResponse, events, notifications }
     const result = await harness.run(text);
     const resp = String(result?.finalResponse ?? '');
+    // 缓存本次 run 的事件,供 history() 读(纯读已发生的事件,不重新提问)
+    if (result?.events) harness.__lastEvents = result.events;
     if (resp) return resp;
     // 兜底:从事件流抠最后一条 assistant 文本
     return extractLastAssistantText(result?.events ?? []);
+  },
+
+  async history(harness, n = 20) {
+    // dsh SDK 的高层 API 不直接暴露历史列表;这里给最近一次 run 的事件流。
+    // 完整历史可用低层 HarnessClient.subscribe / session 协议拿(后续可扩展)。
+    const events = Array.isArray(harness?.__lastEvents) ? harness.__lastEvents : [];
+    return n > 0 ? events.slice(-n) : events.slice();
   },
 
   async dispose(harness) {

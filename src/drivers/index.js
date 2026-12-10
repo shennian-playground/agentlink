@@ -5,18 +5,23 @@
 // Pi 是唯一真进程内 SDK。统一 Driver 接口,四家各一个实现,惰性 import(缺包不崩)。
 //
 // Driver 接口(每个驱动一个 session,复用上下文):
-//   name                      驱动名("pi"|"claude"|"codex")
+//   name                      驱动名("pi"|"claude"|"codex"|"dsh"|"opencode")
 //   create({ cwd, model }) → session   建会话(复用上下文的基础)
 //   drive(session, text)  → reply      喂一轮,拿最终回复(string)
+//   history(session, n)    → messages   读该会话最近 n 条消息(供监工旁路用;默认实现返回 [])
 //   dispose(session)                释放会话
 //
 // session 是各家 SDK 的会话对象/thread,对 daemon 不透明。
+//
+// history(): 监工(supervisor)机制需要“读最近消息但不动会话”——见
+// docs/DECISION-supervisor-zero-trace-cache-hit.md。读历史是纯读,零留痕。
 
 /**
  * @typedef {Object} Driver
  * @property {string} name
  * @property {({cwd?:string, model?:string}) => Promise<any>} create
  * @property {(session:any, text:string) => Promise<string>} drive
+ * @property {(session:any, n?:number) => Promise<Array<any>>} [history]
  * @property {(session:any) => Promise<void>} dispose
  */
 

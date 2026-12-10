@@ -114,3 +114,69 @@ describe('OpenCode extractText(prompt 返回体 → 文本)', () => {
     assert.equal(extractText({ parts: [{ type: 'tool', id: 'x' }] }), '');
   });
 });
+
+describe('Driver.history(监工旁路:读最近消息,零留痕)', () => {
+  test('Pi: 从内存 session.messages 取最后 n 条', async () => {
+    const pi = await getDriver('pi');
+    const fake = { messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }, { role: 'user', content: 'c' }] };
+    const last2 = await pi.history(fake, 2);
+    assert.equal(last2.length, 2);
+    assert.equal(last2[1].content, 'c');
+  });
+
+  test('Pi: n 大于总数时返回全部', async () => {
+    const pi = await getDriver('pi');
+    const fake = { messages: [{ role: 'user', content: 'a' }] };
+    assert.equal((await pi.history(fake, 50)).length, 1);
+  });
+
+  test('Pi: 无 messages 时返回空数组(不抛)', async () => {
+    const pi = await getDriver('pi');
+    assert.deepEqual(await pi.history({}, 10), []);
+    assert.deepEqual(await pi.history(null, 10), []);
+  });
+
+  test('Claude: 读不到 transcript 时返回空数组(不抛)', async () => {
+    const claude = await getDriver('claude');
+    assert.deepEqual(await claude.history({ sessionId: 'no-such-session-xyz' }, 5), []);
+    assert.deepEqual(await claude.history({}, 5), []);
+  });
+
+  test('Codex: 读不到 transcript 时返回空数组(不抛)', async () => {
+    const codex = await getDriver('codex');
+    assert.deepEqual(await codex.history({ threadId: 'no-such-thread-xyz' }, 5), []);
+    assert.deepEqual(await codex.history({}, 5), []);
+  });
+
+  test('OpenCode: 调 messages.list,失败时返回空数组', async () => {
+    const oc = await getDriver('opencode');
+    const handle = {
+      sessionID: 's1',
+      opencode: {
+        messages: { list: async ({ sessionID, limit }) => [{ role: 'assistant', content: sessionID, limit }] },
+      },
+    };
+    const h = await oc.history(handle, 3);
+    assert.equal(h.length, 1);
+    assert.equal(h[0].content, 's1');
+    assert.equal(h[0].limit, 3);
+
+    const bad = await oc.history({ sessionID: 's2', opencode: { messages: { list: async () => { throw new Error('boom'); } } } }, 3);
+    assert.deepEqual(bad, []);
+  });
+
+  test('dsh: 返回最近一次 run 的事件流', async () => {
+    const dsh = await getDriver('dsh');
+    const harness = { __lastEvents: [{ role: 'assistant', content: 'x' }, { role: 'user', content: 'y' }] };
+    const h = await dsh.history(harness, 1);
+    assert.equal(h.length, 1);
+    assert.equal(h[0].content, 'y');
+  });
+
+  test('每家都实现了 history(契约)', async () => {
+    for (const name of driverNames()) {
+      const driver = await getDriver(name);
+      assert.equal(typeof driver.history, 'function', `${name}.history 应是函数`);
+    }
+  });
+});

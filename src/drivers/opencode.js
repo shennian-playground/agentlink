@@ -50,7 +50,7 @@ export default {
     if (out) return out;
     // 兜底:读该 session 的消息,取最后一条 assistant 文本
     try {
-      const msgs = await opencode.sessions.messages?.({ sessionID });
+      const msgs = await opencode.messages.list({ sessionID });
       if (Array.isArray(msgs)) {
         for (let i = msgs.length - 1; i >= 0; i--) {
           const m = msgs[i];
@@ -62,6 +62,17 @@ export default {
       }
     } catch { /* messages 可选,忽略 */ }
     return '';
+  },
+
+  async history(handle, n = 20) {
+    // messages.list({sessionID, limit}) —— 纯读,零留痕
+    const { opencode, sessionID } = handle;
+    try {
+      const msgs = await opencode.messages.list({ sessionID, limit: n });
+      return Array.isArray(msgs) ? msgs.slice(-n) : [];
+    } catch {
+      return [];
+    }
   },
 
   async dispose(handle) {

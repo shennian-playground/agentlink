@@ -6,6 +6,36 @@
 // query() 是异步生成器：每次调用产出一串 SDKMessage，最后一条 result 带最终文本。
 // session 复用：query 支持 options.resume = sessionId，所以"会话"就是缓存的 sessionId。
 import { extractLastAssistantText } from './index.js';
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+
+/** 读 Claude 的磁盘 transcript(JSONL)最后 n 条 user/assistant 消息。纯读,零留痕。 */
+async function readTranscript(sessionId, n) {
+  if (!sessionId) return [];
+  // Claude transcript 落在 ~/.claude/projects/<slug>/<sessionId>.jsonl
+  const root = join(homedir(), '.claude', 'projects');
+  const dirs = await readdir(root, { withFileTypes: true }).catch(() => []);
+  for (const dir of dirs) {
+    if (!dir.isDirectory()) continue;
+    const p = join(root, dir.name, `${sessionId}.jsonl`);
+    let raw;
+    try { raw = await readFile(p, 'utf8'); } catch { continue; }
+    const msgs = [];
+    for (const line of raw.split('\n')) {
+      const s = line.trim();
+      if (!s) continue;
+      let d;
+      try { d = JSON.parse(s); } catch { continue; }
+      const t = d.type;
+      if (t !== 'user' && t !== 'assistant') continue;
+      const m = d.message || {};
+      msgs.push({ role: m.role || t, content: m.content, uuid: d.uuid, timestamp: d.timestamp });
+    }
+    return n > 0 ? msgs.slice(-n) : msgs;
+  }
+  return [];
+}
 
 /**
  * @type {import('./index.js').Driver}
@@ -45,6 +75,11 @@ export default {
     if (resultText) return resultText;
     // 兜底:从 assistant 消息抠
     return extractLastAssistantText(messages);
+  },
+
+  async history(session, n = 20) {
+    // 磁盘 JSONL transcript,纯读,零留痕
+    return readTranscript(session?.sessionId, n);
   },
 
   async dispose() {
