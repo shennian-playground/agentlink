@@ -10,6 +10,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { getDriver, driverNames, extractLastAssistantText } from '../src/drivers/index.js';
+import { extractText } from '../src/drivers/opencode.js';
 
 describe('驱动注册表', () => {
   test('五家驱动全注册', () => {
@@ -77,5 +78,39 @@ describe('extractLastAssistantText(各家消息结构 → 文本)', () => {
     assert.equal(extractLastAssistantText([{ role: 'user', content: 'q' }]), '');
     assert.equal(extractLastAssistantText([]), '');
     assert.equal(extractLastAssistantText(null), '');
+  });
+});
+
+describe('OpenCode extractText(prompt 返回体 → 文本)', () => {
+  test('parts 数组(OpenCode 消息结构)', () => {
+    assert.equal(
+      extractText({ parts: [{ type: 'text', text: 'answer' }] }),
+      'answer',
+    );
+  });
+
+  test('message.parts 嵌套', () => {
+    assert.equal(
+      extractText({ message: { parts: [{ type: 'text', text: 'nested' }] } }),
+      'nested',
+    );
+  });
+
+  test('纯字符串', () => {
+    assert.equal(extractText('plain'), 'plain');
+  });
+
+  test('text 字段', () => {
+    assert.equal(extractText({ text: 'field' }), 'field');
+  });
+
+  test('finalResponse 字段', () => {
+    assert.equal(extractText({ finalResponse: 'final' }), 'final');
+  });
+
+  test('认不出结构时返回空串(不抛)', () => {
+    assert.equal(extractText(null), '');
+    assert.equal(extractText({}), '');
+    assert.equal(extractText({ parts: [{ type: 'tool', id: 'x' }] }), '');
   });
 });

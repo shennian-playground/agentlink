@@ -12,7 +12,7 @@
 // events.subscribe() 是 AsyncIterable,可用于流式;这里 drive 取 prompt 返回体的 assistant 文本。
 
 /** 从 OpenCode prompt 返回体里抠 assistant 文本(返回体结构:message/parts/事件)。 */
-function extractText(result) {
+export function extractText(result) {
   if (!result) return '';
   if (typeof result === 'string') return result;
   // 常见: { parts: [{type:'text', text}] } 或 { message: {...}, parts: [...] }
