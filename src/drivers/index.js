@@ -9,12 +9,17 @@
 //   create({ cwd, model }) → session   建会话(复用上下文的基础)
 //   drive(session, text)  → reply      喂一轮,拿最终回复(string)
 //   history(session, n)    → messages   读该会话最近 n 条消息(供监工旁路用;默认实现返回 [])
+//   describeModel(session) → model      报告该会话**实际在用**的模型(供监工同模型校验)
 //   dispose(session)                释放会话
 //
 // session 是各家 SDK 的会话对象/thread,对 daemon 不透明。
 //
 // history(): 监工(supervisor)机制需要“读最近消息但不动会话”——见
 // docs/DECISION-supervisor-zero-trace-cache-hit.md。读历史是纯读,零留痕。
+//
+// describeModel(): 模型有两条来源——我们配的 vs 原会话自带的。见
+// docs/DECISION-model-signal.md。统一返回 {provider, id, source}，source ∈
+// pin | inherited | default。监工靠它保证“同渠道 + 同模型”才能命中 KV cache。
 
 /**
  * @typedef {Object} Driver
@@ -22,6 +27,7 @@
  * @property {({cwd?:string, model?:string}) => Promise<any>} create
  * @property {(session:any, text:string) => Promise<string>} drive
  * @property {(session:any, n?:number) => Promise<Array<any>>} [history]
+ * @property {(session:any) => ({provider?:string, id?:string, source?:string}|null)} [describeModel]
  * @property {(session:any) => Promise<void>} dispose
  */
 
@@ -51,6 +57,30 @@ export async function getDriver(name) {
 /** 列出可用驱动名。 */
 export function driverNames() {
   return Object.keys(REGISTRY);
+}
+
+/**
+ * 归一化模型标识:各家返回形状不一,统一成 {provider, id, source}。
+ * @param {{provider?:string, id?:string, model?:string, source?:string}} raw
+ * @returns {{provider:string, id:string, source:string}|null}
+ */
+export function normalizeModel(raw) {
+  if (!raw) return null;
+  const id = raw.id ?? raw.model ?? raw.modelId ?? '';
+  if (!id) return null;
+  return {
+    provider: raw.provider ?? '',
+    id: String(id),
+    source: raw.source ?? 'default',
+  };
+}
+
+/** 两个模型标识是否同一个（比较 provider+id，provider 空则只比 id）。 */
+export function sameModel(a, b) {
+  if (!a || !b) return false;
+  if (a.id !== b.id) return false;
+  if (a.provider && b.provider) return a.provider === b.provider;
+  return true;
 }
 
 /**

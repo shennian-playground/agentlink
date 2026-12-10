@@ -140,6 +140,7 @@ async function main() {
         session,
         channel,
         historySize: Number(process.env.SUPERVISOR_HISTORY_SIZE ?? 20),
+        strictModel: process.env.SUPERVISOR_STRICT_MODEL === '1',
       };
       if (process.env.SUPERVISOR_QUESTION) supOpts.question = process.env.SUPERVISOR_QUESTION;
       // watch 模式：历史来自被监工 daemon 的只读端点
@@ -156,6 +157,7 @@ async function main() {
       const supTargetName = (process.env.AGENTLINK_SUPERVISOR_TARGET_NAME || '').trim();
       stopSupervisor = sup.start(supEvery, async (result, err) => {
         if (err) { log('监工出错:', err.message || err); return; }
+        if (result.modelWarning) log('⚠️', result.modelWarning);
         log(`监工判读: ${String(result.text).slice(0, 200)}`);
         if (supTo) {
           try {

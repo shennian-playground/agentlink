@@ -6,7 +6,7 @@
 //
 // 启动命令:dsh SDK 不做 bundled-runtime 解析,必须显式给 launch。默认用全局 dsh 的 bin.js + sdk-minimal profile
 // (跟 Python 官方 SDK 的 `dsh --profile sdk-minimal` 同款),可用 DSH_LAUNCH_COMMAND / DSH_LAUNCH_ARGS 覆盖。
-import { extractLastAssistantText } from './index.js';
+import { extractLastAssistantText, normalizeModel } from './index.js';
 
 const DSH_BIN_JS =
   process.env.DSH_BIN_JS || '/usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js';
@@ -35,11 +35,15 @@ export default {
 
   async create({ cwd, model } = {}) {
     const { DeepSeekHarness } = await import('@deepseek-ai/dsh-sdk-client');
+    // 模型:显式 pin(model) > 环境变量 DSH_MODEL > SDK 内置默认(deepseek-official / deepseek-v4-flash)
+    const effectiveModel = model || process.env.DSH_MODEL || null;
     const harness = new DeepSeekHarness({
       launch: buildLaunch(),
       ...(cwd ? { cwd } : {}),
-      ...(model ? { model } : {}),
+      ...(effectiveModel ? { model: effectiveModel } : {}),
     });
+    harness.__modelSource = model ? 'pin' : (process.env.DSH_MODEL ? 'pin' : 'default');
+    harness.__requestedModel = effectiveModel;
     return harness;
   },
 
@@ -59,6 +63,22 @@ export default {
     // 完整历史可用低层 HarnessClient.subscribe / session 协议拿(后续可扩展)。
     const events = Array.isArray(harness?.__lastEvents) ? harness.__lastEvents : [];
     return n > 0 ? events.slice(-n) : events.slice();
+  },
+
+  async describeModel(harness) {
+    // dsh 没有"会话继承"语义:模型是 harness 级参数,给什么用什么。
+    // 实际在用的:从最近一次 run 的事件里读(若有 model 事件);否则返回我们请求的那个。
+    const events = Array.isArray(harness?.__lastEvents) ? harness.__lastEvents : [];
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i];
+      if (e && typeof e === 'object' && (e.model || e.modelId || e.payload?.model)) {
+        const id = e.model || e.modelId || e.payload?.model;
+        if (id) return normalizeModel({ provider: e.provider ?? 'deepseek-official', id, source: harness?.__modelSource ?? 'default' });
+      }
+    }
+    const req = harness?.__requestedModel;
+    if (req) return normalizeModel({ provider: process.env.DSH_PROVIDER ?? 'deepseek-official', id: req, source: harness?.__modelSource ?? 'default' });
+    return null;
   },
 
   async dispose(harness) {

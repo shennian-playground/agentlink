@@ -1,10 +1,55 @@
 // Pi 驱动 —— 用 Pi SDK(@earendil-works/pi-coding-agent)进程内驱动 Pi。
 // API 见 docs/EXPERIENCE-sdk-drive.md:createAgentSession → session.prompt → 取最后 assistant 文本 → dispose。
-import { extractLastAssistantText } from './index.js';
+//
+// 模型策略(docs/DECISION-model-signal.md):**沿用优先**。
+// Pi 的会话文件 ~/.pi/agent/sessions/**/<id>.jsonl 里记录了 model_change 事件(provider + modelId)，
+// 恢复旧会话时读它，把原模型带回去；只有显式 pin(model 参数)才覆盖。
+import { extractLastAssistantText, normalizeModel } from './index.js';
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
 
 const PI_SDK_PATH =
   process.env.PI_SDK_PATH ||
   '/usr/local/lib/node_modules/@agegr/pi-web/node_modules/@earendil-works/pi-coding-agent/dist/index.js';
+
+/**
+ * 读 Pi 会话文件里最后一次 model_change 事件 → {provider, modelId}。
+ * 这是"原会话自带的模型"的权威来源。
+ * @param {string|undefined} sessionFile
+ */
+async function readSessionModel(sessionFile) {
+  if (!sessionFile) return null;
+  let raw;
+  try { raw = await readFile(sessionFile, 'utf8'); } catch { return null; }
+  let found = null;
+  for (const line of raw.split('\n')) {
+    const s = line.trim();
+    if (!s) continue;
+    let d;
+    try { d = JSON.parse(s); } catch { continue; }
+    if (d.type === 'model_change' && d.modelId) {
+      found = { provider: d.provider ?? '', id: d.modelId };
+    }
+  }
+  return found;
+}
+
+/**
+ * 找该 cwd 下最近的 Pi 会话文件（用于恢复前的模型探测）。
+ * @param {string} cwd
+ */
+async function findRecentSessionFile(cwd) {
+  const root = join(homedir(), '.pi', 'agent', 'sessions');
+  const slug = cwd.replace(/[/\\]/g, '-').replace(/^-/, '--').replace(/^-/, '--');
+  // Pi 的目录名规则：把路径里的 / 换成 -
+  const dir = join(root, cwd.replace(/^\//, '').replace(/[/]/g, '-'));
+  let names = [];
+  try { names = await readdir(dir); } catch { /* 目录不存在 */ }
+  const files = names.filter((n) => n.endsWith('.jsonl')).sort();
+  if (!files.length) return undefined;
+  return join(dir, files[files.length - 1]);
+}
 
 /** @type {import('./index.js').Driver} */
 export default {
@@ -14,18 +59,40 @@ export default {
     const SDK = await import(PI_SDK_PATH);
     const { createAgentSession, ModelRuntime, resolveCliModel } = SDK;
     const workDir = cwd || process.cwd();
-    // 选模型：先建 ModelRuntime，再 resolveCliModel（传对象）。默认跟 settings；PI_PROVIDER/PI_MODEL/model 覆盖。
+
+    // 选模型（沿用优先）：
+    //   1. 显式 pin(model 参数 / PI_MODEL) —— 最高优先级
+    //   2. 原会话继承(读最近会话文件的 model_change) —— 长效对话要稳定
+    //   3. 全局默认(PI_PROVIDER + settings) —— 兜底
+    const pinned = model || process.env.PI_MODEL;
+    let effectiveModel = null;
+    let source = 'default';
+    if (pinned) {
+      effectiveModel = { id: pinned, provider: process.env.PI_PROVIDER ?? '' };
+      source = 'pin';
+    } else {
+      const recent = await findRecentSessionFile(workDir);
+      const inherited = await readSessionModel(recent);
+      if (inherited) {
+        effectiveModel = inherited;
+        source = 'inherited';
+      }
+    }
+
     const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
     const picked = resolveCliModel({
-      cliProvider: process.env.PI_PROVIDER,
-      cliModel: model || process.env.PI_MODEL,
+      cliProvider: effectiveModel?.provider || process.env.PI_PROVIDER,
+      cliModel: effectiveModel?.id,
       modelRuntime,
     });
     const m = picked.model; // undefined = 用 settings 默认
     // createAgentSession 返回包装对象 { session, ... }；真会话(AgentSession)在 .session。
     // continueSession:true = 接该 cwd 最近会话，上下文连续。
     const wrapper = await createAgentSession({ model: m, cwd: workDir, continueSession: true });
-    return wrapper.session ?? wrapper;
+    const session = wrapper.session ?? wrapper;
+    session.__modelSource = source;
+    session.__requestedModel = effectiveModel;
+    return session;
   },
 
   async drive(session, text) {
@@ -37,6 +104,18 @@ export default {
     // Pi 消息全在内存 session.messages 里,纯读,零留痕
     const msgs = Array.isArray(session?.messages) ? session.messages : [];
     return n > 0 ? msgs.slice(-n) : msgs.slice();
+  },
+
+  async describeModel(session) {
+    // 实际在用的模型：session.model / routedModel（SDK 直接暴露），source 记我们怎么选的
+    const live = session?.routedModel?.model ?? session?.model;
+    const liveNorm = live
+      ? normalizeModel({ provider: live.provider, id: live.id, source: session?.__modelSource ?? 'default' })
+      : null;
+    if (liveNorm) return liveNorm;
+    // 退路：会话文件里的 model_change
+    const inherited = await readSessionModel(session?.sessionFile);
+    return inherited ? normalizeModel({ ...inherited, source: session?.__modelSource ?? 'inherited' }) : null;
   },
 
   async dispose(session) {

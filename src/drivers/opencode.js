@@ -12,6 +12,7 @@
 // events.subscribe() 是 AsyncIterable,可用于流式;这里 drive 取 prompt 返回体的 assistant 文本。
 
 /** 从 OpenCode prompt 返回体里抠 assistant 文本(返回体结构:message/parts/事件)。 */
+import { normalizeModel } from './index.js';
 export function extractText(result) {
   if (!result) return '';
   if (typeof result === 'string') return result;
@@ -40,7 +41,12 @@ export default {
       location: { directory: cwd || process.cwd() },
       ...(model ? { model } : {}),
     });
-    return { opencode, sessionID: session.id };
+    return {
+      opencode,
+      sessionID: session.id,
+      __modelSource: model ? 'pin' : 'default',
+      __requestedModel: model ?? null,
+    };
   },
 
   async drive(handle, text) {
@@ -73,6 +79,26 @@ export default {
     } catch {
       return [];
     }
+  },
+
+  async describeModel(handle) {
+    // OpenCode 的会话自带 model（session.info.model = {id, providerID, variant}），
+    // 且官方语义：**会话已选模型优先于配置默认** —— 不传 model 时就是沿用它。
+    const { opencode, sessionID } = handle;
+    try {
+      const info = await opencode.sessions.get({ sessionID });
+      const m = info?.model;
+      if (m?.id) {
+        return normalizeModel({
+          provider: m.providerID ?? '',
+          id: m.id,
+          source: handle?.__modelSource === 'pin' ? 'pin' : 'inherited',
+        });
+      }
+    } catch { /* 退路：用请求的 model */ }
+    const req = handle?.__requestedModel;
+    if (req) return normalizeModel({ id: req, source: 'pin' });
+    return null;
   },
 
   async dispose(handle) {

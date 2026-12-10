@@ -5,12 +5,13 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { normalizeModel } from './index.js';
 
 /** 读 Codex 的磁盘 rollout transcript(~/.codex/sessions 下的 rollout-*.jsonl)最后 n 条消息。纯读,零留痕。 */
 async function readTranscript(threadId, n) {
   if (!threadId) return [];
   const root = join(homedir(), '.codex', 'sessions');
-  // 按日期分目录,递归找含 threadId 的 rollout 文件
+  // 按日期分目录，递归找含 threadId 的 rollout 文件
   const files = await (async () => {
     const out = [];
     async function walk(dir, depth) {
@@ -43,6 +44,44 @@ async function readTranscript(threadId, n) {
   return n > 0 ? msgs.slice(-n) : msgs;
 }
 
+/**
+ * 读 Codex 会话里实际在用的模型（turn_context payload 里的 model 字段）。
+ * 这是"原会话自带的模型"的权威来源。
+ * @param {string|undefined} threadId
+ */
+async function readSessionModel(threadId) {
+  if (!threadId) return null;
+  const root = join(homedir(), '.codex', 'sessions');
+  const files = await (async () => {
+    const out = [];
+    async function walk(dir, depth) {
+      if (depth > 4) return;
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const e of entries) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) await walk(p, depth + 1);
+        else if (e.name.endsWith('.jsonl')) out.push(p);
+      }
+    }
+    await walk(root, 0);
+    return out;
+  })();
+  const hit = files.find((f) => f.includes(threadId));
+  if (!hit) return [];
+  let raw;
+  try { raw = await readFile(hit, 'utf8'); } catch { return null; }
+  let found = null;
+  for (const line of raw.split('\n')) {
+    const s = line.trim();
+    if (!s) continue;
+    let d;
+    try { d = JSON.parse(s); } catch { continue; }
+    const p = d.payload || {};
+    if (d.type === 'turn_context' && p.model) found = { provider: 'openai', id: p.model };
+  }
+  return found;
+}
+
 /** @type {import('./index.js').Driver} */
 export default {
   name: 'codex',
@@ -52,8 +91,11 @@ export default {
     const codex = new Codex(model ? { model } : undefined);
     const thread = codex.startThread({
       ...(cwd ? { workingDirectory: cwd } : {}),
+      ...(model ? { model } : {}),
       skipGitRepoCheck: true, // 工作目录未必是 git repo,别因此拒跑
     });
+    thread.__modelSource = model ? 'pin' : 'default';
+    thread.__requestedModel = model ?? null;
     return thread;
   },
 
@@ -66,6 +108,17 @@ export default {
     // 磁盘 rollout transcript,纯读,零留痕
     const threadId = thread?.threadId ?? thread?.id ?? null;
     return readTranscript(threadId, n);
+  },
+
+  async describeModel(thread) {
+    // 实际在用的模型：thread 的 model；否则从 rollout 的 turn_context 读（沿用原会话）
+    const live = thread?.model ?? thread?.__requestedModel;
+    if (live) {
+      return normalizeModel({ provider: 'openai', id: live, source: thread?.__modelSource ?? 'default' });
+    }
+    const inherited = await readSessionModel(thread?.id ?? thread?.threadId ?? null);
+    if (inherited) return normalizeModel({ ...inherited, source: 'inherited' });
+    return null;
   },
 
   async dispose() {

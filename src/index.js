@@ -12,6 +12,7 @@ import { runWatch } from './watch.js';
 import { Client, loadClientConfig, formatMessage } from './client.js';
 import { REQUIRED_API, REQUIRED_SESSION_API, probeSdk, readSdkVersion, sdkPkgPath, resolveSdkPath, BINDING } from './sdk-contract.js';
 import { probeAllDrivers } from './driver-contracts.js';
+import { getDriver } from './drivers/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -221,7 +222,18 @@ async function main() {
     }
     console.log('');
 
-    // Pi 的版本绑定单独查（旧 sdk-contract 路径）
+    // 模型信号:各驱动的实际模型解析结果(沿用优先)
+    console.log('模型信号(沿用 > pin > 默认,见 DECISION-model-signal.md):');
+    for (const name of ['pi', 'claude', 'codex', 'dsh', 'opencode']) {
+      try {
+        const drv = await getDriver(name);
+        // 不实际建会话(太重),只打印该驱动的模型策略
+        console.log(`  ${name.padEnd(9)} 沿用原会话模型,显式 pin 才覆盖;描述方式: ${typeof drv.describeModel === 'function' ? '✅' : '—'}`);
+      } catch (e) {
+        console.log(`  ${name.padEnd(9)} ⚠️ ${e.message || e}`);
+      }
+    }
+    console.log('');
     const bound = pkg.agentlink?.sdk ?? { package: BINDING.sdkPackage, expected: BINDING.expectedVersion };
     const sdkPath = resolveSdkPath(process.env);
     if (sdkPath) {

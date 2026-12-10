@@ -13,6 +13,7 @@
 
 import { SupervisorChannel } from './supervisor-channel.js';
 import { localHistorySource, remoteHistorySource } from './history-source.js';
+import { sameModel } from './drivers/index.js';
 
 const DEFAULT_QUESTION =
   '你是监工。请根据上面的工作上下文判断:这个 agent 当前在做什么?进展如何?是否跑偏或卡住?给出简短结论。';
@@ -30,8 +31,9 @@ export class Supervisor {
    * @param {string} [opts.question] 监工问题
    * @param {(n:number) => Promise<Array<any>>} [opts.historyProvider] 自定义历史来源
    *        (跨进程监工用 remoteHistorySource 拉被监工 daemon 的只读 /history 端点)
+   * @param {string} [opts.modelWarn] 若设为 'strict'，模型不一致时 check() 会报错而非静默继续
    */
-  constructor({ driver, session, channel, historySize = 20, question = DEFAULT_QUESTION, historyProvider }) {
+  constructor({ driver, session, channel, historySize = 20, question = DEFAULT_QUESTION, historyProvider, strictModel }) {
     if (!channel) throw new Error('Supervisor 需要 channel(同渠道)');
     // 同进程监工需要 driver+session;跨进程监工用 historyProvider(远程只读端点),不需要本地会话。
     if (!historyProvider && (!driver || !session)) {
@@ -44,6 +46,7 @@ export class Supervisor {
     this.question = question;
     // 跨进程监工:只给 historyProvider,不需要被监工的 driver/session
     this.historyProvider = historyProvider ?? localHistorySource(driver, session);
+    this.strictModel = strictModel;
   }
 
   /**
@@ -52,6 +55,20 @@ export class Supervisor {
    * @returns {Promise<{text:string, usage:object|null, historySize:number, prefixLength:number}>}
    */
   async check(question = this.question) {
+    // 0. 同模型校验(缓存命中的前提:同渠道 + 同模型 + 同前缀)
+    if (this.driver && typeof this.driver.describeModel === 'function' && this.session) {
+      const actual = await this.driver.describeModel(this.session).catch(() => null);
+      if (actual && this.channel.model) {
+        const ok = sameModel(actual, { provider: '', id: this.channel.model });
+        if (!ok) {
+          const msg = `模型不一致: 被监工会话实际用 ${actual.provider ? actual.provider + '/' : ''}${actual.id}，监工渠道是 ${this.channel.model} —— 不同模型 = 不同 KV 空间，前缀重放会全部 miss，缓存白搭`;
+          if (this.strictModel) throw new Error(msg);
+          // 非严格模式: 继续,但把警告附到结果里
+          this.__modelWarning = msg;
+        }
+      }
+    }
+
     // 1. 纯读历史(零留痕)
     const history = await this.historyProvider(this.historySize);
 
@@ -63,6 +80,7 @@ export class Supervisor {
       usage: res.usage ?? null,
       historySize: Array.isArray(history) ? history.length : 0,
       prefixLength: Array.isArray(history) ? history.length : 0,
+      modelWarning: this.__modelWarning ?? null,
     };
   }
 
