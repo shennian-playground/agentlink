@@ -7,10 +7,17 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { normalizeModel } from './index.js';
 
+// Codex rollout 根目录:默认 ~/.codex/sessions;设 AGENTLINK_CODEX_HOME 隔离(测试用)。
+function codexSessionsRoot() {
+  return process.env.AGENTLINK_CODEX_HOME
+    ? join(process.env.AGENTLINK_CODEX_HOME, 'sessions')
+    : join(homedir(), '.codex', 'sessions');
+}
+
 /** 读 Codex 的磁盘 rollout transcript(~/.codex/sessions 下的 rollout-*.jsonl)最后 n 条消息。纯读,零留痕。 */
 async function readTranscript(threadId, n) {
   if (!threadId) return [];
-  const root = join(homedir(), '.codex', 'sessions');
+  const root = codexSessionsRoot();
   // 按日期分目录，递归找含 threadId 的 rollout 文件
   const files = await (async () => {
     const out = [];
@@ -51,7 +58,7 @@ async function readTranscript(threadId, n) {
  */
 async function readSessionModel(threadId) {
   if (!threadId) return null;
-  const root = join(homedir(), '.codex', 'sessions');
+  const root = codexSessionsRoot();
   const files = await (async () => {
     const out = [];
     async function walk(dir, depth) {
