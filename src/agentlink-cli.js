@@ -2,9 +2,47 @@
 // 同时支持 --http PORT:开一个只读 HTTP 端点,供 React 面板对接(和 relay 的 /api/* 同形状)。
 
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { getDriver } from './drivers/index.js';
 import { MemoryMailbox } from './memory-mailbox.js';
 import { makeRelaySync } from './relay-sync.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..');
+// 前端:优先用编译产物 panel/dist;没有就回退到 src/ui/index.html(单文件)
+const PANEL_DIST = path.join(root, 'panel', 'dist');
+const UI_DIR = fs.existsSync(PANEL_DIST) ? PANEL_DIST : path.join(here, 'ui');
+const CONTENT_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.png': 'image/png',
+  '.json': 'application/json; charset=utf-8',
+};
+
+function serveStatic(res, pathname) {
+  // 只伺服 UI_DIR 内的文件;路径穿越拒绝
+  let rel;
+  if (pathname === '/' || pathname === '/ui' || pathname === '/ui/') {
+    // SPA: / 与 /ui 都回 index.html
+    rel = '/index.html';
+  } else if (pathname.startsWith('/ui/')) {
+    rel = pathname.replace(/^\/ui\//, '/');
+  } else {
+    rel = pathname;
+  }
+  const file = path.normalize(path.join(UI_DIR, rel));
+  if (!file.startsWith(UI_DIR)) { res.writeHead(403); res.end('forbidden'); return true; }
+  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) return false;
+  res.writeHead(200, { 'content-type': CONTENT_TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
+  res.end(fs.readFileSync(file));
+  return true;
+}
 
 function parseAgents(spec) {
   const out = [];
@@ -158,6 +196,10 @@ export async function runAgentlink(opts) {
  * 只读 HTTP 端点:和 relay 的 /api/* 同形状,供 React 面板对接。
  * 不写信箱,只读。
  */
+/**
+ * 嵌入后端:一个 HTTP server,只读 API + 前端静态资源。一个端口,禁两个。
+ * 前端永远嵌入:浏览器开 http://host:PORT/ 就是面板;API 走 /api/*、/health。
+ */
 function createReadOnlyHttp(box, handles, port) {
   const history = []; // 记 /api/all 返回过的消息,供后续轮次查
   const server = http.createServer((req, res) => {
@@ -167,6 +209,12 @@ function createReadOnlyHttp(box, handles, port) {
       res.end(JSON.stringify(obj));
     };
 
+    // —— 静态资源优先(前端嵌入)——
+    if (req.method === 'GET') {
+      if (serveStatic(res, url.pathname)) return;
+    }
+
+    // —— 只读 API(和 relay 的 /api/* 同形状,供面板对接)——
     if (req.method === 'GET' && url.pathname === '/health') {
       return j({ ok: true, agents: handles.map((h) => h.name), unread: handles.reduce((s, h) => s + box.count(h.name), 0) });
     }

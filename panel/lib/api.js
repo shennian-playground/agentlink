@@ -9,18 +9,24 @@ import { createMock } from './mock'
 export function createApiClient({ mode = 'mock', baseUrl = '', token = '' } = {}) {
   if (mode === 'mock') return createMock()
 
-  const base = baseUrl.replace(/\/+$/, '')
-  // local 模式不带 token;live 模式带 Bearer
-  const headers = () => token ? { 'content-type': 'application/json', authorization: `Bearer ${token}` } : { 'content-type': 'application/json' }
+// local 模式:默认同源嵌入(留空 = 相对路径,浏览器开 http://host:PORT/ 就能直接拉)
+  // live 模式:必须填完整 URL
+  const base = (baseUrl || '').replace(/\/+$/, '')
+  // local 不填 baseUrl 时 base 为空字符串,fetch 走相对路径(同源)
+  const headers = () => (token && mode !== 'local')
+    ? { 'content-type': 'application/json', authorization: `Bearer ${token}` }
+    : { 'content-type': 'application/json' }
   const j = async (res) => {
     if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 80)}`)
     return res.json()
   }
+  // 拼接:base 为空 → 相对路径;否则 http://host:port/path
+  const p = (path) => `${base}${path}`
   return {
     mode: mode === 'local' ? 'local' : 'live',
-    async health() { return j(await fetch(`${base}/health`)) },
-    async names() { return j(await fetch(`${base}/api/names`, { headers: headers() })) },
-    async all({ limit = 500 } = {}) { return j(await fetch(`${base}/api/all?limit=${limit}`, { headers: headers() })) },
-    async thread(id) { return j(await fetch(`${base}/api/thread?id=${encodeURIComponent(id)}`, { headers: headers() })) },
+    async health() { return j(await fetch(p('/health'))) },
+    async names() { return j(await fetch(p('/api/names'), { headers: headers() })) },
+    async all({ limit = 500 } = {}) { return j(await fetch(p(`/api/all?limit=${limit}`), { headers: headers() })) },
+    async thread(id) { return j(await fetch(p(`/api/thread?id=${encodeURIComponent(id)}`), { headers: headers() })) },
   }
 }

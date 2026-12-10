@@ -14,7 +14,7 @@ import SettingsDrawer from './components/SettingsDrawer'
 
 const loadSettings = () => ({
   mode: localStorage.getItem('panel.mode') || 'mock',
-  baseUrl: localStorage.getItem('panel.baseUrl') || (localStorage.getItem('panel.lastMode') === 'local' ? 'http://127.0.0.1:49188' : 'http://127.0.0.1:7777'),
+  baseUrl: localStorage.getItem('panel.baseUrl') || (localStorage.getItem('panel.lastMode') === 'local' ? '' : 'http://127.0.0.1:7777'),
   token: localStorage.getItem('panel.token') || '',
 })
 
