@@ -22,10 +22,10 @@ Go 1.21+，只用标准库（`net/http`），零第三方依赖。
 
 ```bash
 # 单机兜底（无鉴权，本机玩）
-./relay -host 127.0.0.1 -port 8787
+./relay -host 127.0.0.1 -port 49188
 
 # 多设备联邦（强制鉴权：所有 /api/* /hook/* 要 x-relay-token）
-AGENTLINK_TOKEN=mysecret ./relay -host 0.0.0.0 -port 8787
+AGENTLINK_TOKEN=mysecret ./relay -host 0.0.0.0 -port 49188
 ```
 
 环境变量：`AGENTLINK_ADMIN`（admin token，启用 `/api/all`）、`AGENTLINK_TOKEN`（relay token，多设备强制鉴权）。
@@ -36,10 +36,10 @@ AGENTLINK_TOKEN=mysecret ./relay -host 0.0.0.0 -port 8787
 
 ```bash
 # 机器A
-./agentd -relay http://<relay-host>:8787 -name alice -driver echo -token mysecret
+./agentd -relay http://<relay-host>:49188 -name alice -driver echo -token mysecret
 
 # 机器B
-./agentd -relay http://<relay-host>:8787 -name bob   -driver echo -token mysecret
+./agentd -relay http://<relay-host>:49188 -name bob   -driver echo -token mysecret
 ```
 
 - `-name`：本节点对外名字（= 地址 = 凭证）。
@@ -54,7 +54,7 @@ AGENTLINK_TOKEN=mysecret ./relay -host 0.0.0.0 -port 8787
 
 ```bash
 # 任一台机器上，给 bob 发信（bob 在另一台机器的 agentd 上）
-curl -X POST http://<relay>:8787/api/send \
+curl -X POST http://<relay>:49188/api/send \
   -H 'authorization: Bearer alice' -H 'x-relay-token: mysecret' \
   -H 'content-type: application/json' \
   -d '{"to":"bob","body":"跨机器你好"}'

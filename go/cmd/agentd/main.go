@@ -18,7 +18,7 @@ import (
 )
 
 func main() {
-	relay := flag.String("relay", envOr("AGENTLINK_URL", "http://127.0.0.1:8787"), "中央 relay 地址")
+	relay := flag.String("relay", envOr("AGENTLINK_URL", "http://127.0.0.1:49188"), "中央 relay 地址")
 	name := flag.String("name", envOr("AGENTLINK_NAME", ""), "本节点名字（=地址=凭证）")
 	driverKind := flag.String("driver", envOr("AGENTLINK_DRIVER", "echo"), "本机驱动: echo | command")
 	driverCmd := flag.String("driver-cmd", os.Getenv("AGENTLINK_DRIVER_CMD"), "command 驱动的命令（stdin=信，stdout=回复）")

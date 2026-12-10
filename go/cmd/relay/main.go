@@ -16,7 +16,7 @@ import (
 
 func main() {
 	host := flag.String("host", "0.0.0.0", "监听地址（多设备联邦默认 0.0.0.0）")
-	port := flag.String("port", "8787", "监听端口")
+	port := flag.String("port", "49188", "监听端口")
 	admin := flag.String("admin", os.Getenv("AGENTLINK_ADMIN"), "admin token（启用 /api/all 等）")
 	relayToken := flag.String("token", os.Getenv("AGENTLINK_TOKEN"), "relay token（节点/联邦鉴权；多设备默认要求）")
 	flag.Parse()

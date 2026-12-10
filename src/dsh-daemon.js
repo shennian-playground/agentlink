@@ -17,7 +17,7 @@ const VERSION = '0.8.0';
 export function createDshDaemon(opts = {}) {
   const {
     name,
-    relayUrl = 'http://127.0.0.1:8787',
+    relayUrl = 'http://127.0.0.1:49188',
     dsh,          // 可选：createDshWake()（测试注入 mock；生产默认用真 wake-relay 自动发现）
     pollMs = 20_000,
     log = () => {},
