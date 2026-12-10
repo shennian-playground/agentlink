@@ -46,10 +46,13 @@ export async function createAgentSession({ model, cwd, continueSession } = {}) {
     model,
     cwd,
     continueSession,
+    messages: [],   // 新驱动用 extractLastAssistantText(session.messages) 取回复，所以维护这个数组
     async prompt(text) {
       calls.prompts.push(text);
       const reply = `MOCK_REPLY(${String(text).slice(0, 80)})`;
       calls.replies.push(reply);
+      session.messages.push({ role: 'user', content: text });
+      session.messages.push({ role: 'assistant', content: reply });
       const logPath = process.env.MOCK_SESSION_LOG;
       if (logPath) {
         const { appendFileSync } = await import('node:fs');
