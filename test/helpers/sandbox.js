@@ -1,35 +1,36 @@
-// test/helpers/sandbox.js — 测试沙箱组件:agent 相关开发必带,隔离真数据。
+// test/helpers/sandbox.js — 测试沙箱组件:agent 相关开发必带,隔离真数据 + 隔离副作用。
 //
 // 为什么必带:
-//   agent 驱动会读写各家会话盘(~/.pi ~/.claude ~/.codex)。测试绝不能碰真数据。
-//   本组件起一个 mkdtemp 沙箱,把所有会话盘路径指进沙箱,并预置可选的假会话
-//   文件(供 readSessionModel / history / 沿用测试用),after 时整目录删除。
+//   agent 会 (a) 读写各家会话盘(~/.pi ~/.claude ~/.codex),(b) 在 cwd 里真干活
+//   (写文件/跑命令)。测试绝不能污染开发机。本组件一次性目录,跑完即毁:
+//     - 会话盘路径指进沙箱(隔离 (a))
+//     - 提供 workDir(沙箱内工作区,agent 的 cwd 指这里,隔离 (b))
+//     - exec() 在 workDir 里跑命令并捕获 stdout/stderr(可断言 agent 的副作用)
 //
-// 零依赖:只用 Node 内置(fs/promises + os + path),符合项目 0-npm-dep 核心原则。
+// 零依赖:只用 Node 内置(fs/promises + os + path + child_process),符合 0-npm-dep。
+// 对标 agent 评测圈主流沙箱(E2B/Modal 是云;本地进程级 = 一次性 tmpdir + 捕获,
+// 见 docs/DECISION 与 sandcastle 的 test-isolated provider 同款做法)。
 //
 // 用法:
 //   import { TestSandbox, withSandbox } from './helpers/sandbox.js';
 //
-//   // 方式一:手动生命周期
-//   const sb = TestSandbox.create({ seedPi: true });
-//   try { ...测试... } finally { sb.dispose(); }
-//
-//   // 方式二:测试钩子(t.test 里用)
-//   test('xxx', async () => {
-//     await withSandbox({ seedPi: true }, async (sb) => {
-//       // sb 自动在测试结束后 dispose
+//   // 一行套住测试体(自动 dispose,即使断言失败也清理)
+//   test('agent 在沙箱里真干活', async () => {
+//     await withSandbox({ seedPi: true, preSeed: { 'notes.md': 'hello' } }, async (sb) => {
+//       // sb.envForCwd('/somewhere') → 该 cwd 应设的 env(会话盘隔离)
+//       // sb.exec('node -e "..."') → 在 sb.workDir 里跑命令
+//       // 跑完 sb.dispose() 自动删掉整个目录
 //     });
 //   });
 //
-// 环境变量(测试专用,值指进沙箱;dispose 时恢复):
-//   AGENTLINK_PI_HOME     → <沙箱>/pi
-//   AGENTLINK_CLAUDE_HOME → <沙箱>/claude
-//   AGENTLINK_CODEX_HOME  → <沙箱>/codex
-//   TEST_SANDBOX_ROOT     → <沙箱根>
+// 环境变量(dispose 时恢复):
+//   AGENTLINK_PI_HOME / AGENTLINK_CLAUDE_HOME / AGENTLINK_CODEX_HOME → 沙箱内
+//   TEST_SANDBOX_ROOT → 沙箱根
 
 import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFile } from 'node:child_process';
 
 function prevEnv() {
   return {
@@ -53,37 +54,49 @@ function restoreEnv(prev) {
 }
 
 /**
- * 起一个隔离沙箱,把三家的会话盘路径指进去。
  * @param {Object} [opts]
- * @param {boolean} [opts.seedPi] 预置 Pi 会话文件(含 model_change 事件)
- * @param {boolean} [opts.seedClaude] 预置 Claude transcript(assistant 消息带 model)
- * @param {boolean} [opts.seedCodex] 预置 Codex rollout(turn_context 带 model)
- * @param {{piModel?:string, piProvider?:string, claudeModel?:string, codexModel?:string}} [opts.models] 假模型名
+ * @param {boolean} [opts.seedPi]
+ * @param {boolean} [opts.seedClaude]
+ * @param {boolean} [opts.seedCodex]
+ * @param {string} [opts.piModel] [string] [opts.piProvider]
+ * @param {string} [opts.claudeModel] [string] [opts.codexModel]
+ * @param {Record<string,string>} [opts.preSeed] 预置进 workDir 的文件 { 相对路径: 内容 }
  */
 export class TestSandbox {
   static async create(opts = {}) {
     const root = await mkdtemp(join(tmpdir(), 'agentlink-sbx-'));
     const prev = prevEnv();
 
+    const workDir = join(root, 'work');
+    await mkdir(workDir, { recursive: true });
+
     process.env.AGENTLINK_PI_HOME = join(root, 'pi');
     process.env.AGENTLINK_CLAUDE_HOME = join(root, 'claude');
     process.env.AGENTLINK_CODEX_HOME = join(root, 'codex');
     process.env.TEST_SANDBOX_ROOT = root;
 
-    const sb = new TestSandbox(root, prev);
+    const sb = new TestSandbox(root, prev, workDir);
+    if (opts.preSeed) {
+      for (const [rel, content] of Object.entries(opts.preSeed)) {
+        const p = join(workDir, rel);
+        await mkdir(join(p, '..'), { recursive: true });
+        await writeFile(p, content);
+      }
+    }
     if (opts.seedPi) await sb.seedPi(opts.piModel || 'fake-pi-model', opts.piProvider || 'fake-provider');
     if (opts.seedClaude) await sb.seedClaude(opts.claudeModel || 'fake-claude-model');
     if (opts.seedCodex) await sb.seedCodex(opts.codexModel || 'fake-codex-model');
     return sb;
   }
 
-  constructor(root, prev) {
+  constructor(root, prev, workDir) {
     this.root = root;
     this.prev = prev;
+    this.workDir = workDir;
     this.disposed = false;
   }
 
-  /** 预置一个 Pi 会话文件:首行 type=session + 一条 model_change 事件。 */
+  // ---- 预置假会话文件 ----
   async seedPi(modelId = 'fake-pi-model', provider = 'fake-provider') {
     const dir = join(this.root, 'pi', 'agent', 'sessions', '--tmp--');
     await mkdir(dir, { recursive: true });
@@ -96,7 +109,6 @@ export class TestSandbox {
     return id;
   }
 
-  /** 预置一个 Claude transcript:一条 assistant 消息带 message.model。 */
   async seedClaude(model = 'fake-claude-model', slug = '-tmp') {
     const dir = join(this.root, 'claude', 'projects', slug);
     await mkdir(dir, { recursive: true });
@@ -108,7 +120,6 @@ export class TestSandbox {
     return id;
   }
 
-  /** 预置一个 Codex rollout:turn_context payload 带 model。 */
   async seedCodex(model = 'fake-codex-model') {
     const dir = join(this.root, 'codex', 'sessions');
     await mkdir(dir, { recursive: true });
@@ -125,7 +136,46 @@ export class TestSandbox {
   get claudeProjectsRoot() { return join(this.root, 'claude', 'projects'); }
   get codexSessionsRoot() { return join(this.root, 'codex', 'sessions'); }
 
-  /** 销毁沙箱:恢复 env + 删目录。幂等。 */
+  /** agent 的 cwd 应设成这里(沙箱内工作区,副作用全落这里)。 */
+  get cwd() { return this.workDir; }
+
+  /**
+   * 在沙箱工作区里跑一条命令,捕获 stdout/stderr/exitCode。
+   * 用于断言 agent(或测试自身)的副作用。超时强杀。
+   * @param {string} cmd
+   * @param {string[]} [args]
+   * @param {number} [timeoutMs=8000]
+   * @returns {Promise<{stdout:string, stderr:string, exitCode:number}>}
+   */
+  exec(cmd, args = [], timeoutMs = 8000) {
+    return new Promise((resolve, reject) => {
+      execFile(cmd, args, { cwd: this.workDir, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+        if (err && err.killed) return reject(new Error(`exec 超时被杀: ${cmd} ${args.join(' ')}`));
+        resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), exitCode: err ? (typeof err.code === 'number' ? err.code : 1) : 0 });
+      });
+    });
+  }
+
+  /** 读沙箱工作区里某个文件(agent 写出来的副作用)。不存在返回 null。 */
+  async readWork(rel) {
+    const { readFile } = await import('node:fs/promises');
+    try {
+      return await readFile(join(this.workDir, rel), 'utf8');
+    } catch {
+      return null;
+    }
+  }
+
+  /** 列出沙箱工作区顶层条目(断言 agent 写了哪些文件)。 */
+  async listWork() {
+    const { readdir } = await import('node:fs/promises');
+    try {
+      return await readdir(this.workDir);
+    } catch {
+      return [];
+    }
+  }
+
   async dispose() {
     if (this.disposed) return;
     this.disposed = true;
@@ -134,12 +184,7 @@ export class TestSandbox {
   }
 }
 
-/**
- * 便捷 API:起沙箱 → 跑 fn(sb) → 保证 dispose(即使 fn 抛错)。
- * 适合 t.test 里一行套住整个测试体。
- * @param {Object} [opts] 同 TestSandbox.create
- * @param {(sb:TestSandbox) => Promise<void> | void} fn
- */
+/** 便捷 API:起沙箱 → 跑 fn(sb) → 保证 dispose。 */
 export async function withSandbox(opts, fn) {
   const sb = await TestSandbox.create(opts);
   try {
