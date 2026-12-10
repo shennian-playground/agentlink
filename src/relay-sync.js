@@ -8,31 +8,35 @@ import { Client } from './client.js';
 import { MemoryMailbox } from './memory-mailbox.js';
 
 export function makeRelaySync({ url, names, pollMs = 3000 }) {
-  const client = new Client({ url, name: names[0] });
-  for (const n of names.slice(1)) {
-    client.register(n).catch(() => {});
-  }
   const local = new MemoryMailbox();
 
-  // 把本地信箱的信推到 relay
+  // —— 本地信箱推出去:把本机各名字**发出的**信,用该名字身份推到 relay ——
   async function pushOutbound() {
     for (const n of names) {
-      const { messages } = local.drain(n);
-      for (const m of messages) {
-        if (m.from === n) {
-          await client.send({ from: n, to: m.to ? [m.to] : [], body: m.body, thread: m.thread }).catch(() => {});
+      const outbox = local.sentBy(n); // 该名字发出的信(不清空,查全部)
+      if (!outbox.length) continue;
+      const me = new Client({ url: url.replace(/\/+$/, ''), name: n });
+      await me.register(n).catch(() => {});
+      for (const m of outbox) {
+        const to = Array.isArray(m.to) ? m.to : (m.to ? [m.to] : []);
+        if (to.length) {
+          await me.send({ to, body: m.body, thread: m.thread }).catch((e) => {
+            console.error(`[relay-sync] 推 ${n} 的信给 ${to.join(',')} 失败:`, e.message || e);
+          });
         }
       }
     }
   }
 
-  // 从 relay 拉信塞进本地信箱
+  // 从 relay 拉信塞进本地信箱(每个名字各自的 inbox)
   async function pullInbound() {
     for (const n of names) {
-      const r = await client.next({ wait: 0, limit: 50, name: n }).catch(() => null);
+      const me = new Client({ url: url.replace(/\/+$/, ''), name: n });
+      const r = await me.inbox({ limit: 50 }).catch(() => null);
       if (r && Array.isArray(r.messages) && r.messages.length) {
         for (const m of r.messages) {
           local.send({ from: m.from, to: n, body: m.body, thread: m.thread });
+          await me.ack([m.id]).catch(() => {});
         }
       }
     }
@@ -61,5 +65,5 @@ export function makeRelaySync({ url, names, pollMs = 3000 }) {
     if (timer) clearTimeout(timer);
   }
 
-  return { local, tick, start, stop, client };
+  return { local, tick, start, stop };
 }

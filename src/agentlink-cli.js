@@ -26,7 +26,12 @@ const CONTENT_TYPES = {
 };
 
 function serveStatic(res, pathname) {
-  // 只伺服 UI_DIR 内的文件;路径穿越拒绝
+  return serveStaticFrom(res, pathname, UI_DIR);
+}
+
+// 可注入 uiRoot 的静态伺服(测试用)
+function serveStaticFrom(res, pathname, uiRoot) {
+  // 只伺服 uiRoot 内的文件;路径穿越拒绝
   let rel;
   if (pathname === '/' || pathname === '/ui' || pathname === '/ui/') {
     // SPA: / 与 /ui 都回 index.html
@@ -36,8 +41,8 @@ function serveStatic(res, pathname) {
   } else {
     rel = pathname;
   }
-  const file = path.normalize(path.join(UI_DIR, rel));
-  if (!file.startsWith(UI_DIR)) { res.writeHead(403); res.end('forbidden'); return true; }
+  const file = path.normalize(path.join(uiRoot, rel));
+  if (!file.startsWith(uiRoot)) { res.writeHead(403); res.end('forbidden'); return true; }
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) return false;
   res.writeHead(200, { 'content-type': CONTENT_TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
   res.end(fs.readFileSync(file));
@@ -200,7 +205,14 @@ export async function runAgentlink(opts) {
  * 嵌入后端:一个 HTTP server,只读 API + 前端静态资源。一个端口,禁两个。
  * 前端永远嵌入:浏览器开 http://host:PORT/ 就是面板;API 走 /api/*、/health。
  */
-function createReadOnlyHttp(box, handles, port) {
+/**
+ * 嵌入后端:一个 HTTP server,只读 API + 前端静态资源。一个端口,禁两个。
+ * 前端永远嵌入:浏览器开 http://host:PORT/ 就是面板;API 走 /api/*、/health。
+ * @export 导出供测试(用假 dist 验证伺服逻辑)
+ */
+export async function createReadOnlyHttp(box, handles, port, uiDir) {
+  // uiDir 可注入(测试用假 dist);默认走 PANEL_DIST(真编译产物)
+  const uiRoot = uiDir || UI_DIR;
   const history = []; // 记 /api/all 返回过的消息,供后续轮次查
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, `http://127.0.0.1:${port}`);
@@ -209,9 +221,9 @@ function createReadOnlyHttp(box, handles, port) {
       res.end(JSON.stringify(obj));
     };
 
-    // —— 静态资源优先(前端嵌入)——
+    // —— 静态资源优先(前端嵌入)—— 用注入的 uiRoot
     if (req.method === 'GET') {
-      if (serveStatic(res, url.pathname)) return;
+      if (serveStaticFrom(res, url.pathname, uiRoot)) return;
     }
 
     // —— 只读 API(和 relay 的 /api/* 同形状,供面板对接)——

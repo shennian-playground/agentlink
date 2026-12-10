@@ -10,11 +10,17 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 
+// Claude transcript 根目录:默认 ~/.claude/projects;设 AGENTLINK_CLAUDE_HOME 隔离(测试用)。
+function claudeProjectsRoot() {
+  return process.env.AGENTLINK_CLAUDE_HOME
+    ? join(process.env.AGENTLINK_CLAUDE_HOME, 'projects')
+    : join(homedir(), '.claude', 'projects');
+}
+
 /** 读 Claude 的磁盘 transcript(JSONL)最后 n 条 user/assistant 消息。纯读,零留痕。 */
 async function readTranscript(sessionId, n) {
   if (!sessionId) return [];
-  // Claude transcript 落在 ~/.claude/projects/<slug>/<sessionId>.jsonl
-  const root = join(homedir(), '.claude', 'projects');
+  const root = claudeProjectsRoot();
   const dirs = await readdir(root, { withFileTypes: true }).catch(() => []);
   for (const dir of dirs) {
     if (!dir.isDirectory()) continue;
@@ -44,7 +50,7 @@ async function readTranscript(sessionId, n) {
  */
 async function readSessionModel(sessionId) {
   if (!sessionId) return null;
-  const root = join(homedir(), '.claude', 'projects');
+  const root = claudeProjectsRoot();
   const dirs = await readdir(root, { withFileTypes: true }).catch(() => []);
   for (const dir of dirs) {
     if (!dir.isDirectory()) continue;

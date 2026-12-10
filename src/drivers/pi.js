@@ -9,6 +9,13 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 
+// Pi 会话根目录:默认 ~/.pi/agent/sessions;设 AGENTLINK_PI_HOME 隔离到临时目录(测试用)。
+function piSessionsRoot() {
+  return process.env.AGENTLINK_PI_HOME
+    ? join(process.env.AGENTLINK_PI_HOME, 'agent', 'sessions')
+    : join(homedir(), '.pi', 'agent', 'sessions');
+}
+
 const PI_SDK_PATH =
   process.env.PI_SDK_PATH ||
   '/usr/local/lib/node_modules/@agegr/pi-web/node_modules/@earendil-works/pi-coding-agent/dist/index.js';
@@ -40,9 +47,7 @@ async function readSessionModel(sessionFile) {
  * @param {string} cwd
  */
 async function findRecentSessionFile(cwd) {
-  const root = join(homedir(), '.pi', 'agent', 'sessions');
-  const slug = cwd.replace(/[/\\]/g, '-').replace(/^-/, '--').replace(/^-/, '--');
-  // Pi 的目录名规则：把路径里的 / 换成 -
+  const root = piSessionsRoot();
   const dir = join(root, cwd.replace(/^\//, '').replace(/[/]/g, '-'));
   let names = [];
   try { names = await readdir(dir); } catch { /* 目录不存在 */ }
