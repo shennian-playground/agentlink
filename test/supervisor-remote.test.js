@@ -163,6 +163,52 @@ describe('跨进程监工(远程只读历史 + 同渠道旁路)', () => {
     await assert.rejects(() => src(5), /读远程历史失败/);
   });
 
+  test('远程历史是活的:被监工 agent 收到新指令后,监管者能拉到新消息', async () => {
+    const histPort = 18897;
+    const target = spawn(process.execPath, [DAEMON], {
+      env: {
+        ...process.env,
+        AGENTLINK_URL: base,
+        NAME: 'supervised3',
+        PI_SDK_PATH: MOCK_SDK,
+        PI_CWD: dir,
+        AGENTLINK_WAIT: '2',
+        MOCK_SESSION_LOG: join(dir, 'session-log3.jsonl'),
+        AGENTLINK_HISTORY_PORT: String(histPort),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    daemons.push(target);
+    let targetLog = '';
+    target.stderr.on('data', (d) => { targetLog += String(d); });
+
+    let ready = false;
+    for (let i = 0; i < 60; i++) {
+      const lk = await get('/api/lookup?name=supervised3');
+      if (lk.json.registered) {
+        const probe = await fetch(`http://127.0.0.1:${histPort}/history?n=20`).catch(() => null);
+        if (probe && probe.ok) { ready = true; break; }
+      }
+      await sleep(200);
+    }
+    assert.ok(ready, `被监工 daemon 应就绪。日志:\n${targetLog.slice(-500)}`);
+
+    const src = remoteHistorySource(`http://127.0.0.1:${histPort}`);
+    const before = await src(20);
+    assert.equal(before.length, 0, '初始应无历史');
+
+    // 给被监工 agent 发一条指令
+    await post('/api/register', { name: 'boss2' });
+    await post('/api/send', { to: 'supervised3', body: '新的活儿' }, 'boss2');
+    await waitForReply('boss2');
+
+    // 监管者再拉一次,应看到新消息(历史是活的,不是快照)
+    const after = await src(20);
+    assert.ok(after.length > 0, '监管者应拉到被监工的新消息');
+    const texts = after.map((m) => JSON.stringify(m)).join('\n');
+    assert.match(texts, /新的活儿/, '应包含刚发的指令');
+  });
+
   test('监管者 daemon: watch 模式远程读历史 → 判读 → drive 自己的会话(被监工零改动)', async () => {
     providerHits = [];
 
