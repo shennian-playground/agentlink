@@ -1,4 +1,6 @@
-# 终局架构:纯 Node 单进程 SDK 直驱四家 agent
+# 终局架构:纯 Node 单进程 SDK 直驱五家 agent
+
+> ⚠️ **已被 [`DECISION-official-sdk-integration.md`](./DECISION-official-sdk-integration.md) 更新取代**（2026-12-10）:官方 SDK 是唯一稳定集成路径;五家(pi/claude/codex/dsh/opencode)全进主线。本文保留为推导过程记录。
 
 > 2026-12-09。本文推翻之前所有绕路方案(Go agentd、JS 子进程桥、裸 CLI 注入),给出最终正解。
 > **一句话:四个 agent 全有官方 SDK,一个纯 Node 进程 `import` 直驱,零桥接、零子进程、零 Go。**

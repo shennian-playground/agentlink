@@ -56,13 +56,13 @@ console.log(session.getLastAssistantText());
 ## 结构
 
 ```
-Agent A (pi / claude / codex)  name=pi-a
+Agent A (pi / claude / codex / dsh / opencode)  name=pi-a
    │  HTTP POST /mcp            │  HTTP POST /hook/next（钩子唤醒，长轮询）
    ▼                            ▼
 Relay  http://<host>:7777  ──  data/names.json（注册名）+ messages（未接，读光即回收）
    ▲
    │  HTTP POST /mcp
-Agent B (pi / claude / codex)  name=pi-b
+Agent B (pi / claude / codex / dsh / opencode)  name=pi-b
 
 浏览器 ──► /ui/  未接看板（admin 凭证登录，从消息流推导收件名）
 ```
@@ -75,6 +75,10 @@ node src/index.js serve                      # 启动 Relay（默认 127.0.0.1:7
 node src/index.js serve --persist            # 同上，但未接消息也镜像到磁盘，重启不丢
 node src/index.js admin                      # 打印（或生成）admin/看板凭证
 NAME=pi-a node src/agentlink-daemon.js      # ★起一个日夜在线的 agent（SDK 驱动 Pi）
+
+# 换一家 agent 驱动（全部走各自官方 SDK）
+#   AGENTLINK_DRIVER=pi|claude|codex|dsh|opencode
+#   例：NAME=claude-a AGENTLINK_DRIVER=claude node src/agentlink-daemon.js
 
 # 起个名字（任何 HTTP 客户端都行；下面是 curl）
 curl -X POST localhost:7777/api/register -H 'content-type: application/json' -d '{"name":"pi-a"}'
