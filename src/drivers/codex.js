@@ -2,7 +2,7 @@
 // API:new Codex() → startThread({ workingDirectory }) → thread.run(text) → result.finalResponse。
 // session 复用:同一个 thread 实例连续 run() 即续上下文;跨进程可用 resumeThread(threadId)。
 // 注意:@openai/codex-sdk 需先 npm install(本机当前未装);未装时 lazy import 抛清晰错误。
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { normalizeModel } from './index.js';
@@ -93,13 +93,43 @@ async function readSessionModel(threadId) {
 export default {
   name: 'codex',
 
-  async create({ cwd, model } = {}) {
+  async create({ cwd, model, baseUrl, apiKey, provider, env } = {}) {
     const { Codex } = await import('@openai/codex-sdk');
-    const codex = new Codex(model ? { model } : undefined);
+    // 假供应商/自定义 endpoint：
+    //   传 provider(自定义 provider 名)+ baseUrl 时，往 CODEX_HOME/config.toml 写 [model_providers.<provider>]，
+    //   让 codex CLI 真正走这个 base_url（--config openai_base_url 只能覆盖 openai provider，对自定义 provider 无效）。
+    //   只传 baseUrl（不传 provider）则退回 openai provider 的 --config 覆盖。
+    let codex;
+    if (provider && baseUrl) {
+      const codexHome = env?.CODEX_HOME || process.env.CODEX_HOME;
+      if (codexHome) {
+        await mkdir(codexHome, { recursive: true });
+        const codexCfg = join(codexHome, 'config.toml');
+        await writeFile(codexCfg, [
+          `model_provider = "${provider}"`,
+          ...(model ? [`model = "${model}"`] : []),
+          `[model_providers.${provider}]`,
+          `name = "${provider}"`,
+          `base_url = "${baseUrl}"`,
+          `wire_api = "responses"`,
+          `requires_openai_auth = false`,
+          ...(apiKey ? [`experimental_bearer_token = "${apiKey}"`] : []),
+        ].join('\n') + '\n', 'utf8');
+        // CODEX_HOME 是 codex CLI 认的 home 重定向,写死进 spawn env
+        env = { ...(env || {}), CODEX_HOME: codexHome };
+      }
+      codex = new Codex({ ...(model ? { model } : {}), env: { ...(env || {}) } } || undefined);
+    } else {
+      codex = new Codex({
+        ...(model ? { model } : {}),
+        ...(baseUrl ? { config: { openai_base_url: baseUrl } } : {}),
+        ...(env ? { env: { ...env } } : {}),
+      } || undefined);
+    }
     const thread = codex.startThread({
       ...(cwd ? { workingDirectory: cwd } : {}),
       ...(model ? { model } : {}),
-      skipGitRepoCheck: true, // 工作目录未必是 git repo,别因此拒跑
+      skipGitRepoCheck: true, // 工作目录未必是 git repo，别因此拒跑
     });
     thread.__modelSource = model ? 'pin' : 'default';
     thread.__requestedModel = model ?? null;

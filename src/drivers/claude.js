@@ -74,15 +74,24 @@ async function readSessionModel(sessionId) {
 /**
  * @type {import('./index.js').Driver}
  * session = { cwd, model, sessionId } —— sessionId 首轮从 init 消息拿，后续 resume 它。
+ *
+ * 沙箱化(测试用):
+ *   cfg.settingSources —— 透传给 SDK(如 []:完全不加载用户/项目 settings,
+ *                        避免 ~/.claude/settings.json 的 env 块覆盖 ANTHROPIC_BASE_URL)
+ *   cfg.claudeConfigDir —— 设置 CLAUDE_CONFIG_DIR(CLI 的配置目录,默认读 ~/.claude)
+ *   cfg.env             —— 额外 env 透传给 CLI 子进程(合并在 process.env 之上)
  */
 export default {
   name: 'claude',
 
-  async create({ cwd, model } = {}) {
+  async create({ cwd, model, settingSources, claudeConfigDir, env } = {}) {
     return {
       cwd: cwd || process.cwd(),
       model: model || undefined,
       sessionId: null,
+      settingSources,
+      claudeConfigDir,
+      extraEnv: env,
       __modelSource: model ? 'pin' : 'default',
     };
   },
@@ -93,6 +102,14 @@ export default {
       cwd: session.cwd,
       ...(session.model ? { model: session.model } : {}),
       ...(session.sessionId ? { resume: session.sessionId } : {}),
+      ...(session.settingSources !== undefined ? { settingSources: session.settingSources } : {}),
+      ...(session.extraEnv || session.claudeConfigDir
+        ? { env: {
+            ...process.env,
+            ...(session.claudeConfigDir ? { CLAUDE_CONFIG_DIR: session.claudeConfigDir } : {}),
+            ...(session.extraEnv ?? {}),
+          } }
+        : {}),
     };
     let resultText = '';
     const messages = [];

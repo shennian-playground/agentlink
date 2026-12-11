@@ -169,3 +169,43 @@ SDK 这么爽，MCP 还有用吗？
 ## 8. 一句话
 
 > **驱动一个 Pi agent，最优雅的方式是 SDK：建 session → prompt → 拿回复。四步，纯 JS，零部署，上下文连续。relay/MCP/钩子那一整套，只在"要让别家 agent 当工具用"时才需要。**
+
+---
+
+## 补遗(2026-12-11):五家 Agent 打假供应商的坑(test/fake-drive.test.js)
+
+目标:全五家 driver 真 `create()+drive()`,模型请求全部打到本地假供应商
+(`test/helpers/fake-provider.mjs`,OpenAI/Anthropic/Codex 三协议,零真 token)。
+每个家的注入点/暗坑不同:
+
+### pi
+- `auth.json` 必须是 `{ <provider>: { "type": "api_key", "key": "..." } }`(不是裸 `{apiKey}`,也不是 models.json 里写 key)。
+- `models.json` 必须有 `models` 数组(id 必须在里面)+ `baseUrl` + `api:"openai-completions"`;provider 级别写 apiKey 不生效,key 走 auth.json。
+- `PI_CODING_AGENT_DIR` 指向 **agentDir**(即 `<root>/agent`,models.json/auth.json 在里面),不是它的父目录。
+- pi 用 **SSE 流式**打 OpenAI completions,假服务器必须支持 `stream:true` 的 SSE 分块,否则回复为空、`stopReason:"error"`。
+
+### claude(最坑)
+- **`~/.claude/settings.json` 的 `env` 块优先级高于 shell env**。本机该文件里写死了
+  `ANTHROPIC_BASE_URL=http://192.168.31.213:3000` → CLI 一律打真代理,fake-key 拿 401。
+  表现:hits 计数为 0,日志全是 `api_retry ... 401 authentication_failed`。
+- 解法:`query()` 传 `settingSources: []`(SDK → `--setting-sources ""`,完全不加载 user/project settings)
+  + 沙箱 `CLAUDE_CONFIG_DIR` + 显式 `env`。
+- MCP 进程内驱动走的是 agent-sdk(`@anthropic-ai/claude-agent-sdk`),CLI 二进制随包(`claude-agent-sdk-linux-x64/claude`)。
+
+### opencode
+- 不读 `OPENAI_BASE_URL`。自定义 provider 必须写进 **cwd 下的 `opencode.json`**:
+  `{"provider":{"fake":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":...,"apiKey":...},"models":{"fake-model":{}}}}}`。
+- `sessions.create({ model })` 的 model 是 **`Model.Ref = { id, providerID }`**,裸字符串直接报 `Expected Model.Ref | null`。
+- `sessions.prompt()` 是**异步入队(steer)**,返回的是 user inbox 消息,不是 assistant 回复!
+  正确取法:`await opencode.experimental.session.wait({sessionID})` 等空闲,再 `opencode.message.list({sessionID})` 取最后一条 `type==='assistant'` 的 `content[].text`。
+
+### codex
+- 走 `CODEX_HOME/config.toml` 的 `[model_providers.<name>]` + `base_url`;codex-sdk 默认打 `/responses` 且要 SSE。
+
+### dsh
+- `DEEPSEEK_BASE_URL`(Anthropic 兼容 `/v1/messages`)+ `DSH_HOME` 隔离会话根;DeepSeek 走 **流式**,假服务器必须回 `message_start..message_stop` 完整 SSE 序列,缺 `message_stop` 会挂。
+
+### 通用
+- 每个 `drive()` 都包 30s `withTimeout`,防 agent 子进程挂死整个测试套件。
+- `node --test` 默认会把 `test/` 下所有 .mjs 当测试跑 → `package.json` 里显式 `test/*.test.js`。
+- 假供应商 `/v1/chat/completions` 与 `/v1/messages` 都要同时支持流式与非流式。

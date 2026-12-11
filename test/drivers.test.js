@@ -3,14 +3,14 @@
 // 覆盖:
 //   1. 注册表:五家驱动全注册;未知驱动报清晰错误
 //   2. extractLastAssistantText:各家消息结构 → 统一文本
-//   3. OpenCode 的 extractText:prompt 返回体各种形态 → 文本
+//   3. OpenCode 的 extractText/extractLastAssistantText:assistant message → 文本
 //   4. 驱动契约:每个驱动都有 create/drive/dispose 三方法
 //
 // 全部纯逻辑,不 import 真实 SDK、不启动任何 agent。
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { getDriver, driverNames, extractLastAssistantText } from '../src/drivers/index.js';
-import { extractText } from '../src/drivers/opencode.js';
+import { extractText, extractLastAssistantText as extractOpencodeLast } from '../src/drivers/opencode.js';
 
 describe('驱动注册表', () => {
   test('五家驱动全注册', () => {
@@ -81,37 +81,32 @@ describe('extractLastAssistantText(各家消息结构 → 文本)', () => {
   });
 });
 
-describe('OpenCode extractText(prompt 返回体 → 文本)', () => {
-  test('parts 数组(OpenCode 消息结构)', () => {
+describe('OpenCode extractText(assistant message → 文本)', () => {
+  test('content 里的 text part 被拼接', () => {
     assert.equal(
-      extractText({ parts: [{ type: 'text', text: 'answer' }] }),
-      'answer',
+      extractText({ type: 'assistant', content: [{ type: 'text', text: 'hello' }, { type: 'tool', id: 'x' }, { type: 'text', text: 'world' }] }),
+      'hello\nworld',
     );
   });
 
-  test('message.parts 嵌套', () => {
-    assert.equal(
-      extractText({ message: { parts: [{ type: 'text', text: 'nested' }] } }),
-      'nested',
-    );
-  });
-
-  test('纯字符串', () => {
-    assert.equal(extractText('plain'), 'plain');
-  });
-
-  test('text 字段', () => {
-    assert.equal(extractText({ text: 'field' }), 'field');
-  });
-
-  test('finalResponse 字段', () => {
-    assert.equal(extractText({ finalResponse: 'final' }), 'final');
-  });
-
-  test('认不出结构时返回空串(不抛)', () => {
+  test('无 text 时返回空串(不抛)', () => {
     assert.equal(extractText(null), '');
     assert.equal(extractText({}), '');
-    assert.equal(extractText({ parts: [{ type: 'tool', id: 'x' }] }), '');
+    assert.equal(extractText({ type: 'assistant', content: [{ type: 'tool', id: 'x' }] }), '');
+  });
+
+  test('extractLastAssistantText 取 message.list 的最后一条 assistant', () => {
+    const resp = {
+      data: [
+        { type: 'user', payload: { text: 'q' } },
+        { type: 'assistant', content: [{ type: 'text', text: 'first' }] },
+        { type: 'user', payload: { text: 'q2' } },
+        { type: 'assistant', content: [{ type: 'text', text: 'second' }] },
+      ],
+    };
+    assert.equal(extractOpencodeLast(resp), 'second');
+    assert.equal(extractOpencodeLast({ data: [] }), '');
+    assert.equal(extractOpencodeLast(null), '');
   });
 });
 
@@ -148,20 +143,19 @@ describe('Driver.history(监工旁路:读最近消息,零留痕)', () => {
     assert.deepEqual(await codex.history({}, 5), []);
   });
 
-  test('OpenCode: 调 messages.list,失败时返回空数组', async () => {
+  test('OpenCode: 调 message.list,失败时返回空数组', async () => {
     const oc = await getDriver('opencode');
     const handle = {
       sessionID: 's1',
       opencode: {
-        messages: { list: async ({ sessionID, limit }) => [{ role: 'assistant', content: sessionID, limit }] },
+        message: { list: async ({ sessionID, limit }) => ({ data: [{ id: 'm1', type: 'assistant', text: sessionID, limit }] }) },
       },
     };
     const h = await oc.history(handle, 3);
     assert.equal(h.length, 1);
-    assert.equal(h[0].content, 's1');
-    assert.equal(h[0].limit, 3);
+    assert.equal(h[0].text, 's1');
 
-    const bad = await oc.history({ sessionID: 's2', opencode: { messages: { list: async () => { throw new Error('boom'); } } } }, 3);
+    const bad = await oc.history({ sessionID: 's2', opencode: { message: { list: async () => { throw new Error('boom'); } } } }, 3);
     assert.deepEqual(bad, []);
   });
 

@@ -11,22 +11,27 @@
 // session = { opencode, sessionID } —— 同一个 opencode host + sessionID 跨 drive 复用上下文。
 // events.subscribe() 是 AsyncIterable,可用于流式;这里 drive 取 prompt 返回体的 assistant 文本。
 
-/** 从 OpenCode prompt 返回体里抠 assistant 文本(返回体结构:message/parts/事件)。 */
+/** 从 OpenCode 的 SessionMessageAssistant 里抠文本(content 里 type==='text' 的部分)。 */
 import { normalizeModel } from './index.js';
-export function extractText(result) {
-  if (!result) return '';
-  if (typeof result === 'string') return result;
-  // 常见: { parts: [{type:'text', text}] } 或 { message: {...}, parts: [...] }
-  const parts = result.parts ?? result.message?.parts ?? result.content;
-  if (Array.isArray(parts)) {
-    const texts = parts
-      .filter((p) => p && (p.type === 'text' || typeof p.text === 'string'))
-      .map((p) => p.text)
-      .filter(Boolean);
-    if (texts.length) return texts.join('\n');
+export function extractText(message) {
+  if (!message) return '';
+  const content = Array.isArray(message.content) ? message.content : [];
+  return content
+    .filter((p) => p && p.type === 'text' && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('\n')
+    .trim();
+}
+
+/** 从 message.list 的响应里取最后一条 assistant 文本。 */
+export function extractLastAssistantText(listResponse) {
+  const messages = Array.isArray(listResponse?.data) ? listResponse.data : [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.type === 'assistant') {
+      const t = extractText(messages[i]);
+      if (t) return t;
+    }
   }
-  if (typeof result.text === 'string') return result.text;
-  if (typeof result.finalResponse === 'string') return result.finalResponse;
   return '';
 }
 
@@ -34,48 +39,41 @@ export function extractText(result) {
 export default {
   name: 'opencode',
 
-  async create({ cwd, model } = {}) {
+  // model = 模型 id(如 'fake-model');provider = 该模型所属的 provider id(如 'fake')。
+  // opencode sessions.create 要的是 Model.Ref { id, providerID },不是裸字符串。
+  async create({ cwd, model, provider } = {}) {
     const { OpenCode } = await import('@opencode/sdk');
     const opencode = await OpenCode.create();
+    const modelRef = model && provider ? { id: model, providerID: provider } : undefined;
     const session = await opencode.sessions.create({
       location: { directory: cwd || process.cwd() },
-      ...(model ? { model } : {}),
+      ...(modelRef ? { model: modelRef } : {}),
     });
     return {
       opencode,
       sessionID: session.id,
       __modelSource: model ? 'pin' : 'default',
-      __requestedModel: model ?? null,
+      __requestedModel: model ? { id: model, providerID: provider ?? '' } : null,
     };
   },
 
   async drive(handle, text) {
     const { opencode, sessionID } = handle;
-    const result = await opencode.sessions.prompt({ sessionID, text });
-    const out = extractText(result);
-    if (out) return out;
-    // 兜底:读该 session 的消息,取最后一条 assistant 文本
-    try {
-      const msgs = await opencode.messages.list({ sessionID });
-      if (Array.isArray(msgs)) {
-        for (let i = msgs.length - 1; i >= 0; i--) {
-          const m = msgs[i];
-          if (m && (m.role === 'assistant' || m.message?.role === 'assistant')) {
-            const t = extractText(m);
-            if (t) return t;
-          }
-        }
-      }
-    } catch { /* messages 可选,忽略 */ }
-    return '';
+    // prompt 是异步入队(steer/queue 语义),返回的是 user inbox 消息,不是 assistant 回复。
+    // 先等会话空闲,再读 message.list 拿最后一条 assistant 的文本。
+    await opencode.sessions.prompt({ sessionID, text });
+    await opencode.experimental.session.wait({ sessionID });
+    const out = await opencode.message.list({ sessionID, order: 'asc', limit: 50 });
+    return extractLastAssistantText(out);
   },
 
   async history(handle, n = 20) {
     // messages.list({sessionID, limit}) —— 纯读,零留痕
     const { opencode, sessionID } = handle;
     try {
-      const msgs = await opencode.messages.list({ sessionID, limit: n });
-      return Array.isArray(msgs) ? msgs.slice(-n) : [];
+      const res = await opencode.message.list({ sessionID, limit: n, order: 'desc' });
+      const msgs = Array.isArray(res?.data) ? res.data : [];
+      return msgs.slice(-n).reverse();
     } catch {
       return [];
     }
