@@ -32,6 +32,20 @@ const fakeRes = () => {
 };
 
 describe('serveStaticFrom', () => {
+  test('面板 token 注入:仅 index.html 且传入 token 时注入 __PANEL_TOKEN__', () => {
+    const res = fakeRes();
+    assert.equal(serveStaticFrom(res, '/', root, 'TESTTOKEN'), true);
+    assert.match(res.body.toString(), /window\.__PANEL_TOKEN__="TESTTOKEN"/);
+    // 不传 token 时不注入(绑外网/无 token 场景,面板回落手填)
+    const res2 = fakeRes();
+    assert.equal(serveStaticFrom(res2, '/', root), true);
+    assert.doesNotMatch(res2.body.toString(), /__PANEL_TOKEN__/);
+    // 非 index.html 不注入
+    const res3 = fakeRes();
+    assert.equal(serveStaticFrom(res3, '/assets/app.js', root, 'TESTTOKEN'), true);
+    assert.doesNotMatch(res3.body.toString(), /__PANEL_TOKEN__/);
+  });
+
   test('/ 与 /ui 都回 index.html(SPA)', () => {
     for (const p of ['/', '/ui', '/ui/']) {
       const res = fakeRes();

@@ -14,10 +14,13 @@ import Flow from './components/Flow'
 import SettingsDrawer from './components/SettingsDrawer'
 import CommandPalette from './components/CommandPalette'
 
+// 默认真对接:live 同源(同端口 relay 伺服面板+API),token 优先页面注入
+// (relay 绑本机时 index.html 里的 window.__PANEL_TOKEN__),其次 localStorage 手填值。
+// mock 只在用户显式选过时才进(设置里的「演示数据」),不是默认。
 const loadSettings = () => ({
-  mode: localStorage.getItem('panel.mode') || 'mock',
-  baseUrl: localStorage.getItem('panel.baseUrl') || (localStorage.getItem('panel.lastMode') === 'local' ? '' : 'http://127.0.0.1:7777'),
-  token: localStorage.getItem('panel.token') || '',
+  mode: localStorage.getItem('panel.mode') || 'live',
+  baseUrl: localStorage.getItem('panel.baseUrl') || '',
+  token: (typeof window !== 'undefined' && window.__PANEL_TOKEN__) || localStorage.getItem('panel.token') || '',
 })
 
 export default function App() {
@@ -199,7 +202,7 @@ export default function App() {
 
           {/* Tab 切换:投递流(原始) / 流向(拓扑) / Thread 归组(派生) */}
           <div className="flex items-center gap-1.5">
-            {[['feed', '投递流'], ['flow', '流向'], ['threads', 'Thread 归组']].map(([k, label]) => (
+            {[['feed', '投递流'], ['flow', '线路'], ['threads', '通话记录']].map(([k, label]) => (
               <button key={k} onClick={() => setTab(k)}
                 className={`relative px-3.5 py-1.5 text-[13px] font-medium border whitespace-nowrap transition-colors ${
                   tab === k
@@ -211,7 +214,7 @@ export default function App() {
               </button>
             ))}
             <span className="ml-auto text-[12px] text-surface-600 hidden md:block">
-              {paused ? '已暂停 · 按 P 或点上方按钮恢复' : '只读旁观 · 其他视角见流向/归组'}
+              {paused ? '已暂停 · 按 P 或点上方按钮恢复' : '只读旁观 · 其他视角见线路/通话记录'}
             </span>
           </div>
 

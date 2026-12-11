@@ -7,7 +7,11 @@ import { validName } from './store.js';
 import { serveStaticFrom, UI_ROOT as DIST_UI } from './static-serve.js';
 
 const uiDir = DIST_UI;
-const serveStatic = (res, pathname) => serveStaticFrom(res, pathname, uiDir);
+// 面板 token 注入:仅当 relay 绑本机(127.0.0.1/::1/localhost)时,把 admin token
+// 以 window.__PANEL_TOKEN__ 注入 index.html —— 同源打开面板即能拉 /api/all,
+// 不必去设置里找 token。绑到外网地址则不注入(密码不进页面),面板回落 localStorage 手填值。
+const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
+const serveStatic = (res, pathname, injectToken = '') => serveStaticFrom(res, pathname, uiDir, injectToken);
 
 const json = (res, status, obj) => {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -54,10 +58,11 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
     try {
       // 静态资源（面板 assets）优先伺服;没命中静态文件再走 API。
       // SPA 兜底:非 API、非 /mcp、非 /hook 路径统一回 index.html
+      const panelToken = LOOPBACK.has(host) ? (store.adminToken || '') : '';
       if (req.method === 'GET') {
-        if (serveStatic(res, pathname)) return;
+        if (serveStatic(res, pathname, panelToken)) return;
         const isApi = pathname.startsWith('/api/') || pathname === '/health' || pathname === '/mcp' || pathname.startsWith('/hook/');
-        if (!isApi && serveStatic(res, '/')) return;
+        if (!isApi && serveStatic(res, '/', panelToken)) return;
       }
 
       if (req.method === 'GET' && pathname === '/health') {

@@ -17,8 +17,9 @@ export default function CommandPalette({ open, onClose, names, filter, onPickAge
   }, [open])
 
   const actions = useMemo(() => ([
-    { id: 'tab-feed',    label: '切换到「消息流」', hint: 'Feed', icon: 'M4 6h16M4 12h16M4 18h10', run: () => onSwitchTab('feed') },
-    { id: 'tab-threads', label: '切换到「Threads」', hint: 'Threads', icon: 'M8 10h8M8 14h5M4 19V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14l-4-3H6a2 2 0 0 1-2-2Z', run: () => onSwitchTab('threads') },
+    { id: 'tab-feed',    label: '切换到「投递流」', hint: 'Feed', icon: 'M4 6h16M4 12h16M4 18h10', run: () => onSwitchTab('feed') },
+    { id: 'tab-flow',    label: '切换到「线路」', hint: '线路', icon: 'M12 5a7 7 0 0 1 0 14M5 12h14M12 5a7 7 0 0 0 0 14', run: () => onSwitchTab('flow') },
+    { id: 'tab-threads', label: '切换到「通话记录」', hint: 'Thread', icon: 'M8 10h8M8 14h5M4 19V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14l-4-3H6a2 2 0 0 1-2-2Z', run: () => onSwitchTab('threads') },
     { id: 'toggle-pause', label: '暂停 / 继续轮询', hint: 'Space', icon: 'M6 4h4v16H6zM14 4h4v16h-4z', run: onTogglePause },
     { id: 'open-settings', label: '打开设置', hint: 'S', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z', run: onOpenSettings },
   ]), [onSwitchTab, onTogglePause, onOpenSettings])

@@ -26,7 +26,7 @@ const CONTENT_TYPES = {
 };
 
 // 只伺服 uiRoot 内的文件;路径穿越拒绝。返回 true 表示已处理。
-export function serveStaticFrom(res, pathname, uiRoot = UI_ROOT) {
+export function serveStaticFrom(res, pathname, uiRoot = UI_ROOT, injectToken = '') {
   let rel;
   if (pathname === '/' || pathname === '/ui' || pathname === '/ui/') {
     rel = '/index.html';
@@ -43,6 +43,18 @@ export function serveStaticFrom(res, pathname, uiRoot = UI_ROOT) {
     // index.html 不缓存,带 hash 的静态资源可以长缓存
     'cache-control': path.basename(file) === 'index.html' ? 'no-store' : 'public, max-age=31536000, immutable',
   });
-  res.end(fs.readFileSync(file));
+  const bodyBuf = fs.readFileSync(file);
+  // 面板 token 注入(仅 index.html 且调用方传入 token 时):relay 绑本机才传,见 server.js。
+  if (injectToken && path.basename(file) === 'index.html') {
+    const tag = `<script>window.__PANEL_TOKEN__=${JSON.stringify(injectToken)}</script>`;
+    const src = bodyBuf.toString('utf8');
+    let html;
+    if (src.includes('</head>')) html = src.replace('</head>', `${tag}</head>`);
+    else if (src.includes('<body')) html = src.replace('<body', `${tag}<body`);
+    else html = tag + src;
+    res.end(html);
+    return true;
+  }
+  res.end(bodyBuf);
   return true;
 }

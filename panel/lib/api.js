@@ -1,13 +1,16 @@
-// lib/api.js — 统一数据源抽象:内置 mock(默认)或真实 agentlink。
-// 三种模式暴露同一组方法,面板组件完全不感知差异:
-//   - mock: 浏览器内置流量模拟器
-//   - local: 单机 agentlink --http 端点(只读,同 /api/* 形状)
-//   - live: 中央 relay(带 token 鉴权)
+// lib/api.js — 统一数据源抽象:真实后端(默认)或浏览器演示模拟器。
+// 默认模式 live+同源:面板与 relay 同端口伺服,token 由 relay 在 index.html 注入
+// (window.__PANEL_TOKEN__,仅绑本机时),或用户在设置里手填存 localStorage。
+// mock 子系统仅作「演示数据」离线档,不是默认路径 —— 面板不自造假数据。
 
 import { createMock } from './mock'
 
-export function createApiClient({ mode = 'mock', baseUrl = '', token = '' } = {}) {
+// token 解析:页面注入(window.__PANEL_TOKEN__)优先,其次设置里存的值
+const resolveToken = (token) => (typeof window !== 'undefined' && window.__PANEL_TOKEN__) || token || ''
+
+export function createApiClient({ mode = 'live', baseUrl = '', token = '' } = {}) {
   if (mode === 'mock') return createMock()
+  token = resolveToken(token)
 
 // local 模式:默认同源嵌入(留空 = 相对路径,浏览器开 http://host:PORT/ 就能直接拉)
   // live 模式:必须填完整 URL
@@ -26,7 +29,19 @@ export function createApiClient({ mode = 'mock', baseUrl = '', token = '' } = {}
     mode: mode === 'local' ? 'local' : 'live',
     async health() { return j(await fetch(p('/health'))) },
     async names() { return j(await fetch(p('/api/names'), { headers: headers() })) },
-    async all({ limit = 500 } = {}) { return j(await fetch(p(`/api/all?limit=${limit}`), { headers: headers() })) },
-    async thread(id) { return j(await fetch(p(`/api/thread?id=${encodeURIComponent(id)}`), { headers: headers() })) },
+    async all({ limit = 500 } = {}) {
+      const d = await j(await fetch(p(`/api/all?limit=${limit}`), { headers: headers() }))
+      return { ...d, messages: (d.messages ?? []).map(normMsg) }
+    },
+    async thread(id) {
+      const d = await j(await fetch(p(`/api/thread?id=${encodeURIComponent(id)}`), { headers: headers() }))
+      return { ...d, messages: (d.messages ?? []).map(normMsg) }
+    },
   }
 }
+
+// 消息归一化:后端 ts 是 ISO 字符串,前端全按毫秒数计算(相对时间/Math.max 排序)。
+// 只在 API 边界转一次,组件层不用感知两种形状。mock 的 ts 本就是毫秒数,不进这里。
+const normMsg = (m) => (
+  m && typeof m.ts === 'string' ? { ...m, ts: Date.parse(m.ts) || 0 } : m
+)
