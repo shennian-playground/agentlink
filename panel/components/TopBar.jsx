@@ -25,21 +25,21 @@ export default function TopBar({ connected, mode, health, paused, onTogglePause,
           <div className="font-mono text-[13px] font-bold tracking-tight text-surface-50">
             AGENTLINK<span className="text-teal-400">·</span>MAILBOX
           </div>
-          <div className="font-mono text-[8.5px] font-semibold uppercase tracking-[0.2em] text-surface-500 hidden sm:block">
-            OBSERVABILITY CONSOLE
+          <div className="text-[11px] tracking-wide text-surface-500 hidden sm:block">
+            信箱观测台
           </div>
         </div>
       </div>
 
       {/* 状态铭牌 */}
-      <div className={`hidden md:flex items-center gap-1.5 pl-2 pr-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider border ${
+      <div className={`hidden md:flex items-center gap-1.5 pl-2 pr-2.5 py-1 font-mono text-[12px] font-medium border ${
         connected ? 'border-teal-500/30 text-teal-300' : 'border-rose-500/40 text-rose-400'
       }`} style={{ borderRadius: 2 }}>
-        <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-teal-400 animate-blink' : 'bg-rose-500 animate-blink'}`} />
-        {connected ? 'RELAY LINK' : 'LINK DOWN'}
+        <span className={`w-2 h-2 rounded-full ${connected ? 'bg-teal-400' : 'bg-rose-500 animate-blink'}`} />
+        {connected ? '已连接' : '连接中断'}
       </div>
-      <div className="hidden lg:flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-surface-500 border border-surface-700 px-2 py-1" style={{ borderRadius: 2 }}>
-        SRC · {mode === 'mock' ? 'SIMULATED' : mode === 'local' ? 'EMBEDDED' : 'RELAY'}
+      <div className="hidden lg:flex items-center gap-1 font-mono text-[12px] text-surface-500 border border-surface-700 px-2 py-1" style={{ borderRadius: 2 }}>
+        数据源 · {mode === 'mock' ? '模拟' : mode === 'local' ? '本机' : '中继'}
       </div>
 
       <div className="flex-1" />
@@ -51,17 +51,17 @@ export default function TopBar({ connected, mode, health, paused, onTogglePause,
         <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z" />
         </svg>
-        <span>JUMP</span>
-        <kbd className="text-[9px] px-1 border border-surface-700 bg-surface-800 text-surface-500">⌘K</kbd>
+        <span>快速跳转</span>
+        <kbd className="text-[11px] px-1.5 py-0.5 border border-surface-700 bg-surface-800 text-surface-500">⌘K</kbd>
       </button>
 
       {/* HOLD/RUN 开关 */}
       <button onClick={onTogglePause}
-              className={`flex items-center gap-1.5 px-2.5 py-1 border font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors
+              className={`flex items-center gap-1.5 px-2.5 py-1 border font-mono text-[12px] font-medium transition-colors
                          ${paused ? 'border-amber-500/40 text-amber-300 hover:border-amber-500/70' : 'border-teal-500/25 text-teal-300 hover:border-teal-500/50'}`}
               style={{ borderRadius: 2 }}>
-        <span className={`inline-block w-1.5 h-1.5 rounded-full ${paused ? 'bg-amber-400 animate-blink' : 'bg-teal-400'}`} />
-        {paused ? 'HELD' : 'RUN'}
+        <span className={`inline-block w-2 h-2 rounded-full ${paused ? 'bg-amber-400' : 'bg-teal-400'}`} />
+        {paused ? '已暂停' : '刷新中'}
       </button>
 
       {/* 设置 */}

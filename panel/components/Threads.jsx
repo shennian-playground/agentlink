@@ -41,23 +41,23 @@ export default function Threads({ threads }) {
               {shortThread(thread)}
             </span>
             <span className="text-[11px] text-surface-400"><span className="tnum text-teal-300 font-semibold">{msgs.length}</span> 条</span>
-            <span className="ml-auto tnum text-[10.5px] text-surface-500">最后 {fmtTime(lastTs)}</span>
+            <span className="ml-auto tnum text-[12px] text-surface-500">最后 {fmtTime(lastTs)}</span>
           </summary>
           <div className="border-t border-white/[0.05] px-4 py-2.5">
             {msgs.map((m, i) => (
               <div key={m.id}
                    className={`flex items-start gap-2.5 py-2 ${i < msgs.length - 1 ? 'border-b border-dashed border-surface-800/70' : ''}`}>
                 <div className="flex flex-col gap-0.5 min-w-[96px] mt-0.5">
-                  <span className="w-max tnum text-[10px] px-2 py-0.5 rounded-[4px] border font-mono"
+                  <span className="w-max tnum text-[12px] px-2 py-0.5 rounded-[4px] border font-mono"
                         style={nameTint(m.from)}>{m.from}</span>
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <svg className="w-3 h-3 text-surface-600" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3"/></svg>
                     <span className="text-[11px] font-mono text-surface-400">{m.to}</span>
-                    <span className="tnum text-[9.5px] text-surface-600">{fmtTime(m.ts)}</span>
+                    <span className="tnum text-[11px] text-surface-600">{fmtTime(m.ts)}</span>
                   </div>
-                  <div className="text-[12.5px] text-surface-100/85 mt-0.5 whitespace-pre-wrap break-words leading-relaxed">{m.body}</div>
+                  <div className="text-[13px] text-surface-100/85 mt-0.5 whitespace-pre-wrap break-words leading-relaxed">{m.body}</div>
                 </div>
               </div>
             ))}

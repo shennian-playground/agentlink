@@ -25,7 +25,7 @@ function Bubble({ msg, grouped }) {
       {/* 头像列:聚合时留空,保持气泡左缘对齐 */}
       <div className="w-8 shrink-0">
         {!grouped && (
-          <span className="w-8 h-8 rounded-[9px] flex items-center justify-center text-[10.5px] font-bold text-white/95 select-none"
+          <span className="w-8 h-8 rounded-[9px] flex items-center justify-center text-[12px] font-bold text-white/95 select-none"
                 style={avatarStyle(msg.from)}>
             {initials(msg.from)}
           </span>
@@ -35,8 +35,8 @@ function Bubble({ msg, grouped }) {
         {!grouped && (
           <div className="flex items-baseline gap-2 mb-1">
             <span className="text-[11.5px] font-semibold font-mono" style={{ color: nameTint(msg.from).color }}>{msg.from}</span>
-            <span className="text-[10px] text-surface-600">→ {msg.to}</span>
-            <span className="tnum text-[10px] text-surface-600">{fmtTime(msg.ts)}</span>
+            <span className="text-[12px] text-surface-600">→ {msg.to}</span>
+            <span className="tnum text-[12px] text-surface-600">{fmtTime(msg.ts)}</span>
           </div>
         )}
         <div className="px-3.5 py-2.5 rounded-[4px] rounded-tl-md border border-white/[0.06] bg-surface-800/80
@@ -44,7 +44,7 @@ function Bubble({ msg, grouped }) {
              style={{ borderLeft: `2px solid ${nameTint(msg.from).backgroundColor}` }}>
           {msg.body}
         </div>
-        {grouped && <div className="tnum text-[9.5px] text-surface-700 mt-0.5 ml-1">{fmtTime(msg.ts)}</div>}
+        {grouped && <div className="tnum text-[11px] text-surface-700 mt-0.5 ml-1">{fmtTime(msg.ts)}</div>}
       </div>
     </div>
   )
@@ -62,12 +62,12 @@ function Session({ thread, msgs, lastTs, open, onToggle }) {
         {/* 参与方头像组 */}
         <div className="flex -space-x-1.5 shrink-0">
           {ps.slice(0, 4).map((n) => (
-            <span key={n} className="w-7 h-7 rounded-[8px] ring-2 ring-surface-900 flex items-center justify-center text-[10px] font-bold text-white/95"
+            <span key={n} className="w-7 h-7 rounded-[8px] ring-2 ring-surface-900 flex items-center justify-center text-[12px] font-bold text-white/95"
                   style={avatarStyle(n)}>
               {initials(n)}
             </span>
           ))}
-          {ps.length > 4 && <span className="w-7 h-7 rounded-[8px] ring-2 ring-surface-900 bg-surface-800 flex items-center justify-center text-[9px] text-surface-400">+{ps.length - 4}</span>}
+          {ps.length > 4 && <span className="w-7 h-7 rounded-[8px] ring-2 ring-surface-900 bg-surface-800 flex items-center justify-center text-[11px] text-surface-400">+{ps.length - 4}</span>}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -75,7 +75,7 @@ function Session({ thread, msgs, lastTs, open, onToggle }) {
               {ps.slice(0, 2).join(' ↔ ')}
               {ps.length > 2 && <span className="text-surface-500"> +{ps.length - 2}</span>}
             </span>
-            <span className="tnum text-[9.5px] px-1.5 py-px rounded border border-surface-700 text-surface-500 bg-surface-900/60">
+            <span className="tnum text-[11px] px-1.5 py-px rounded border border-surface-700 text-surface-500 bg-surface-900/60">
               {shortThread(thread)}
             </span>
           </div>
@@ -84,8 +84,8 @@ function Session({ thread, msgs, lastTs, open, onToggle }) {
           </div>
         </div>
         <div className="shrink-0 text-right">
-          <div className="tnum text-[10.5px] text-surface-500">{fmtTime(lastTs)}</div>
-          <div className="tnum text-[10px] text-surface-600 mt-0.5">{msgs.length} 条</div>
+          <div className="tnum text-[12px] text-surface-500">{fmtTime(lastTs)}</div>
+          <div className="tnum text-[12px] text-surface-600 mt-0.5">{msgs.length} 条</div>
         </div>
         <svg className={`w-4 h-4 shrink-0 text-surface-600 transition-transform duration-200 ${open ? 'rotate-90' : ''}`}
              fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">

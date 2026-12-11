@@ -88,7 +88,7 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
             {Array.from(new Set(edges.map((e) => e.from))).map((n) => {
               return (
                 <marker key={n} id={`arr-${n}`} viewBox="0 0 10 10" refX="8" refY="5"
-                        markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                        markerWidth="5" markerHeight="5" orient="auto-start-reverse">
                   <path d="M 0 1 L 9 5 L 0 9 z" fill="#2dd4bf" />
                 </marker>
               )
@@ -99,7 +99,7 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
           {edges.map((e) => {
             const p = byName.get(e.from), q = byName.get(e.to)
             if (!p || !q) return null
-            const w = Math.min(1.5 + (e.count / maxCount) * 7, 8.5)
+            const w = Math.min(1.5 + (e.count / maxCount) * 5, 6.5)
             const dim = hover ? (incident(e) ? 1 : 0.08) : (hoverEdge ? (hoverEdge === e ? 1 : 0.18) : 0.62)
             return (
               <g key={`${e.from}\u2192${e.to}`}
@@ -160,8 +160,8 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
       {/* 边明细列表 */}
       <div className="panel-card px-4 py-3">
         <div className="flex items-center gap-2 mb-2">
-          <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-surface-500">投递关系</span>
-          <span className="text-[10px] text-surface-600 ml-auto">边粗 = 投递量 · 悬停高亮 · 点节点筛选</span>
+          <span className="panel-label">投递关系</span>
+          <span className="text-[12px] text-surface-500 ml-auto">边粗 = 投递量 · 悬停高亮 · 点节点筛选</span>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-1.5">
           {edges.slice(0, 12).map((e) => (
@@ -172,7 +172,7 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
               <span className="font-mono font-semibold" style={{ color: `hsl(${hueOf(e.from)} 80% 76%)` }}>{e.from}</span>
               <svg className="w-3 h-3 text-surface-600 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" /></svg>
               <span className="font-mono font-semibold" style={{ color: `hsl(${hueOf(e.to)} 80% 76%)` }}>{e.to}</span>
-              <span className="ml-auto tnum text-[10.5px] font-semibold text-teal-300">{e.count}</span>
+              <span className="ml-auto tnum text-[12px] font-semibold text-teal-300">{e.count}</span>
             </div>
           ))}
         </div>

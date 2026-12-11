@@ -21,14 +21,14 @@ export default function Sidebar({ names, perNameUnread, filter, onPick, open, on
                          transition-transform duration-300 ease-[cubic-bezier(.32,.72,0,1)] lg:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'}`}>
         {/* 标题 */}
         <div className="px-3.5 pt-3 pb-2 flex items-center justify-between">
-          <h2 className="panel-label">Node Registry</h2>
+          <h2 className="panel-label">节点</h2>
           <div className="flex items-center gap-2">
             {totalUnread > 0 && (
-              <span className="tnum text-[9.5px] font-semibold text-rose-300 border border-rose-500/30 bg-rose-500/10 px-1.5 py-px">
+              <span className="tnum text-[11px] font-semibold text-rose-300 border border-rose-500/30 bg-rose-500/10 px-1.5 py-px">
                 {totalUnread}
               </span>
             )}
-            <span className="tnum text-[9.5px] text-surface-600">{names.length}</span>
+            <span className="tnum text-[12px] text-surface-600">{names.length}</span>
           </div>
         </div>
 
@@ -39,8 +39,8 @@ export default function Sidebar({ names, perNameUnread, filter, onPick, open, on
               <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z" />
             </svg>
             <input
-              value={q} onChange={(e) => setQ(e.target.value)} placeholder="FILTER NODE…" spellCheck={false}
-              className="w-full h-7.5 pl-8 pr-6 text-[11px] font-mono bg-surface-900/70 border border-surface-700
+              value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜节点名…" spellCheck={false}
+              className="w-full h-7.5 pl-8 pr-6 text-[12px] font-mono bg-surface-900/70 border border-surface-700
                          placeholder:text-surface-600 text-surface-100 outline-none transition-colors
                          focus:border-teal-500/50" style={{ borderRadius: 2 }}
             />
@@ -57,11 +57,11 @@ export default function Sidebar({ names, perNameUnread, filter, onPick, open, on
         <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-0.5">
           {names.length === 0 && (
             <div className="text-center text-surface-500 font-mono text-[11px] py-10 leading-relaxed">
-              NO NODES<br /><span className="text-surface-600">注册后出现于此</span>
+              没有节点<br /><span className="text-surface-600">注册后出现于此</span>
             </div>
           )}
           {names.length > 0 && filtered.length === 0 && (
-            <div className="text-center text-surface-500 font-mono text-[11px] py-10">NO MATCH «{q}»</div>
+            <div className="text-center text-surface-500 font-mono text-[11px] py-10">没有匹配 «{q}» 的节点</div>
           )}
           {filtered.map((n) => {
             const c = perNameUnread[n] || 0
@@ -75,15 +75,14 @@ export default function Sidebar({ names, perNameUnread, filter, onPick, open, on
                 {/* 节点块 */}
                 <span className="relative shrink-0 w-7 h-7 flex items-center justify-center border"
                       style={{ borderRadius: 2, borderColor: `hsl(${h} 60% 45% / .5)`, background: `hsl(${h} 50% 28% / .35)` }}>
-                  <span className="font-mono text-[10px] font-bold" style={{ color: `hsl(${h} 80% 75%)` }}>{initials(n)}</span>
-                  <span className="absolute -right-0.5 -bottom-0.5 w-2 h-2 rounded-full bg-teal-400 animate-blink"
-                        style={{ boxShadow: '0 0 5px rgba(45,212,191,.7)' }} />
+                  <span className="font-mono text-[11px] font-bold" style={{ color: `hsl(${h} 80% 75%)` }}>{initials(n)}</span>
+                  <span className="absolute -right-0.5 -bottom-0.5 w-2 h-2 rounded-full bg-teal-400" />
                 </span>
-                <span className={`flex-1 truncate font-mono text-[11.5px] ${active ? 'text-teal-200' : 'text-surface-300 group-hover:text-surface-50'}`}>
+                <span className={`flex-1 truncate font-mono text-[13px] ${active ? 'text-teal-200' : 'text-surface-300 group-hover:text-surface-50'}`}>
                   {n}
                 </span>
                 {c > 0 && (
-                  <span className="tnum text-[10px] font-bold min-w-[20px] text-center px-1 py-px text-rose-300 border border-rose-500/40 bg-rose-500/10">
+                  <span className="tnum text-[11px] font-bold min-w-[22px] text-center px-1 py-px text-rose-300 border border-rose-500/40 bg-rose-500/10">
                     {c > 99 ? '99+' : c}
                   </span>
                 )}
@@ -94,8 +93,8 @@ export default function Sidebar({ names, perNameUnread, filter, onPick, open, on
 
         {/* 底部 */}
         <div className="border-t border-teal-500/10 px-3.5 py-2.5">
-          <p className="font-mono text-[9px] leading-relaxed text-surface-600">
-            NODE = ADDR + CRED + MAILBOX<br />CLICK TO FILTER
+          <p className="text-[11px] leading-relaxed text-surface-500">
+            点节点名按它筛选<br />再点一次取消
           </p>
         </div>
       </aside>

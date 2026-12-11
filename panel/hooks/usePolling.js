@@ -7,6 +7,7 @@ export function usePolling(fn, intervalMs, deps = []) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [lastUpdatedAt, setLastUpdatedAt] = useState(null)
   const fnRef = useRef(fn)
   fnRef.current = fn
 
@@ -15,6 +16,7 @@ export function usePolling(fn, intervalMs, deps = []) {
       const d = await fnRef.current()
       setData(d)
       setError(null)
+      setLastUpdatedAt(Date.now())
     } catch (e) {
       setError(String(e.message || e))
     } finally {
@@ -30,5 +32,5 @@ export function usePolling(fn, intervalMs, deps = []) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intervalMs, ...deps])
 
-  return { data, error, loading, refresh }
+  return { data, error, loading, refresh, lastUpdatedAt }
 }

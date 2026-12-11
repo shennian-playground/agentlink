@@ -6,8 +6,6 @@ import { useMemo, useState, useCallback, useRef, useEffect } from 'react'
 import { createApiClient } from './lib/api'
 import { usePolling } from './hooks/usePolling'
 import TopBar from './components/TopBar'
-import TelemetryBar from './components/TelemetryBar'
-import Ticker from './components/Ticker'
 import Sidebar from './components/Sidebar'
 import Feed from './components/Feed'
 import Threads from './components/Threads'
@@ -137,11 +135,8 @@ export default function App() {
 
   return (
     <div className="relative h-screen flex flex-col bg-surface-950 text-surface-200 overflow-hidden">
-      {/* 氛围背景:网格 + 扫描带 + CRT 扫描线 */}
+      {/* 背景:仅极淡静态工程网格,无扫光带/CRT 扫描线(装饰不得压内容) */}
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-grid" />
-      <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute inset-x-0 h-24 bg-gradient-to-b from-teal-400/[0.05] to-transparent animate-scan" />
-      </div>
       <TopBar
         connected={connected}
         mode={settings.mode}
@@ -164,13 +159,19 @@ export default function App() {
         />
 
         <main className="flex-1 min-w-0 flex flex-col gap-2.5 p-3 lg:p-4 overflow-hidden">
-          <TelemetryBar messages={feed.data?.messages ?? []}
-                        unread={health.data?.unread}
-                        uptime={health.data?.uptime}
-                        connected={connected}
-                        nodes={allNames.length}
-                        threads={threads.length}
-                        paused={paused} />
+          {/* 状态行:只放人要判断的 —— 连没连上、未接几条、几个节点、几时刷的 */}
+          <div className="flex items-center gap-x-4 gap-y-1 flex-wrap text-[13px] text-surface-400 border border-teal-500/12 bg-surface-900/60 rounded-[4px] px-3.5 py-2">
+            <span className="flex items-center gap-1.5">
+              <span className={`w-2 h-2 rounded-full ${connected ? 'bg-teal-400' : 'bg-rose-500 animate-blink'}`} />
+              {connected ? '已连接' : '连接中断'}
+            </span>
+            <span>未接 <b className={`tnum ${((health.data?.unread) ?? 0) > 0 ? 'text-rose-300' : 'text-surface-200'}`}>{health.data?.unread ?? 0}</b> 条</span>
+            <span><b className="tnum text-surface-200">{allNames.length}</b> 个节点</span>
+            <span><b className="tnum text-surface-200">{threads.length}</b> 条 thread</span>
+            <span className="ml-auto tnum text-surface-500">
+              {paused ? '已暂停刷新' : (feed.lastUpdatedAt ? `${new Date(feed.lastUpdatedAt).toLocaleTimeString('zh-CN', { hour12: false })} 刷新 · 每 2s` : '刷新中…')}
+            </span>
+          </div>
 
           {filter && (
             <div className="flex items-center gap-2.5 text-xs text-surface-400 bg-teal-500/[0.06] border border-teal-500/25 px-3.5 py-2" style={{ borderRadius: 2 }}>
@@ -192,25 +193,25 @@ export default function App() {
                 <circle cx="12" cy="12" r="9" />
               </svg>
               <span>拉取轨迹失败：{feed.error}</span>
-              <span className="ml-auto text-[10px] text-rose-400/70">检查 base URL / token</span>
+              <span className="ml-auto text-[12px] text-rose-400/80">检查 base URL / token</span>
             </div>
           )}
 
           {/* Tab 切换:投递流(原始) / 流向(拓扑) / Thread 归组(派生) */}
           <div className="flex items-center gap-1.5">
-            {[['feed', 'DELIVERY STREAM'], ['flow', 'TOPOLOGY'], ['threads', 'THREAD GROUP']].map(([k, label]) => (
+            {[['feed', '投递流'], ['flow', '流向'], ['threads', 'Thread 归组']].map(([k, label]) => (
               <button key={k} onClick={() => setTab(k)}
-                className={`relative px-3.5 py-1.5 font-mono text-[11px] font-semibold tracking-wide border transition-colors ${
+                className={`relative px-3.5 py-1.5 text-[13px] font-medium border whitespace-nowrap transition-colors ${
                   tab === k
-                    ? 'bg-teal-500/12 text-teal-200 border-teal-500/40'
-                    : 'text-surface-500 border-surface-700 hover:text-teal-200 hover:border-teal-500/30'
-                }`} style={{ borderRadius: 2 }}>
+                    ? 'bg-teal-500/12 text-teal-100 border-teal-500/40'
+                    : 'text-surface-400 border-surface-700 hover:text-teal-100 hover:border-teal-500/30'
+                }`} style={{ borderRadius: 4 }}>
                 {label}
                 {tab === k && <div className="absolute -bottom-px left-1/2 -translate-x-1/2 w-6 h-0.5 bg-teal-400 rounded-full" />}
               </button>
             ))}
-            <span className="ml-auto font-mono text-[10px] text-surface-600">
-              {paused ? 'POLL HELD' : 'POLL 2s'} · READ-ONLY
+            <span className="ml-auto text-[12px] text-surface-600 hidden md:block">
+              {paused ? '已暂停 · 按 P 或点上方按钮恢复' : '只读旁观 · 其他视角见流向/归组'}
             </span>
           </div>
 
@@ -220,12 +221,6 @@ export default function App() {
           {tab === 'threads' && <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} />}
         </main>
       </div>
-
-      {/* 底部数据流 */}
-      <Ticker messages={feed.data?.messages ?? []} />
-
-      {/* CRT 扫描线(叠最上层,不拦截交互) */}
-      <div aria-hidden className="pointer-events-none absolute inset-0 crt-lines z-[60]" />
 
       <SettingsDrawer open={settingsOpen} settings={settings} onSave={saveSettings}
                       onClose={() => setSettingsOpen(false)} />
