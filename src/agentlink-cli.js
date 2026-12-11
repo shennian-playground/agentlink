@@ -2,51 +2,15 @@
 // 同时支持 --http PORT:开一个只读 HTTP 端点,供 React 面板对接(和 relay 的 /api/* 同形状)。
 
 import http from 'node:http';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { getDriver } from './drivers/index.js';
 import { MemoryMailbox } from './memory-mailbox.js';
 import { makeRelaySync } from './relay-sync.js';
+import { serveStaticFrom, UI_ROOT as DIST_UI } from './static-serve.js';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, '..');
-// 前端:优先用编译产物 panel/dist;没有就回退到 src/ui/index.html(单文件)
-const PANEL_DIST = path.join(root, 'panel', 'dist');
-const UI_DIR = fs.existsSync(PANEL_DIST) ? PANEL_DIST : path.join(here, 'ui');
-const CONTENT_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.png': 'image/png',
-  '.json': 'application/json; charset=utf-8',
-};
-
-function serveStatic(res, pathname) {
-  return serveStaticFrom(res, pathname, UI_DIR);
-}
-
-// 可注入 uiRoot 的静态伺服(测试用)
-function serveStaticFrom(res, pathname, uiRoot) {
-  // 只伺服 uiRoot 内的文件;路径穿越拒绝
-  let rel;
-  if (pathname === '/' || pathname === '/ui' || pathname === '/ui/') {
-    // SPA: / 与 /ui 都回 index.html
-    rel = '/index.html';
-  } else if (pathname.startsWith('/ui/')) {
-    rel = pathname.replace(/^\/ui\//, '/');
-  } else {
-    rel = pathname;
-  }
-  const file = path.normalize(path.join(uiRoot, rel));
-  if (!file.startsWith(uiRoot)) { res.writeHead(403); res.end('forbidden'); return true; }
-  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) return false;
-  res.writeHead(200, { 'content-type': CONTENT_TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
-  res.end(fs.readFileSync(file));
-  return true;
+// 可注入 uiRoot(测试用),默认优先 panel/dist,回退 src/ui 单文件面板
+const UI_DIR = DIST_UI; // panel/dist 优先,否则 src/ui(单文件 fallback)
+function serveStatic(res, pathname, uiRoot = UI_DIR) {
+  return serveStaticFrom(res, pathname, uiRoot);
 }
 
 function parseAgents(spec) {
@@ -198,20 +162,12 @@ export async function runAgentlink(opts) {
 }
 
 /**
- * 只读 HTTP 端点:和 relay 的 /api/* 同形状,供 React 面板对接。
- * 不写信箱,只读。
- */
-/**
- * 嵌入后端:一个 HTTP server,只读 API + 前端静态资源。一个端口,禁两个。
- * 前端永远嵌入:浏览器开 http://host:PORT/ 就是面板;API 走 /api/*、/health。
- */
-/**
  * 嵌入后端:一个 HTTP server,只读 API + 前端静态资源。一个端口,禁两个。
  * 前端永远嵌入:浏览器开 http://host:PORT/ 就是面板;API 走 /api/*、/health。
  * @export 导出供测试(用假 dist 验证伺服逻辑)
  */
 export async function createReadOnlyHttp(box, handles, port, uiDir) {
-  // uiDir 可注入(测试用假 dist);默认走 PANEL_DIST(真编译产物)
+  // uiRoot 可注入(测试用假 dist);默认优先 panel/dist,回退 src/ui 单文件面板
   const uiRoot = uiDir || UI_DIR;
   const history = []; // 记 /api/all 返回过的消息,供后续轮次查
   const server = http.createServer((req, res) => {
