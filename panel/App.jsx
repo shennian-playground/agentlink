@@ -10,6 +10,7 @@ import StatsRow from './components/StatsRow'
 import Sidebar from './components/Sidebar'
 import Feed from './components/Feed'
 import Threads from './components/Threads'
+import Conversation from './components/Conversation'
 import SettingsDrawer from './components/SettingsDrawer'
 import CommandPalette from './components/CommandPalette'
 
@@ -21,7 +22,7 @@ const loadSettings = () => ({
 
 export default function App() {
   const [settings, setSettings] = useState(loadSettings)
-  const [tab, setTab] = useState('feed')          // feed | threads
+  const [tab, setTab] = useState('threads')          // threads(对话) | feed(轨迹)
   const [filter, setFilter] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -184,9 +185,9 @@ export default function App() {
             </div>
           )}
 
-          {/* Tab 切换 */}
+          {/* Tab 切换:对话(默认) / 轨迹 */}
           <div className="flex items-center gap-1.5">
-            {[['feed', '消息流'], ['threads', 'Threads']].map(([k, label]) => (
+            {[['threads', '对话'], ['feed', '投递轨迹']].map(([k, label]) => (
               <button key={k} onClick={() => setTab(k)}
                 className={`relative px-4 py-2 rounded-lg text-[13px] font-medium transition-all ${
                   tab === k
@@ -204,7 +205,7 @@ export default function App() {
 
           {tab === 'feed'
             ? <Feed messages={shownMessages} loading={feed.loading} />
-            : <Threads threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} />}
+            : <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} />}
         </main>
       </div>
 
