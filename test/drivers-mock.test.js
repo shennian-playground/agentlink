@@ -82,13 +82,20 @@ mock.module('@opencode/sdk', {
             },
             async prompt(input) {
               opencodeCalls.push({ prompt: input });
-              return { parts: [{ type: 'text', text: 'OPENCODE_FINAL' }] };
+              return { id: 'inbox-1', type: 'user', payload: { text: input.text } };
             },
           },
-          messages: {
+          experimental: {
+            session: {
+              async wait(input) {
+                opencodeCalls.push({ wait: input });
+              },
+            },
+          },
+          message: {
             async list(input) {
               opencodeCalls.push({ messageList: input });
-              return [{ role: 'assistant', content: [{ type: 'text', text: 'OPENCODE_FINAL' }] }];
+              return { data: [{ id: 'm-1', type: 'assistant', content: [{ type: 'text', text: 'OPENCODE_FINAL' }] }], cursor: {} };
             },
           },
           async close() { opencodeCalls.push({ close: true }); },
@@ -173,6 +180,10 @@ describe('OpenCode 驱动（mock SDK）', () => {
     const pr = opencodeCalls.find((c) => c.prompt);
     assert.equal(pr.prompt.sessionID, 'oc-sess-1');
     assert.equal(pr.prompt.text, '干活');
+    const w = opencodeCalls.find((c) => c.wait);
+    assert.equal(w.wait.sessionID, 'oc-sess-1');
+    const ml = opencodeCalls.find((c) => c.messageList);
+    assert.equal(ml.messageList.sessionID, 'oc-sess-1');
 
     await d.dispose(handle);
     assert.ok(opencodeCalls.some((c) => c.close));

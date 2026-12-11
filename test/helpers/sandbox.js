@@ -146,6 +146,11 @@ export class TestSandbox {
   get claudeProjectsRoot() { return join(this.root, 'claude', 'projects'); }
   get codexSessionsRoot() { return join(this.root, 'codex', 'sessions'); }
 
+  // 各 provider 的 home 目录(供 driver 注入 CODEX_HOME / 会话盘重定向)
+  get piHome() { return join(this.root, 'pi'); }
+  get claudeHome() { return join(this.root, 'claude'); }
+  get codexHome() { return join(this.root, 'codex'); }
+
   /** agent 的 cwd 应设成这里(沙箱内工作区,副作用全落这里)。 */
   get cwd() { return this.workDir; }
 

@@ -84,7 +84,7 @@ export default {
       }
     }
 
-    const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
+    const modelRuntime = await ModelRuntime.create({ allowModelNetwork: true });
     const picked = resolveCliModel({
       cliProvider: effectiveModel?.provider || process.env.PI_PROVIDER,
       cliModel: effectiveModel?.id,
