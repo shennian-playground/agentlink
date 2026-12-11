@@ -2,14 +2,12 @@
 // Pure HTTP: JSON API + MCP endpoint (/mcp) + hook wake endpoint (/hook/next) + web console.
 // No subprocess is ever spawned; MCP clients POST JSON-RPC to /mcp.
 import http from 'node:http';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createHandler } from './mcp-protocol.js';
 import { validName } from './store.js';
+import { serveStaticFrom, UI_ROOT as DIST_UI } from './static-serve.js';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const uiDir = path.join(here, 'ui');
+const uiDir = DIST_UI;
+const serveStatic = (res, pathname) => serveStaticFrom(res, pathname, uiDir);
 
 const json = (res, status, obj) => {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -30,18 +28,6 @@ function readBody(req, limitBytes = 4 * 1024 * 1024) {
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
-}
-
-const CONTENT_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
-
-function serveStatic(res, pathname) {
-  const rel = pathname === '/' || pathname === '/ui' || pathname === '/ui/' ? '/index.html' : pathname.replace(/^\/ui\//, '/');
-  const file = path.normalize(path.join(uiDir, rel));
-  if (!file.startsWith(uiDir)) return false;
-  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) return false;
-  res.writeHead(200, { 'content-type': CONTENT_TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
-  res.end(fs.readFileSync(file));
-  return true;
 }
 
 export async function startServer({ store, host = '127.0.0.1', port = 7777, maxWait = 300, logger = console.error } = {}) {
@@ -66,9 +52,12 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
     const url = new URL(req.url, 'http://localhost');
     const pathname = url.pathname;
     try {
-      if (req.method === 'GET' && (pathname === '/' || pathname.startsWith('/ui'))) {
+      // 静态资源（面板 assets）优先伺服;没命中静态文件再走 API。
+      // SPA 兜底:非 API、非 /mcp、非 /hook 路径统一回 index.html
+      if (req.method === 'GET') {
         if (serveStatic(res, pathname)) return;
-        return json(res, 404, { error: 'not found' });
+        const isApi = pathname.startsWith('/api/') || pathname === '/health' || pathname === '/mcp' || pathname.startsWith('/hook/');
+        if (!isApi && serveStatic(res, '/')) return;
       }
 
       if (req.method === 'GET' && pathname === '/health') {

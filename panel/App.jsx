@@ -11,6 +11,7 @@ import Sidebar from './components/Sidebar'
 import Feed from './components/Feed'
 import Threads from './components/Threads'
 import SettingsDrawer from './components/SettingsDrawer'
+import CommandPalette from './components/CommandPalette'
 
 const loadSettings = () => ({
   mode: localStorage.getItem('panel.mode') || 'mock',
@@ -24,10 +25,12 @@ export default function App() {
   const [filter, setFilter] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [paused, setPaused] = useState(false)
 
   // api 实例按数据源缓存
   const apiRef = useRef(null)
+  const togglePauseRef = useRef(null)
   const apiKey = `${settings.mode}|${settings.baseUrl}|${settings.token}`
   const lastKey = useRef(null)
   if (!apiRef.current || lastKey.current !== apiKey) {
@@ -101,11 +104,37 @@ export default function App() {
       setPaused((p) => !p)
     }
   }, [api])
+  togglePauseRef.current = togglePause
+
+  // ⌘K / Ctrl+K 打开命令面板;Esc 关闭;1/2 切 tab;p 暂停
+  useEffect(() => {
+    const onKey = (e) => {
+      const tag = (e.target?.tagName || '').toLowerCase()
+      const typing = tag === 'input' || tag === 'textarea' || e.target?.isContentEditable
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+        return
+      }
+      if (e.key === 'Escape') { setPaletteOpen(false); setSettingsOpen(false); return }
+      if (typing) return
+      if (e.key === '1') setTab('feed')
+      else if (e.key === '2') setTab('threads')
+      else if (e.key === 'p' || e.key === 'P') togglePauseRef.current?.()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
 
   const connected = !health.error && health.data?.ok
 
   return (
-    <div className="h-screen flex flex-col bg-surface-950 text-surface-200">
+    <div className="relative h-screen flex flex-col bg-surface-950 text-surface-200 overflow-hidden">
+      {/* 氛围背景:网格 + 顶部光晕 */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 bg-grid" />
+      <div aria-hidden className="pointer-events-none absolute -top-40 left-1/4 w-[560px] h-[560px] rounded-full bg-indigo-600/10 blur-[140px]" />
+      <div aria-hidden className="pointer-events-none absolute -bottom-48 right-[-10%] w-[620px] h-[620px] rounded-full bg-violet-600/10 blur-[160px]" />
       <TopBar
         connected={connected}
         mode={settings.mode}
@@ -114,6 +143,7 @@ export default function App() {
         onTogglePause={togglePause}
         onOpenSettings={() => setSettingsOpen(true)}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        onOpenPalette={() => setPaletteOpen(true)}
       />
 
       <div className="flex flex-1 min-h-0">
@@ -180,6 +210,13 @@ export default function App() {
 
       <SettingsDrawer open={settingsOpen} settings={settings} onSave={saveSettings}
                       onClose={() => setSettingsOpen(false)} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)}
+                      names={allNames} filter={filter}
+                      onPickAgent={pickName}
+                      onSwitchTab={setTab}
+                      onTogglePause={togglePause}
+                      onOpenSettings={() => setSettingsOpen(true)}
+                      tab={tab} />
     </div>
   )
 }

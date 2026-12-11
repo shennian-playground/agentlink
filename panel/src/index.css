@@ -1,16 +1,54 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   html { @apply antialiased; }
-  body { @apply bg-surface-950 text-surface-100; font-family: 'Inter', system-ui, sans-serif; }
-  ::selection { @apply bg-indigo-500/20 text-indigo-100; }
+  body {
+    @apply bg-surface-950 text-surface-200;
+    font-family: 'Inter', system-ui, sans-serif;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    /* 氛围背景:双色光晕 + 细网格 */
+    background-image:
+      radial-gradient(1100px 520px at 85% -10%, rgba(99, 102, 241, 0.14), transparent 60%),
+      radial-gradient(900px 600px at -15% 110%, rgba(168, 85, 247, 0.10), transparent 55%),
+      radial-gradient(700px 500px at 50% 50%, rgba(56, 189, 248, 0.05), transparent 70%);
+    background-attachment: fixed;
+  }
+  ::selection { @apply bg-indigo-500/25 text-indigo-100; }
+  :focus-visible { outline: 2px solid rgba(129, 140, 248, 0.6); outline-offset: 2px; border-radius: 4px; }
+}
+
+@layer components {
+  /* 细网格背景(贴在 body 之上的装饰层用) */
+  .bg-grid {
+    background-image:
+      linear-gradient(rgba(148, 163, 216, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148, 163, 216, 0.045) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, black 45%, transparent 100%);
+  }
+  /* 玻璃卡片 */
+  .glass {
+    @apply bg-surface-900/70 backdrop-blur-xl border border-white/[0.06] shadow-card shadow-inset-ring;
+  }
+  /* 骨架屏 shimmer */
+  .skeleton {
+    @apply bg-surface-800 rounded-md;
+    background-image: linear-gradient(100deg, rgba(255,255,255,0.02) 20%, rgba(255,255,255,0.07) 40%, rgba(255,255,255,0.02) 60%);
+    background-size: 200% 100%;
+    animation: shimmer 1.6s linear infinite;
+  }
+  /* 数字统一等宽 */
+  .tnum { font-variant-numeric: tabular-nums; }
+  /* 发光状态点 */
+  .dot-live { @apply relative inline-flex w-2 h-2 rounded-full bg-emerald-400; box-shadow: 0 0 8px 1px rgba(52, 211, 153, .55); }
+  .dot-live::after { content: ''; @apply absolute inset-0 rounded-full bg-emerald-400 animate-ping2; }
 }
 
 /* 细滚动条 */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-thumb { background: rgba(99,102,241,.25); border-radius: 9999px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(99,102,241,.45); }
+::-webkit-scrollbar-thumb { background: rgba(129, 140, 248, .22); border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(129, 140, 248, .4); }
 ::-webkit-scrollbar-track { background: transparent; }

@@ -1,54 +1,54 @@
-// StatsRow.jsx — 统计卡
-export default function StatsRow({ names, unread, threads, uptime, mode, paused }) {
-  const up = uptime != null
-    ? (uptime > 3600 ? `${Math.floor(uptime / 3600)}h` : uptime > 60 ? `${Math.floor(uptime / 60)}m` : `${uptime}s`)
-    : '—'
+// StatsRow.jsx — 统计卡:等宽数字 + 图标 + 辉光
+const fmtUptime = (s) => {
+  if (s == null) return '—'
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m`
+  return `${Math.floor(s / 3600)}h${Math.floor((s % 3600) / 60)}m`
+}
 
+export default function StatsRow({ names, unread, threads, uptime, mode, paused }) {
   const cards = [
     {
-      num: names ?? '—',
-      label: 'Agent 数',
-      icon: <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24"><path strokeLinecap="round" d="M15 19.128a9.38 9.38 0 0 0 2.625.775M15 19.128v-.003c.313.055.624.104.94.145M15 19.128v-.003c.244.03.489.056.735.08M11.25 16.125a7.5 7.5 0 0 1-7.5-7.5" /></svg>,
-      accent: 'from-sky-500/15 to-cyan-500/8 text-cyan-300',
+      num: names ?? '—', label: '注册 agent',
+      accent: 'text-sky-300', glow: 'from-sky-500/20', ring: 'shadow-[0_0_24px_-6px_rgba(56,189,248,.35)]',
+      icon: <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" />,
     },
     {
-      num: unread ?? '—',
-      label: '未读消息',
-      icon: <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24"><path strokeLinecap="round" d="M21.75 6.75v10.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25m19.5 0v.243a2.25 2.25 0 0 1-.879 1.793c-.627.535-1.296.566-1.943.528" /></svg>,
-      accent: 'from-indigo-500/15 to-violet-500/8 text-indigo-300',
+      num: unread ?? '—', label: '未读消息', hot: (unread ?? 0) > 0,
+      accent: 'text-indigo-300', glow: 'from-indigo-500/20', ring: 'shadow-[0_0_24px_-6px_rgba(129,140,248,.4)]',
+      icon: <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75A2.25 2.25 0 0 1 6 4.5h12a2.25 2.25 0 0 1 2.25 2.25v10.5A2.25 2.25 0 0 1 18 19.5H6a2.25 2.25 0 0 1-2.25-2.25V6.75Z" />,
     },
     {
-      num: threads ?? '—',
-      label: '活跃 Thread',
-      icon: <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24"><path strokeLinecap="round" d="M7.5 8.25h9m-9 3h1.5m-1.5 3h4.5m-3.5 3h4.5" /></svg>,
-      accent: 'from-emerald-500/15 to-teal-500/8 text-emerald-300',
+      num: threads ?? '—', label: '活跃 thread',
+      accent: 'text-emerald-300', glow: 'from-emerald-500/20', ring: 'shadow-[0_0_24px_-6px_rgba(52,211,153,.35)]',
+      icon: <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h8M8 14h5M4 19V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14l-4-3H6a2 2 0 0 1-2-2Z" />,
     },
     {
-      num: up,
-      label: '运行时长',
-      icon: <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24"><path strokeLinecap="round" d="M12 6v6h4.5" /><circle cx="12" cy="12" r="9" /></svg>,
-      accent: 'from-amber-500/15 to-orange-500/8 text-amber-300',
+      num: fmtUptime(uptime), label: 'relay 运行时长',
+      accent: 'text-amber-300', glow: 'from-amber-500/20', ring: 'shadow-[0_0_24px_-6px_rgba(251,191,36,.3)]',
+      icon: <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />,
     },
     {
-      num: paused ? '已暂停' : mode === 'mock' ? '模拟中' : mode === 'local' ? '单机' : '直连中',
-      label: '数据源',
-      icon: <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24"><path strokeLinecap="round" d="M12 21v-3.75a5.25 5.25 0 0 0-.375-2.06m0 0a5.25 5.25 0 0 1 .375-2.06M12 21v-3.75m0 0a5.25 5.25 0 0 1 .375-2.06m0 0a5.25 5.25 0 0 1 .375-2.06" /></svg>,
-      accent: paused ? 'from-amber-500/15 to-orange-500/8 text-amber-300' : 'from-emerald-500/15 to-teal-500/8 text-emerald-300',
+      num: paused ? '已暂停' : mode === 'mock' ? '模拟中' : mode === 'local' ? '单机' : '已连接', label: '数据源状态',
+      accent: paused ? 'text-amber-300' : 'text-violet-300', glow: paused ? 'from-amber-500/20' : 'from-violet-500/20',
+      ring: paused ? 'shadow-[0_0_24px_-6px_rgba(251,191,36,.3)]' : 'shadow-[0_0_24px_-6px_rgba(167,139,250,.35)]',
+      icon: <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 12h4l2-5 4 10 2-5h4.5" />,
     },
   ]
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 shrink-0">
+    <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2.5 sm:gap-3 shrink-0">
       {cards.map((c) => (
         <div key={c.label}
-             className="relative overflow-hidden rounded-2xl bg-surface-900/80 border border-surface-800 p-4 shadow-card hover:border-surface-700 transition-colors">
-          <div className={`absolute inset-0 bg-gradient-to-br ${c.accent.split(' ').slice(0, 2).join(' ')} opacity-40`} />
-          <div className="relative">
-            <div className="flex items-center justify-between mb-2">
-              <span className={`w-7 h-7 rounded-lg bg-gradient-to-br ${c.accent} flex items-center justify-center`}>{c.icon}</span>
+             className={`group relative overflow-hidden rounded-2xl border border-white/[0.06] bg-surface-900/70 backdrop-blur-sm px-3.5 py-3 shadow-card shadow-inset-ring transition-all duration-300 hover:border-white/[0.1] hover:-translate-y-0.5 ${c.ring}`}>
+          <div aria-hidden className={`absolute -top-8 -right-8 w-28 h-28 rounded-full bg-gradient-to-br ${c.glow} to-transparent blur-2xl opacity-70 group-hover:opacity-100 transition-opacity`} />
+          <div className="relative flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <svg className={`w-[18px] h-[18px] ${c.accent}`} fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24">{c.icon}</svg>
+              {c.hot && <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse" />}
             </div>
-            <div className="text-[26px] font-bold leading-none text-surface-50 tracking-tight">{c.num}</div>
-            <div className="text-[11px] text-surface-500 mt-1.5 font-medium">{c.label}</div>
+            <div className={`tnum text-[26px] leading-none font-semibold tracking-tight text-surface-50`}>{c.num}</div>
+            <div className="text-[10.5px] font-medium uppercase tracking-wider text-surface-500">{c.label}</div>
           </div>
         </div>
       ))}
