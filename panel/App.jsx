@@ -11,6 +11,7 @@ import Feed from './components/Feed'
 import Threads from './components/Threads'
 import Conversation from './components/Conversation'
 import Flow from './components/Flow'
+import MessageDetail from './components/MessageDetail'
 import SettingsDrawer from './components/SettingsDrawer'
 import CommandPalette from './components/CommandPalette'
 
@@ -34,6 +35,20 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paused, setPaused] = useState(false)
+  // 详情页路由(参数式,不引 router):?msg=<id> 显示单条详情;pushState 跳转 + popstate 监听
+  const [detailId, setDetailId] = useState(() => new URLSearchParams(window.location.search).get('msg'))
+  const [jumpThread, setJumpThread] = useState(null)
+  useEffect(() => {
+    const onPop = () => setDetailId(new URLSearchParams(window.location.search).get('msg'))
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  const closeDetail = useCallback(() => {
+    const u = new URL(window.location.href)
+    u.searchParams.delete('msg')
+    window.history.pushState(null, '', u)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, [])
 
   // api 实例按数据源缓存
   const apiRef = useRef(null)
@@ -90,6 +105,11 @@ export default function App() {
     return list.filter((m) => m.to === filter || m.from === filter)
   }, [feed.data, filter])
 
+  // 当前详情页要看的那条(在已拉全量窗口里按 id 找;找不到 = 已被读走销账)
+  const detailMsg = detailId
+    ? (feed.data?.messages ?? []).find((m) => m.id === detailId) ?? null
+    : null
+
   const pickName = useCallback((n) => setFilter((cur) => (cur === n ? null : n)), [])
 
   const saveSettings = useCallback((next) => {
@@ -123,7 +143,7 @@ export default function App() {
         setPaletteOpen((v) => !v)
         return
       }
-      if (e.key === 'Escape') { setPaletteOpen(false); setSettingsOpen(false); return }
+      if (e.key === 'Escape') { setPaletteOpen(false); setSettingsOpen(false); if (detailId) closeDetail(); return }
       if (typing) return
       if (e.key === '1') setTab('feed')
       else if (e.key === '2') setTab('threads')
@@ -201,7 +221,7 @@ export default function App() {
           )}
 
           {/* Tab 切换:投递流(原始) / 流向(拓扑) / Thread 归组(派生) */}
-          <div className="flex items-center gap-1.5">
+          <div className={`flex items-center gap-1.5 ${detailId ? 'opacity-40 pointer-events-none' : ''}`} aria-hidden={!!detailId}>
             {[['feed', '投递流'], ['flow', '线路'], ['threads', '通话记录']].map(([k, label]) => (
               <button key={k} onClick={() => setTab(k)}
                 className={`relative px-3.5 py-1.5 text-[13px] font-medium border whitespace-nowrap transition-colors ${
@@ -218,10 +238,19 @@ export default function App() {
             </span>
           </div>
 
-          {tab === 'feed' && <Feed messages={shownMessages} loading={feed.loading} />}
-          {tab === 'flow' && <Flow names={allNames} messages={feed.data?.messages ?? []}
-                                  perNameUnread={perNameUnread} filter={filter} onPick={pickName} />}
-          {tab === 'threads' && <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} />}
+          {detailId ? (
+            <MessageDetail msg={detailMsg}
+                           messages={feed.data?.messages ?? []}
+                           onBack={closeDetail}
+                           onJumpToThread={(threadId) => { setJumpThread(threadId); setTab('threads'); setFilter(null); closeDetail() }} />
+          ) : (
+            <>
+              {tab === 'feed' && <Feed messages={shownMessages} loading={feed.loading} />}
+              {tab === 'flow' && <Flow names={allNames} messages={feed.data?.messages ?? []}
+                                      perNameUnread={perNameUnread} filter={filter} onPick={pickName} />}
+              {tab === 'threads' && <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} jumpThread={jumpThread} />}
+            </>
+          )}
         </main>
       </div>
 

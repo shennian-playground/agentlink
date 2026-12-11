@@ -1,12 +1,11 @@
 // Feed.jsx — 投递流(卡片式):新在上,自动贴顶。
-// 三层呈现(按真实消息体量设计,不是按演示短句):
+// 列表层只做分诊,不展开长文(打开长文跳详情页 ?msg=<id>):
 //   短消息(≤400字/≤8行)直接全显 —— 快路径
-//   长消息默认折叠成分诊行:路由/时间/大小KB/类型/首行摘要 —— 先判断要不要点开
-//   展开给等宽原文(pre 保结构),超长先预览 3000 字 + 总量 + 复制原文
+//   长消息只给判定行:路由/相对时间/大小/类型/首行摘要 + 「看详情 →」
 // 动画克制:仅最新一条入场 flash(0.9s 一次性),无常闪。
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { hueOf, initials } from '../lib/identity'
-import { isShort, kindOf, firstLine, sizeLabel, preview, shape } from '../lib/messageView'
+import { isShort, kindOf, firstLine, sizeLabel, shape } from '../lib/messageView'
 
 export const fmtTime = (ts) => {
   const diff = Date.now() - ts
@@ -18,46 +17,12 @@ export const fmtTime = (ts) => {
 
 const PAGE = 50
 
-/** 单条消息展开后的原文区:等宽保结构,可复制 */
-export function BodyView({ body, defaultOpen = false }) {
-  const [open, setOpen] = useState(defaultOpen)
-  const [showAll, setShowAll] = useState(false)
-  const short = isShort(body)
-  if (short && !defaultOpen) {
-    return <p className="mt-1 text-[14px] leading-relaxed text-surface-100 whitespace-pre-wrap break-words">{body}</p>
-  }
-  const sh = shape(body)
-  const { text, truncated } = showAll ? { text: body, truncated: false } : preview(body)
-  return (
-    <div className="mt-1.5">
-      {!open ? (
-        <button onClick={() => setOpen(true)}
-                className="text-[12px] text-teal-300 hover:text-teal-200 border border-teal-500/25 hover:border-teal-500/50 px-2 py-1 transition-colors" style={{ borderRadius: 3 }}>
-          展开全文 · {sizeLabel(body)} · {sh.lines} 行
-        </button>
-      ) : (
-        <>
-          <pre className="text-[12.5px] leading-relaxed font-mono text-surface-100 bg-surface-950/70 border border-white/[0.06] p-3 overflow-x-auto whitespace-pre">{text}</pre>
-          {truncated && (
-            <div className="mt-1.5 flex items-center gap-2 text-[12px] text-surface-500">
-              <span>已预览前 {text.length} 字 · 全文 {sh.chars} 字 / {sh.lines} 行 / {sizeLabel(body)}</span>
-              <button onClick={() => setShowAll(true)} className="text-teal-300 hover:text-teal-200 border border-teal-500/30 px-1.5 py-0.5" style={{ borderRadius: 3 }}>展开全部</button>
-            </div>
-          )}
-          <div className="mt-1.5 flex gap-1.5">
-            <button onClick={() => navigator.clipboard?.writeText(body)}
-                    className="text-[11px] px-1.5 py-0.5 border border-surface-700 text-surface-400 hover:text-teal-200 hover:border-teal-500/40 transition-colors" style={{ borderRadius: 3 }}>
-              复制原文
-            </button>
-            <button onClick={() => { setOpen(false); setShowAll(false) }}
-                    className="text-[11px] px-1.5 py-0.5 border border-surface-700 text-surface-400 hover:text-teal-200 hover:border-teal-500/40 transition-colors" style={{ borderRadius: 3 }}>
-              收起
-            </button>
-          </div>
-        </>
-      )}
-    </div>
-  )
+// 点开长消息 → 详情页(独立视图)。用 pushState 改 ?msg=,App 监听 popstate 渲染详情。
+export const openDetail = (id) => {
+  const u = new URL(window.location.href)
+  u.searchParams.set('msg', id)
+  window.history.pushState(null, '', u)
+  window.dispatchEvent(new PopStateEvent('popstate'))
 }
 
 function MessageCard({ m, isNew }) {
@@ -104,16 +69,22 @@ function MessageCard({ m, isNew }) {
             </span>
           </div>
 
-          {/* 正文层 */}
+          {/* 正文层:短直接全显;长只给摘要行,整行可点进详情页看全文 */}
           {short ? (
             <p className="mt-1 text-[14px] leading-relaxed text-surface-100 whitespace-pre-wrap break-words">{m.body}</p>
           ) : (
-            <>
-              <p className="mt-1 text-[13px] leading-relaxed text-surface-300 truncate" title={firstLine(m.body)}>
+            <button onClick={() => openDetail(m.id)}
+                    className="mt-1 w-full text-left group/body cursor-pointer" title="打开详情看全文">
+              <span className="block text-[13px] leading-relaxed text-surface-300 truncate group-hover/body:text-surface-100 transition-colors">
                 {firstLine(m.body)}
-              </p>
-              <BodyView body={m.body} />
-            </>
+              </span>
+              <span className="mt-1 inline-flex items-center gap-1.5 text-[12px] font-medium text-teal-300 group-hover/body:text-teal-200">
+                看详情 · {sizeLabel(m.body)} · {shape(m.body).lines} 行
+                <svg className="w-3 h-3 transition-transform group-hover/body:translate-x-0.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
+                </svg>
+              </span>
+            </button>
           )}
         </div>
       </div>

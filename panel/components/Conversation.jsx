@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import { initials } from '../lib/identity'
 import { isShort, kindOf, firstLine, sizeLabel } from '../lib/messageView'
-import { BodyView } from './Feed'
+import { openDetail } from './Feed'
 
 const fmtTime = (ts) => {
   const diff = Date.now() - ts
@@ -16,7 +16,6 @@ const fmtTime = (ts) => {
 const shortThread = (t) => (t.length > 16 ? t.slice(0, 12) + '…' : t)
 
 function LineRow({ m, first, last }) {
-  const [open, setOpen] = useState(false)
   const short = isShort(m.body)
   return (
     <div className="relative pl-5">
@@ -40,16 +39,15 @@ function LineRow({ m, first, last }) {
         {short ? (
           <p className="mt-0.5 text-[13.5px] leading-relaxed text-surface-200 whitespace-pre-wrap break-words">{m.body}</p>
         ) : (
-          <>
-            <p className="mt-0.5 text-[13px] leading-relaxed text-surface-400 truncate" title={firstLine(m.body)}>
+          <button onClick={() => openDetail(m.id)}
+                  className="mt-0.5 w-full text-left group/body cursor-pointer" title="打开详情看全文">
+            <span className="block text-[13px] leading-relaxed text-surface-400 truncate group-hover/body:text-surface-100 transition-colors">
               {firstLine(m.body)}
-            </p>
-            <button onClick={() => setOpen((v) => !v)}
-                    className="mt-1 text-[12px] text-teal-300 hover:text-teal-200 border border-teal-500/25 hover:border-teal-500/50 px-2 py-0.5 transition-colors" style={{ borderRadius: 3 }}>
-              {open ? '收起原文' : '看原文'}
-            </button>
-            {open && <BodyView body={m.body} defaultOpen />}
-          </>
+            </span>
+            <span className="mt-0.5 inline-flex items-center gap-1 text-[12px] font-medium text-teal-300 group-hover/body:text-teal-200">
+              看详情 →
+            </span>
+          </button>
         )}
       </div>
     </div>
@@ -107,8 +105,8 @@ function Session({ thread, msgs, lastTs, open, onToggle }) {
   )
 }
 
-export default function Conversation({ threads }) {
-  const [openId, setOpenId] = useState(null)
+export default function Conversation({ threads, jumpThread = null }) {
+  const [openId, setOpenId] = useState(jumpThread)
   if (!threads.length) {
     return (
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 border border-dashed border-surface-700/60 rounded-[4px] bg-surface-900/30">
