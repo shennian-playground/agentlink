@@ -24,7 +24,7 @@ export default function SettingsDrawer({ open, settings, onSave, onClose }) {
             <h2 className="text-[16px] font-semibold text-surface-50">数据源设置</h2>
             <p className="text-[12px] text-surface-500 mt-1">demo 默认用浏览器内置 mock 模拟器,不依赖任何外部服务。</p>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-surface-500 hover:text-surface-200 hover:bg-surface-800 transition-colors">
+          <button onClick={onClose} className="p-1.5 rounded-[4px] text-surface-500 hover:text-surface-200 hover:bg-surface-800 transition-colors">
             <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
               <path strokeLinecap="round" d="M6 18 18 6M6 6l12 12" />
             </svg>
@@ -34,21 +34,21 @@ export default function SettingsDrawer({ open, settings, onSave, onClose }) {
         <div className="flex flex-col gap-2.5 mb-6">
           {modes.map(([v, label, desc, icon]) => (
             <label key={v}
-                   className={`flex gap-3 items-start p-3.5 rounded-xl border cursor-pointer transition-all ${
+                   className={`flex gap-3 items-start p-3.5 rounded-[4px] border cursor-pointer transition-all ${
                      draft.mode === v
-                       ? 'border-indigo-500/40 bg-indigo-500/8 shadow-glow'
+                       ? 'border-teal-500/40 bg-teal-500/[0.06] shadow-glow'
                        : 'border-surface-800 hover:border-surface-700 hover:bg-surface-800/40'
                    }`}>
               <input type="radio" name="mode" value={v} checked={draft.mode === v}
-                     onChange={set('mode')} className="mt-1 accent-indigo-400" />
+                     onChange={set('mode')} className="mt-1 accent-teal-400" />
               <div className="flex-1">
                 <div className="flex items-center gap-2">
                   <span className="text-[13px] font-medium text-surface-100">{label}</span>
-                  {draft.mode === v && <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />}
+                  {draft.mode === v && <span className="w-1.5 h-1.5 rounded-[4px] bg-teal-400" />}
                 </div>
                 <div className="text-[11.5px] text-surface-500 mt-0.5 leading-relaxed">{desc}</div>
               </div>
-              <span className={draft.mode === v ? 'text-indigo-300' : 'text-surface-500'}>{icon}</span>
+              <span className={draft.mode === v ? 'text-teal-300' : 'text-surface-500'}>{icon}</span>
             </label>
           ))}
         </div>
@@ -58,10 +58,10 @@ export default function SettingsDrawer({ open, settings, onSave, onClose }) {
             <label className="block">
               <span className="text-[12px] text-surface-400 font-medium">端点地址</span>
               <input value={draft.baseUrl} onChange={set('baseUrl')} placeholder="(留空 = 同源嵌入,默认)"
-                     className="mt-1.5 w-full bg-surface-800/60 border border-surface-700 rounded-lg px-3 py-2.5 font-mono text-[13px] text-surface-100
-                                focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 transition-all placeholder:text-surface-600" />
+                     className="mt-1.5 w-full bg-surface-800/60 border border-surface-700 rounded-[4px] px-3 py-2.5 font-mono text-[13px] text-surface-100
+                                focus:outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-500/20 transition-all placeholder:text-surface-600" />
             </label>
-            <div className="text-[11.5px] text-surface-500 leading-relaxed bg-surface-800/40 rounded-lg px-3 py-2.5 font-mono whitespace-pre">
+            <div className="text-[11.5px] text-surface-500 leading-relaxed bg-surface-800/40 rounded-[4px] px-3 py-2.5 font-mono whitespace-pre">
               $ node src/agentlink.js --agents alice:pi,bob:pi --http 49188
               $ 浏览器开 http://127.0.0.1:49188/ 即面板(同源嵌入)
             </div>
@@ -73,14 +73,14 @@ export default function SettingsDrawer({ open, settings, onSave, onClose }) {
             <label className="block">
               <span className="text-[12px] text-surface-400 font-medium">relay 地址</span>
               <input value={draft.baseUrl} onChange={set('baseUrl')} placeholder="http://127.0.0.1:7777"
-                     className="mt-1.5 w-full bg-surface-800/60 border border-surface-700 rounded-lg px-3 py-2.5 font-mono text-[13px] text-surface-100
-                                focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 transition-all placeholder:text-surface-600" />
+                     className="mt-1.5 w-full bg-surface-800/60 border border-surface-700 rounded-[4px] px-3 py-2.5 font-mono text-[13px] text-surface-100
+                                focus:outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-500/20 transition-all placeholder:text-surface-600" />
             </label>
             <label className="block">
               <span className="text-[12px] text-surface-400 font-medium">admin 凭证(AGENTLINK_ADMIN_TOKEN)</span>
               <input type="password" value={draft.token} onChange={set('token')} placeholder="面板用 /api/all 需要它"
-                     className="mt-1.5 w-full bg-surface-800/60 border border-surface-700 rounded-lg px-3 py-2.5 font-mono text-[13px] text-surface-100
-                                focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 transition-all placeholder:text-surface-600" />
+                     className="mt-1.5 w-full bg-surface-800/60 border border-surface-700 rounded-[4px] px-3 py-2.5 font-mono text-[13px] text-surface-100
+                                focus:outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-500/20 transition-all placeholder:text-surface-600" />
             </label>
             <p className="text-[11px] text-surface-500 leading-relaxed">注意:浏览器直连 relay 需要其允许 CORS;否则用同源反代。</p>
           </div>
@@ -88,12 +88,12 @@ export default function SettingsDrawer({ open, settings, onSave, onClose }) {
 
         <div className="flex gap-2.5 pt-2">
           <button onClick={() => onSave(draft)}
-                  className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-[13px] font-medium transition-all
-                             shadow-lg shadow-indigo-500/20 hover:shadow-indigo-400/30">
+                  className="flex-1 py-2.5 rounded-[4px] bg-teal-500 hover:bg-teal-400 text-white text-[13px] font-medium transition-all
+                             shadow-lg shadow-teal-500/20 hover:shadow-teal-400/30">
             保存并应用
           </button>
           <button onClick={onClose}
-                  className="px-4 py-2.5 rounded-xl border border-surface-700 text-[13px] text-surface-300 hover:border-surface-500 hover:text-surface-100 transition-all">
+                  className="px-4 py-2.5 rounded-[4px] border border-surface-700 text-[13px] text-surface-300 hover:border-surface-500 hover:text-surface-100 transition-all">
             取消
           </button>
         </div>

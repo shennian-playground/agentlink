@@ -39,7 +39,7 @@ function Bubble({ msg, grouped }) {
             <span className="tnum text-[10px] text-surface-600">{fmtTime(msg.ts)}</span>
           </div>
         )}
-        <div className="px-3.5 py-2.5 rounded-2xl rounded-tl-md border border-white/[0.06] bg-surface-800/80
+        <div className="px-3.5 py-2.5 rounded-[4px] rounded-tl-md border border-white/[0.06] bg-surface-800/80
                       text-[13px] leading-relaxed text-surface-100/95 whitespace-pre-wrap break-words shadow-sm"
              style={{ borderLeft: `2px solid ${nameTint(msg.from).backgroundColor}` }}>
           {msg.body}
@@ -54,7 +54,7 @@ function Session({ thread, msgs, lastTs, open, onToggle }) {
   const last = msgs[msgs.length - 1]
   const ps = participants(msgs)
   return (
-    <div className="rounded-2xl border border-white/[0.06] bg-surface-900/70 backdrop-blur-sm overflow-hidden
+    <div className="rounded-[4px] border border-white/[0.06] bg-surface-900/70 backdrop-blur-sm overflow-hidden
                     hover:border-white/[0.1] transition-colors animate-slide-up">
       {/* 会话头 */}
       <button onClick={onToggle}
@@ -112,8 +112,8 @@ export default function Conversation({ threads }) {
   const [openId, setOpenId] = useState(null)
   if (!threads.length) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 border border-dashed border-surface-700/60 rounded-2xl bg-surface-900/30">
-        <div className="w-14 h-14 rounded-2xl bg-surface-800/80 flex items-center justify-center">
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 border border-dashed border-surface-700/60 rounded-[4px] bg-surface-900/30">
+        <div className="w-14 h-14 rounded-[4px] bg-surface-800/80 flex items-center justify-center">
           <svg className="w-7 h-7 text-surface-500" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" d="M4 19V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14l-4-3H6a2 2 0 0 1-2-2Z" />
           </svg>

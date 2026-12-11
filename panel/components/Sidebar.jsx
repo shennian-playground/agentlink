@@ -1,6 +1,6 @@
-// Sidebar.jsx — 名字目录:搜索 + 头像 + 未读角标;移动端抽屉
+// Sidebar.jsx — 节点目录:搜索 + 荧光状态点 + 未读读数;移动端抽屉。
 import { useMemo, useState } from 'react'
-import { avatarStyle, initials } from '../lib/identity'
+import { hueOf, initials } from '../lib/identity'
 
 export default function Sidebar({ names, perNameUnread, filter, onPick, open, onClose }) {
   const [q, setQ] = useState('')
@@ -12,45 +12,41 @@ export default function Sidebar({ names, perNameUnread, filter, onPick, open, on
 
   return (
     <>
-      {/* 移动端遮罩 */}
       <div onClick={onClose} aria-hidden
-           className={`fixed inset-0 top-14 z-30 bg-black/60 backdrop-blur-sm lg:hidden transition-opacity duration-200 ${
+           className={`fixed inset-0 top-12 z-30 bg-black/60 lg:hidden transition-opacity duration-200 ${
              open ? 'opacity-100' : 'opacity-0 pointer-events-none'}`} />
 
-      <aside className={`fixed lg:static z-40 top-14 bottom-0 left-0 w-[280px] shrink-0 flex flex-col
-                         bg-surface-950/85 backdrop-blur-xl border-r border-white/[0.06]
+      <aside className={`fixed lg:static z-40 top-12 bottom-0 left-0 w-[272px] shrink-0 flex flex-col
+                         bg-surface-950/85 backdrop-blur-sm border-r border-teal-500/12
                          transition-transform duration-300 ease-[cubic-bezier(.32,.72,0,1)] lg:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'}`}>
-        {/* 标题 + 总数 */}
-        <div className="px-4 pt-4 pb-2 flex items-center justify-between">
-          <h2 className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-surface-500">目录</h2>
+        {/* 标题 */}
+        <div className="px-3.5 pt-3 pb-2 flex items-center justify-between">
+          <h2 className="panel-label">Node Registry</h2>
           <div className="flex items-center gap-2">
             {totalUnread > 0 && (
-              <span className="text-[10px] font-semibold tnum text-indigo-300 bg-indigo-500/10 border border-indigo-500/25 rounded-full px-2 py-0.5">
-                {totalUnread} 未读
+              <span className="tnum text-[9.5px] font-semibold text-rose-300 border border-rose-500/30 bg-rose-500/10 px-1.5 py-px">
+                {totalUnread}
               </span>
             )}
-            <span className="text-[10px] tnum text-surface-600">{names.length} 个</span>
+            <span className="tnum text-[9.5px] text-surface-600">{names.length}</span>
           </div>
         </div>
 
         {/* 搜索 */}
-        <div className="px-3 pb-2">
+        <div className="px-2.5 pb-2">
           <div className="relative">
             <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-surface-500 pointer-events-none" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z" />
             </svg>
             <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="搜索名字…"
-              spellCheck={false}
-              className="w-full h-8 pl-8 pr-7 text-[12px] font-mono bg-surface-900/70 border border-surface-800 rounded-lg
-                         placeholder:text-surface-600 text-surface-100 outline-none transition-all
-                         focus:border-indigo-500/50 focus:ring-2 focus:ring-indigo-500/15"
+              value={q} onChange={(e) => setQ(e.target.value)} placeholder="FILTER NODE…" spellCheck={false}
+              className="w-full h-7.5 pl-8 pr-6 text-[11px] font-mono bg-surface-900/70 border border-surface-700
+                         placeholder:text-surface-600 text-surface-100 outline-none transition-colors
+                         focus:border-teal-500/50" style={{ borderRadius: 2 }}
             />
             {q && (
               <button onClick={() => setQ('')} aria-label="清除"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-200 transition-colors">
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 text-surface-500 hover:text-teal-200">
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
               </button>
             )}
@@ -60,34 +56,34 @@ export default function Sidebar({ names, perNameUnread, filter, onPick, open, on
         {/* 名单 */}
         <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-0.5">
           {names.length === 0 && (
-            <div className="text-center text-surface-500 text-[12px] py-10 leading-relaxed">
-              目录为空<br /><span className="text-surface-600">agent 注册后会出现在这里</span>
+            <div className="text-center text-surface-500 font-mono text-[11px] py-10 leading-relaxed">
+              NO NODES<br /><span className="text-surface-600">注册后出现于此</span>
             </div>
           )}
           {names.length > 0 && filtered.length === 0 && (
-            <div className="text-center text-surface-500 text-[12px] py-10">没有匹配「{q}」的名字</div>
+            <div className="text-center text-surface-500 font-mono text-[11px] py-10">NO MATCH «{q}»</div>
           )}
           {filtered.map((n) => {
             const c = perNameUnread[n] || 0
             const active = filter === n
+            const h = hueOf(n)
             return (
               <button key={n} onClick={() => onPick(n)}
-                className={`group w-full flex items-center gap-2.5 pl-2 pr-2 py-[7px] rounded-xl border text-left transition-all duration-150 ${
-                  active
-                    ? 'bg-indigo-500/[0.12] border-indigo-500/40 shadow-[0_0_20px_-6px_rgba(99,102,241,.4)]'
-                    : 'border-transparent hover:bg-white/[0.04] hover:border-white/[0.06]'
-                }`}>
-                {/* 头像 */}
-                <span className="relative shrink-0 w-8 h-8 rounded-[10px] flex items-center justify-center text-[11px] font-bold text-white/95 select-none"
-                      style={avatarStyle(n)}>
-                  {initials(n)}
-                  <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-surface-950" />
+                className={`group w-full flex items-center gap-2.5 pl-2 pr-2 py-[6px] border text-left transition-colors
+                            ${active ? 'border-teal-500/40 bg-teal-500/[0.07]' : 'border-transparent hover:bg-teal-500/[0.04] hover:border-teal-500/15'}`}
+                style={{ borderRadius: 2 }}>
+                {/* 节点块 */}
+                <span className="relative shrink-0 w-7 h-7 flex items-center justify-center border"
+                      style={{ borderRadius: 2, borderColor: `hsl(${h} 60% 45% / .5)`, background: `hsl(${h} 50% 28% / .35)` }}>
+                  <span className="font-mono text-[10px] font-bold" style={{ color: `hsl(${h} 80% 75%)` }}>{initials(n)}</span>
+                  <span className="absolute -right-0.5 -bottom-0.5 w-2 h-2 rounded-full bg-teal-400 animate-blink"
+                        style={{ boxShadow: '0 0 5px rgba(45,212,191,.7)' }} />
                 </span>
-                <span className={`flex-1 truncate text-[12.5px] font-mono ${active ? 'text-indigo-200' : 'text-surface-200 group-hover:text-surface-50'}`}>
+                <span className={`flex-1 truncate font-mono text-[11.5px] ${active ? 'text-teal-200' : 'text-surface-300 group-hover:text-surface-50'}`}>
                   {n}
                 </span>
                 {c > 0 && (
-                  <span className="tnum text-[10.5px] font-semibold min-w-[22px] text-center rounded-full px-1.5 py-0.5 text-indigo-200 bg-indigo-500/20 border border-indigo-400/30">
+                  <span className="tnum text-[10px] font-bold min-w-[20px] text-center px-1 py-px text-rose-300 border border-rose-500/40 bg-rose-500/10">
                     {c > 99 ? '99+' : c}
                   </span>
                 )}
@@ -96,10 +92,10 @@ export default function Sidebar({ names, perNameUnread, filter, onPick, open, on
           })}
         </div>
 
-        {/* 底部说明 */}
-        <div className="border-t border-white/[0.05] px-4 py-3">
-          <p className="text-[10.5px] leading-relaxed text-surface-600">
-            名字 = 地址 + 凭证 + 信箱<br />点击名字即按该 agent 过滤
+        {/* 底部 */}
+        <div className="border-t border-teal-500/10 px-3.5 py-2.5">
+          <p className="font-mono text-[9px] leading-relaxed text-surface-600">
+            NODE = ADDR + CRED + MAILBOX<br />CLICK TO FILTER
           </p>
         </div>
       </aside>

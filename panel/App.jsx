@@ -6,7 +6,8 @@ import { useMemo, useState, useCallback, useRef, useEffect } from 'react'
 import { createApiClient } from './lib/api'
 import { usePolling } from './hooks/usePolling'
 import TopBar from './components/TopBar'
-import StatsRow from './components/StatsRow'
+import TelemetryBar from './components/TelemetryBar'
+import Ticker from './components/Ticker'
 import Sidebar from './components/Sidebar'
 import Feed from './components/Feed'
 import Threads from './components/Threads'
@@ -136,10 +137,11 @@ export default function App() {
 
   return (
     <div className="relative h-screen flex flex-col bg-surface-950 text-surface-200 overflow-hidden">
-      {/* 氛围背景:网格 + 顶部光晕 */}
+      {/* 氛围背景:网格 + 扫描带 + CRT 扫描线 */}
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-grid" />
-      <div aria-hidden className="pointer-events-none absolute -top-40 left-1/4 w-[560px] h-[560px] rounded-full bg-indigo-600/10 blur-[140px]" />
-      <div aria-hidden className="pointer-events-none absolute -bottom-48 right-[-10%] w-[620px] h-[620px] rounded-full bg-violet-600/10 blur-[160px]" />
+      <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute inset-x-0 h-24 bg-gradient-to-b from-teal-400/[0.05] to-transparent animate-scan" />
+      </div>
       <TopBar
         connected={connected}
         mode={settings.mode}
@@ -161,25 +163,30 @@ export default function App() {
           onClose={() => setSidebarOpen(false)}
         />
 
-        <main className="flex-1 min-w-0 flex flex-col gap-3 p-4 lg:p-5 overflow-hidden">
-          <StatsRow names={allNames.length} unread={health.data?.unread} threads={threads.length}
-                    uptime={health.data?.uptime} mode={api.mode} paused={paused} />
+        <main className="flex-1 min-w-0 flex flex-col gap-2.5 p-3 lg:p-4 overflow-hidden">
+          <TelemetryBar messages={feed.data?.messages ?? []}
+                        unread={health.data?.unread}
+                        uptime={health.data?.uptime}
+                        connected={connected}
+                        nodes={allNames.length}
+                        threads={threads.length}
+                        paused={paused} />
 
           {filter && (
-            <div className="flex items-center gap-2.5 text-xs text-surface-400 bg-indigo-500/8 border border-indigo-500/25 rounded-xl px-3.5 py-2">
-              <svg className="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+            <div className="flex items-center gap-2.5 text-xs text-surface-400 bg-teal-500/[0.06] border border-teal-500/25 px-3.5 py-2" style={{ borderRadius: 2 }}>
+              <svg className="w-3.5 h-3.5 text-teal-400" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
                 <path strokeLinecap="round" d="M12 3c2.755 0 5.455.232 8.083.678.503.09.955.328 1.27.691.296.337.443.754.443 1.188v9.801" />
               </svg>
-              筛选：<b className="font-mono text-indigo-300">{filter}</b>
+              筛选：<b className="font-mono text-teal-300">{filter}</b>
               <button onClick={() => setFilter(null)}
-                      className="ml-auto px-2.5 py-1 rounded-lg border border-surface-700 hover:border-indigo-400/50 hover:bg-indigo-500/10 text-[11px] transition-all">
+                      className="ml-auto px-2.5 py-1 border border-surface-700 hover:border-teal-400/50 hover:bg-teal-500/10 font-mono text-[11px] transition-all" style={{ borderRadius: 2 }}>
                 清除
               </button>
             </div>
           )}
 
           {feed.error && (
-            <div className="flex items-center gap-2 text-xs text-rose-300 bg-rose-500/8 border border-rose-500/25 rounded-xl px-3.5 py-2.5">
+            <div className="flex items-center gap-2 text-xs text-rose-300 bg-rose-500/[0.07] border border-rose-500/25 px-3.5 py-2.5" style={{ borderRadius: 2 }}>
               <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
                 <path strokeLinecap="round" d="M12 9v3.75m0 3.75h.008M12 9V4.5" />
                 <circle cx="12" cy="12" r="9" />
@@ -191,19 +198,19 @@ export default function App() {
 
           {/* Tab 切换:投递流(原始) / 流向(拓扑) / Thread 归组(派生) */}
           <div className="flex items-center gap-1.5">
-            {[['feed', '投递流'], ['flow', '流向'], ['threads', 'Thread 归组']].map(([k, label]) => (
+            {[['feed', 'DELIVERY STREAM'], ['flow', 'TOPOLOGY'], ['threads', 'THREAD GROUP']].map(([k, label]) => (
               <button key={k} onClick={() => setTab(k)}
-                className={`relative px-4 py-2 rounded-lg text-[13px] font-medium transition-all ${
+                className={`relative px-3.5 py-1.5 font-mono text-[11px] font-semibold tracking-wide border transition-colors ${
                   tab === k
-                    ? 'bg-surface-800 text-surface-100 border border-surface-700 shadow-sm'
-                    : 'text-surface-400 hover:text-surface-200 hover:bg-surface-800/40'
-                }`}>
+                    ? 'bg-teal-500/12 text-teal-200 border-teal-500/40'
+                    : 'text-surface-500 border-surface-700 hover:text-teal-200 hover:border-teal-500/30'
+                }`} style={{ borderRadius: 2 }}>
                 {label}
-                {tab === k && <div className="absolute -bottom-px left-1/2 -translate-x-1/2 w-6 h-0.5 bg-indigo-400 rounded-full" />}
+                {tab === k && <div className="absolute -bottom-px left-1/2 -translate-x-1/2 w-6 h-0.5 bg-teal-400 rounded-full" />}
               </button>
             ))}
-            <span className="ml-auto text-[11px] text-surface-600">
-              只读旁观 · {paused ? '已暂停' : '轮询 2s'}
+            <span className="ml-auto font-mono text-[10px] text-surface-600">
+              {paused ? 'POLL HELD' : 'POLL 2s'} · READ-ONLY
             </span>
           </div>
 
@@ -213,6 +220,12 @@ export default function App() {
           {tab === 'threads' && <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} />}
         </main>
       </div>
+
+      {/* 底部数据流 */}
+      <Ticker messages={feed.data?.messages ?? []} />
+
+      {/* CRT 扫描线(叠最上层,不拦截交互) */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 crt-lines z-[60]" />
 
       <SettingsDrawer open={settingsOpen} settings={settings} onSave={saveSettings}
                       onClose={() => setSettingsOpen(false)} />

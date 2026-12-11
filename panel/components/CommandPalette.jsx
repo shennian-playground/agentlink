@@ -66,15 +66,15 @@ export default function CommandPalette({ open, onClose, names, filter, onPickAge
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-[16vh] px-4"
          role="dialog" aria-modal="true" aria-label="命令面板">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm animate-fade-in" onClick={onClose} />
-      <div className="relative w-full max-w-lg rounded-2xl border border-white/[0.08] bg-surface-900/95 backdrop-blur-xl shadow-2xl shadow-black/50 overflow-hidden animate-scale-in">
+      <div className="relative w-full max-w-lg rounded-[4px] border border-white/[0.08] bg-surface-900/95 backdrop-blur-xl shadow-2xl shadow-black/50 overflow-hidden animate-scale-in">
         <div className="flex items-center gap-3 px-4 h-14 border-b border-white/[0.06]">
-          <svg className="w-4 h-4 text-indigo-300 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+          <svg className="w-4 h-4 text-teal-300 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
             <circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" />
           </svg>
           <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)}
                  placeholder="跳转到 agent / 执行动作…"
                  className="flex-1 bg-transparent outline-none text-[14px] text-surface-100 placeholder:text-surface-600" />
-          <kbd className="text-[10px] px-1.5 py-0.5 rounded-md border border-surface-700 bg-surface-800 text-surface-500">ESC</kbd>
+          <kbd className="text-[10px] px-1.5 py-0.5 rounded-[4px] border border-surface-700 bg-surface-800 text-surface-500">ESC</kbd>
         </div>
         <div ref={listRef} className="max-h-[46vh] overflow-y-auto py-2">
           {items.length === 0 && (
@@ -82,12 +82,12 @@ export default function CommandPalette({ open, onClose, names, filter, onPickAge
           )}
           {items.map((it, i) => (
             <button key={it.id} data-idx={i} onMouseMove={() => setIdx(i)} onClick={() => { it.run(); onClose() }}
-              className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${i === idx ? 'bg-indigo-500/[0.12]' : ''}`}>
+              className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${i === idx ? 'bg-teal-500/[0.12]' : ''}`}>
               {it.avatar
-                ? <span className="w-6 h-6 rounded-md bg-gradient-to-br from-indigo-500 to-violet-600 text-[10px] font-bold text-white flex items-center justify-center uppercase">{it.avatar.slice(0, 2)}</span>
+                ? <span className="w-6 h-6 rounded-[4px] bg-gradient-to-br from-teal-500 to-teal-600 text-[10px] font-bold text-white flex items-center justify-center uppercase">{it.avatar.slice(0, 2)}</span>
                 : <svg className="w-4 h-4 text-surface-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d={it.icon} /></svg>}
               <span className="flex-1 truncate text-[13px] text-surface-100">{it.label}</span>
-              {it.badge && <span className="text-[10px] px-1.5 py-0.5 rounded border border-indigo-500/30 text-indigo-300 bg-indigo-500/10">{it.badge}</span>}
+              {it.badge && <span className="text-[10px] px-1.5 py-0.5 rounded border border-teal-500/30 text-teal-300 bg-teal-500/10">{it.badge}</span>}
               <span className="text-[10.5px] text-surface-600">{it.hint}</span>
             </button>
           ))}

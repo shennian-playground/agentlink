@@ -65,8 +65,8 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
 
   if (names.length === 0 || edges.length === 0) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 border border-dashed border-surface-700/60 rounded-2xl bg-surface-900/30">
-        <div className="w-14 h-14 rounded-2xl bg-surface-800/80 flex items-center justify-center">
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 border border-dashed border-surface-700/50 bg-surface-900/30">
+        <div className="w-14 h-14 border border-surface-700/60 bg-surface-800/80 flex items-center justify-center">
           <svg className="w-7 h-7 text-surface-500" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
             <circle cx="12" cy="5" r="2.5" /><circle cx="5" cy="19" r="2.5" /><circle cx="19" cy="19" r="2.5" />
             <path strokeLinecap="round" d="m11 7-5 9.5M13 7l5 9.5M7.5 19h9" />
@@ -80,16 +80,16 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
 
   return (
     <section className="flex-1 min-h-0 flex flex-col items-stretch gap-2">
-      <div className="rounded-2xl border border-white/[0.06] bg-surface-900/60 backdrop-blur-sm overflow-hidden">
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-full"
+      <div className="panel-card corner-frame relative overflow-hidden"><div aria-hidden className="absolute inset-0 bg-grid"></div>
+        
+        <svg viewBox={`0 0 ${W} ${H}`} className="relative w-full h-full"
              style={{ maxHeight: 'calc(100vh - 360px)', minHeight: 380 }}>
           <defs>
             {Array.from(new Set(edges.map((e) => e.from))).map((n) => {
-              const h = hueOf(n)
               return (
                 <marker key={n} id={`arr-${n}`} viewBox="0 0 10 10" refX="8" refY="5"
                         markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                  <path d="M 0 1 L 9 5 L 0 9 z" fill={`hsl(${h} 72% 64%)`} />
+                  <path d="M 0 1 L 9 5 L 0 9 z" fill="#2dd4bf" />
                 </marker>
               )
             })}
@@ -101,12 +101,11 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
             if (!p || !q) return null
             const w = Math.min(1.5 + (e.count / maxCount) * 7, 8.5)
             const dim = hover ? (incident(e) ? 1 : 0.08) : (hoverEdge ? (hoverEdge === e ? 1 : 0.18) : 0.62)
-            const h = hueOf(e.from)
             return (
               <g key={`${e.from}\u2192${e.to}`}
                  onMouseEnter={() => setHoverEdge(e)} onMouseLeave={() => setHoverEdge(null)}
                  style={{ transition: 'opacity .18s' , opacity: dim, cursor: 'pointer' }}>
-                <path d={arc(p, q)} fill="none" stroke={`hsl(${h} 72% 64%)`}
+                <path d={arc(p, q)} fill="none" stroke="#2dd4bf"
                       strokeWidth={w} strokeOpacity={0.85} strokeLinecap="round"
                       markerEnd={`url(#arr-${e.from})`} />
                 {/* 透明加宽命中区 */}
@@ -128,7 +127,7 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
                 {unread > 0 && (
                   <circle r={NODE + 6} fill={`hsl(${hueOf(n.name)} 70% 55%)`} fillOpacity={0.16} />
                 )}
-                <circle r={NODE} fill="url(#none)" stroke={active ? 'rgba(129,140,248,.9)' : 'rgba(255,255,255,.12)'}
+                <circle r={NODE} fill="url(#none)" stroke={active ? 'rgba(45,212,191,.95)' : 'rgba(255,255,255,.12)'}
                         strokeWidth={active ? 2.5 : 1.2} />
                 {/* 头像底色用渐变近似 */}
                 <circle r={NODE} fill={`hsl(${hueOf(n.name)} 58% 42%)`} opacity={0.92} />
@@ -139,14 +138,14 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
                 </text>
                 {/* 名字标签 */}
                 <text textAnchor="middle" dy={NODE + 17} fontSize="11.5" fontWeight="500"
-                      fill={active ? '#a5b4fc' : '#aab2c2'}
+                      fill={active ? '#99f6e4' : '#aab2c2'}
                       style={{ fontFamily: 'JetBrains Mono, monospace', userSelect: 'none' }}>
                   {n.name}
                 </text>
                 {/* 未读角标 */}
                 {unread > 0 && (
                   <g transform={`translate(${NODE * 0.72} ${-NODE * 0.78})`}>
-                    <circle r={9} fill="#6366f1" stroke="#0b0d12" strokeWidth={1.5} />
+                    <circle r={9} fill="#2dd4bf" stroke="#0b0d12" strokeWidth={1.5} />
                     <text textAnchor="middle" dy="3" fontSize="9" fontWeight="700" fill="#fff">
                       {unread > 99 ? '99+' : unread}
                     </text>
@@ -159,7 +158,7 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
       </div>
 
       {/* 边明细列表 */}
-      <div className="rounded-2xl border border-white/[0.06] bg-surface-900/60 backdrop-blur-sm px-4 py-3">
+      <div className="panel-card px-4 py-3">
         <div className="flex items-center gap-2 mb-2">
           <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-surface-500">投递关系</span>
           <span className="text-[10px] text-surface-600 ml-auto">边粗 = 投递量 · 悬停高亮 · 点节点筛选</span>
@@ -169,11 +168,11 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
             <div key={`${e.from}\u2192${e.to}`}
                  onMouseEnter={() => setHoverEdge(e)} onMouseLeave={() => setHoverEdge(null)}
                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11.5px] transition-colors
-                            ${hoverEdge === e ? 'border-indigo-400/40 bg-indigo-500/10' : 'border-white/[0.05] bg-surface-900/50 hover:border-white/[0.1]'}`}>
+                            ${hoverEdge === e ? 'border-teal-400/40 bg-teal-500/10' : 'border-white/[0.05] bg-surface-900/50 hover:border-teal-500/20'}`}>
               <span className="font-mono font-semibold" style={{ color: `hsl(${hueOf(e.from)} 80% 76%)` }}>{e.from}</span>
               <svg className="w-3 h-3 text-surface-600 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" /></svg>
               <span className="font-mono font-semibold" style={{ color: `hsl(${hueOf(e.to)} 80% 76%)` }}>{e.to}</span>
-              <span className="ml-auto tnum text-[10.5px] font-semibold text-indigo-300">{e.count}</span>
+              <span className="ml-auto tnum text-[10.5px] font-semibold text-teal-300">{e.count}</span>
             </div>
           ))}
         </div>

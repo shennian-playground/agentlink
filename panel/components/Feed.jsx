@@ -1,16 +1,14 @@
-// Feed.jsx — 消息流:头像 + 色条 + thread 归组,自动贴底
+// Feed.jsx — 投递流(终端式日志):SEQ | TIME | FROM → TO | THREAD | BODY
+// 硬边、等宽列对齐、新条脉冲高亮 —— 遥测终端观感,不是聊天卡片。
 import { useEffect, useRef } from 'react'
-import { avatarStyle, initials, nameTint, barColor } from '../lib/identity'
+import { hueOf } from '../lib/identity'
 
-const fmtTime = (ts) => {
+const pad = (n, w) => String(n).padStart(w, '0')
+const fmtClock = (ts) => {
   const d = new Date(ts)
-  const diff = Date.now() - ts
-  if (diff < 10_000) return '刚刚'
-  if (diff < 60_000) return `${Math.floor(diff / 1000)}s 前`
-  if (diff < 3600_000) return `${Math.floor(diff / 60_000)}m 前`
-  return d.toLocaleTimeString('zh-CN', { hour12: false })
+  return `${pad(d.getHours(), 2)}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`
 }
-const shortThread = (t) => (t.length > 14 ? t.slice(0, 10) + '…' : t)
+const shortThread = (t) => (t.length > 16 ? t.slice(0, 12) + '…' : t)
 
 export default function Feed({ messages, loading }) {
   const boxRef = useRef(null)
@@ -23,15 +21,12 @@ export default function Feed({ messages, loading }) {
 
   if (loading) {
     return (
-      <div className="flex-1 min-h-0 overflow-auto space-y-2.5 pr-1">
-        {Array.from({ length: 5 }).map((_, i) => (
-          <div key={i} className="rounded-xl border border-white/[0.05] bg-surface-900/60 p-4 flex gap-3 animate-pulse">
-            <div className="skeleton w-9 h-9 rounded-xl shrink-0" />
-            <div className="flex-1 space-y-2">
-              <div className="skeleton h-3 w-40" />
-              <div className="skeleton h-3.5 w-3/4" />
-              <div className="skeleton h-3.5 w-1/2" />
-            </div>
+      <div className="flex-1 min-h-0 overflow-auto p-2 space-y-1.5">
+        {Array.from({ length: 12 }).map((_, i) => (
+          <div key={i} className="flex items-center gap-3">
+            <div className="skeleton h-3 w-16 shrink-0" />
+            <div className="skeleton h-3 w-24 shrink-0" />
+            <div className="skeleton h-3.5 flex-1" />
           </div>
         ))}
       </div>
@@ -40,71 +35,69 @@ export default function Feed({ messages, loading }) {
 
   if (messages.length === 0) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 border border-dashed border-surface-700/60 rounded-2xl bg-surface-900/30">
-        <div className="w-14 h-14 rounded-2xl bg-surface-800/80 flex items-center justify-center">
-          <svg className="w-7 h-7 text-surface-500" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 6 8.38 8.38 0 0 1-3.8-.9L3 21l1.6-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 6-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" />
-          </svg>
-        </div>
-        <div className="text-[13px] text-surface-400 font-medium">暂无消息</div>
-        <div className="text-[11px] text-surface-600">开启模拟或等一封新邮件</div>
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 border border-dashed border-surface-700/50 bg-surface-900/30">
+        <svg className="w-7 h-7 text-surface-600" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
+          <path strokeLinecap="round" d="M4 6h16M4 12h16M4 18h10" />
+        </svg>
+        <div className="font-mono text-[12px] text-surface-400">AWAITING DELIVERIES</div>
+        <div className="font-mono text-[10px] text-surface-600">等待投递进入窗口</div>
       </div>
     )
   }
 
+  const newestId = messages[0]?.id
+  const newestTs = messages[0]?.ts
+
   return (
     <section ref={boxRef}
              onScroll={(e) => { stick.current = e.currentTarget.scrollTop < 80 }}
-             className="flex-1 min-h-0 overflow-auto pr-1 flex flex-col gap-2">
-      {messages.map((m) => (
-        <article key={m.id}
-                 className="group relative rounded-xl border border-white/[0.05] bg-surface-900/70 hover:bg-surface-900 hover:border-white/[0.09]
-                            transition-all duration-200 overflow-hidden animate-slide-up">
-          {/* 左缘色条 = 发送者 */}
-          <div className="absolute left-0 top-0 bottom-0 w-[3px] opacity-70 group-hover:opacity-100 transition-opacity"
-               style={{ background: `linear-gradient(180deg, ${barColor(m.from)}, transparent 130%)` }} />
-          <div className="pl-4 pr-4 py-3 flex gap-3">
-            {/* 头像 */}
-            <span className="shrink-0 w-9 h-9 rounded-[10px] flex items-center justify-center text-[11px] font-bold text-white/95 select-none mt-0.5"
-                  style={avatarStyle(m.from)}>
-              {initials(m.from)}
+             className="flex-1 min-h-0 overflow-auto pr-1 font-mono text-[12px] leading-relaxed">
+      {/* 列头 */}
+      <div className="sticky top-0 z-10 flex items-center gap-3 px-2.5 py-1 bg-surface-950/95 border-b border-teal-500/15 backdrop-blur-sm">
+        <span className="w-14 shrink-0 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-surface-600">SEQ</span>
+        <span className="w-28 shrink-0 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-surface-600">TIME</span>
+        <span className="w-56 shrink-0 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-surface-600">ROUTE</span>
+        <span className="w-28 shrink-0 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-surface-600">THREAD</span>
+        <span className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-surface-600">PAYLOAD</span>
+      </div>
+
+      {messages.map((m) => {
+        const isNew = m.id === newestId
+        return (
+          <div key={m.id}
+               className={`group flex items-start gap-3 px-2.5 py-1.5 border-b border-surface-800/60 hover:bg-teal-500/[0.04] transition-colors ${isNew ? 'animate-flash' : ''}`}>
+            <span className="w-14 shrink-0 tnum text-[11px] text-surface-500">{pad(m.seq, 5)}</span>
+            <span className="w-28 shrink-0 tnum text-[11px] text-teal-400/80">{fmtClock(m.ts)}</span>
+            <span className="w-56 shrink-0 flex items-center gap-1 text-[11.5px] font-semibold">
+              <span style={{ color: `hsl(${hueOf(m.from)} 75% 66%)` }}>{m.from}</span>
+              <svg className="w-3 h-3 text-surface-600 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path strokeLinecap="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
+              </svg>
+              <span style={{ color: `hsl(${hueOf(m.to)} 75% 66%)` }}>{m.to}</span>
             </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11.5px] font-semibold font-mono px-2 py-0.5 rounded-md border"
-                      style={nameTint(m.from)}>
-                  {m.from}
-                </span>
-                <svg className="w-3.5 h-3.5 text-surface-600" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
-                </svg>
-                <span className="text-[11.5px] font-semibold font-mono px-2 py-0.5 rounded-md border"
-                      style={nameTint(m.to)}>
-                  {m.to}
-                </span>
-                <span className="tnum text-[10.5px] text-surface-500">{fmtTime(m.ts)}</span>
-                <span className="tnum text-[10px] text-surface-600">#{m.seq}</span>
-                <span className="ml-auto tnum text-[9.5px] px-2 py-0.5 rounded-full border border-surface-800 text-surface-500 bg-surface-900/60" title={m.thread}>
-                  {shortThread(m.thread)}
-                </span>
-              </div>
-              <div className="mt-1.5 text-[13px] leading-relaxed text-surface-100/90 whitespace-pre-wrap break-words">
-                {m.body}
-              </div>
-              <div className="mt-1.5 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                <button onClick={() => navigator.clipboard?.writeText(m.body)}
-                        className="text-[10px] px-2 py-0.5 rounded-md border border-surface-800 text-surface-500 hover:text-surface-200 hover:border-surface-600 transition-colors">
-                  复制正文
-                </button>
-                <button onClick={() => navigator.clipboard?.writeText(m.thread)}
-                        className="text-[10px] px-2 py-0.5 rounded-md border border-surface-800 text-surface-500 hover:text-surface-200 hover:border-surface-600 transition-colors">
-                  复制 thread
-                </button>
-              </div>
-            </div>
+            <span className="w-28 shrink-0 tnum text-[10.5px] text-surface-600" title={m.thread}>
+              {shortThread(m.thread)}
+            </span>
+            <span className="min-w-0 flex-1 text-[12.5px] text-surface-200 whitespace-pre-wrap break-words pr-2">{m.body}</span>
+            <span className="flex shrink-0 gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+              <button onClick={() => navigator.clipboard?.writeText(m.body)}
+                      className="text-[9px] px-1.5 py-0.5 border border-surface-700 text-surface-500 hover:text-teal-200 hover:border-teal-500/40 transition-colors">
+                BODY
+              </button>
+              <button onClick={() => navigator.clipboard?.writeText(m.thread)}
+                      className="text-[9px] px-1.5 py-0.5 border border-surface-700 text-surface-500 hover:text-teal-200 hover:border-teal-500/40 transition-colors">
+                ID
+              </button>
+            </span>
           </div>
-        </article>
-      ))}
+        )
+      })}
+
+      {/* 尾部光标 */}
+      <div className="flex items-center gap-2 px-2.5 py-2 text-[11px] text-surface-600">
+        <span className="w-1.5 h-3 bg-teal-400 animate-blink inline-block" />
+        <span className="tnum">END OF WINDOW · {messages.length} RECORDS</span>
+      </div>
     </section>
   )
 }
