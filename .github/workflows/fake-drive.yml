@@ -1,23 +1,17 @@
 name: fake-drive
 
-on:
-  push:
-    branches: [agentlink, main]
-  pull_request:
-
 # 五家 CLI 驱动的假供应商集成测试(零真实 token)。
-# 设计:
-# - pi / opencode / claude / codex 全部从 npm 依赖解析(npm ci),不需要全局安装;
-# - dsh(@deepseek-ai/dsh)的依赖树依赖 hoist 后会缺 cordis-plugin-* 等 peer 包,
-#   只能全局安装(和本机开发环境一致),用 `npm root -g` 动态定位 bin,不硬编码路径;
-# - ~/.npm 缓存由 setup-node 持久化(自托管机器上天然持久),dsh 全局安装第二次起秒级完成;
-# - 不要缓存 ~/.claude / ~/.pi / ~/.codex —— 测试全部走 CLAUDE_CONFIG_DIR / 临时 HOME 沙箱,
-#   这些目录若进缓存既浪费又可能泄密;
-# - runner 用 self-hosted(用户指定"在 CI 机器里面");若改用 GitHub 托管,把 runs-on 改成 ubuntu-latest。
+# 只手动触发(workflow_dispatch),不随 push 自动跑;目前不实测,仅作定义。
+# 跑在 GitHub 免费 runner(ubuntu-latest),不碰开发者本机;依赖全部走 setup-node 的
+# ~/.npm 缓存(key 含 package-lock.json hash),第二次起 dsh 全局安装秒级完成。
+# 注:不要缓存 ~/.claude / ~/.pi / ~/.codex —— 测试全部走 CLAUDE_CONFIG_DIR / 临时 HOME 沙箱。
+
+on:
+  workflow_dispatch:
 
 jobs:
   test:
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +25,7 @@ jobs:
         run: npm ci
 
       - name: Install dsh (global)
+        # dsh 依赖树 hoist 后缺 cordis-plugin-* 等 peer 包,只能全局装(与本机一致)
         run: npm install -g @deepseek-ai/dsh@0.2.2-rc.5 --prefer-offline
 
       - name: Export DSH_BIN_JS
