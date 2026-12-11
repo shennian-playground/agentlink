@@ -158,7 +158,7 @@ test('5 家 driver + 假供应商(沙箱内,零真 token,零残留)', async (t) 
       try {
         const s = await drv.create({ cwd: sb.cwd, model: 'fake-model' });
         const reply = await withTimeout(drv.drive(s, '1+1=?'), 'pi drive');
-        assert.ok(String(reply).length > 0, `pi drive 无回复: ${JSON.stringify(reply).slice(0, 80)}`);
+        assert.ok(String(reply).includes('FAKE-REPLY'), `pi drive 没拿到假供应商回复: ${JSON.stringify(reply).slice(0, 80)}`);
         console.log('  [pi]', String(reply).slice(0, 60));
         await drv.dispose(s);
       } finally {
@@ -186,7 +186,7 @@ test('5 家 driver + 假供应商(沙箱内,零真 token,零残留)', async (t) 
       try {
         const s = await drv.create({ cwd: sb.cwd, model: 'fake-model', provider: 'fake' });
         const reply = await withTimeout(drv.drive(s, '1+1=?'), 'opencode drive');
-        assert.ok(String(reply).length > 0, `opencode drive 无回复: ${JSON.stringify(reply).slice(0, 80)}`);
+        assert.ok(String(reply).includes('FAKE-REPLY'), `opencode drive 没拿到假供应商回复: ${JSON.stringify(reply).slice(0, 80)}`);
         console.log('  [opencode]', String(reply).slice(0, 60));
         await drv.dispose(s);
       } finally {

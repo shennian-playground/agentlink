@@ -8,8 +8,17 @@
 // (跟 Python 官方 SDK 的 `dsh --profile sdk-minimal` 同款),可用 DSH_LAUNCH_COMMAND / DSH_LAUNCH_ARGS 覆盖。
 import { extractLastAssistantText, normalizeModel } from './index.js';
 
+// dsh bin 解析顺序:DSH_BIN_JS env > 本地 node_modules(devDependency,CI 用)> 全局路径。
+import { createRequire } from 'node:module';
 const DSH_BIN_JS =
-  process.env.DSH_BIN_JS || '/usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js';
+  process.env.DSH_BIN_JS ||
+  (() => {
+    try {
+      return createRequire(import.meta.url).resolve('@deepseek-ai/dsh/lib/bin.js');
+    } catch {
+      return '/usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js';
+    }
+  })();
 const DSH_PROFILE = process.env.DSH_PROFILE || 'sdk-minimal';
 
 /** 组装 launch spec(command + args)。默认 `node <bin.js> --profile <profile>`。 */

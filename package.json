@@ -37,5 +37,8 @@
       "package": "@earendil-works/pi-coding-agent",
       "expected": "1.4.0"
     }
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.4.0"
   }
 }
