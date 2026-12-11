@@ -11,6 +11,7 @@ import Sidebar from './components/Sidebar'
 import Feed from './components/Feed'
 import Threads from './components/Threads'
 import Conversation from './components/Conversation'
+import Flow from './components/Flow'
 import SettingsDrawer from './components/SettingsDrawer'
 import CommandPalette from './components/CommandPalette'
 
@@ -22,7 +23,10 @@ const loadSettings = () => ({
 
 export default function App() {
   const [settings, setSettings] = useState(loadSettings)
-  const [tab, setTab] = useState('threads')          // threads(对话) | feed(轨迹)
+  const [tab, setTab] = useState(() => {
+    const t = new URLSearchParams(window.location.search).get('tab')
+    return ['feed', 'flow', 'threads'].includes(t) ? t : 'feed'
+  })          // feed(投递流) | flow(流向) | threads(归组)
   const [filter, setFilter] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -185,9 +189,9 @@ export default function App() {
             </div>
           )}
 
-          {/* Tab 切换:对话(默认) / 轨迹 */}
+          {/* Tab 切换:投递流(原始) / 流向(拓扑) / Thread 归组(派生) */}
           <div className="flex items-center gap-1.5">
-            {[['threads', '对话'], ['feed', '投递轨迹']].map(([k, label]) => (
+            {[['feed', '投递流'], ['flow', '流向'], ['threads', 'Thread 归组']].map(([k, label]) => (
               <button key={k} onClick={() => setTab(k)}
                 className={`relative px-4 py-2 rounded-lg text-[13px] font-medium transition-all ${
                   tab === k
@@ -203,9 +207,10 @@ export default function App() {
             </span>
           </div>
 
-          {tab === 'feed'
-            ? <Feed messages={shownMessages} loading={feed.loading} />
-            : <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} />}
+          {tab === 'feed' && <Feed messages={shownMessages} loading={feed.loading} />}
+          {tab === 'flow' && <Flow names={allNames} messages={feed.data?.messages ?? []}
+                                  perNameUnread={perNameUnread} filter={filter} onPick={pickName} />}
+          {tab === 'threads' && <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} />}
         </main>
       </div>
 
