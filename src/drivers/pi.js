@@ -16,9 +16,19 @@ function piSessionsRoot() {
     : join(homedir(), '.pi', 'agent', 'sessions');
 }
 
-const PI_SDK_PATH =
-  process.env.PI_SDK_PATH ||
+// Pi SDK 加载:PI_SDK_PATH env 优先;否则走 ESM 包名解析(devDependency 装在本地 node_modules 时直接吃到;
+// 本地开发没装 devDeps 时回退到全局 @agegr/pi-web 内嵌的那份)。
+const PI_SDK_LOCAL = '@earendil-works/pi-coding-agent';
+const PI_SDK_GLOBAL =
   '/usr/local/lib/node_modules/@agegr/pi-web/node_modules/@earendil-works/pi-coding-agent/dist/index.js';
+async function importPiSdk() {
+  if (process.env.PI_SDK_PATH) return import(process.env.PI_SDK_PATH);
+  try {
+    return await import(PI_SDK_LOCAL);
+  } catch {
+    return import(PI_SDK_GLOBAL);
+  }
+}
 
 /**
  * 读 Pi 会话文件里最后一次 model_change 事件 → {provider, modelId}。
@@ -61,7 +71,7 @@ export default {
   name: 'pi',
 
   async create({ cwd, model } = {}) {
-    const SDK = await import(PI_SDK_PATH);
+    const SDK = await importPiSdk();
     const { createAgentSession, ModelRuntime, resolveCliModel } = SDK;
     const workDir = cwd || process.cwd();
 
