@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react'
 import { hueOf, initials } from '../lib/identity'
 
-export default function Sidebar({ names, perNameUnread, filter, onPick, open, onClose }) {
+export default function Sidebar({ names, descriptions = {}, perNameUnread, filter, onPick, open, onClose }) {
   const [q, setQ] = useState('')
   const filtered = useMemo(() => {
     const t = q.trim().toLowerCase()
@@ -71,15 +71,26 @@ export default function Sidebar({ names, perNameUnread, filter, onPick, open, on
               <button key={n} onClick={() => onPick(n)}
                 className={`group w-full flex items-center gap-2.5 pl-2 pr-2 py-[6px] border text-left transition-colors
                             ${active ? 'border-teal-500/40 bg-teal-500/[0.07]' : 'border-transparent hover:bg-teal-500/[0.04] hover:border-teal-500/15'}`}
-                style={{ borderRadius: 2 }}>
+                style={{ borderRadius: 2 }}
+                title={descriptions[n] ? `${n}\n${descriptions[n]}` : n}>
                 {/* 节点块 */}
                 <span className="relative shrink-0 w-7 h-7 flex items-center justify-center border"
                       style={{ borderRadius: 2, borderColor: `hsl(${h} 60% 45% / .5)`, background: `hsl(${h} 50% 28% / .35)` }}>
                   <span className="font-mono text-[11px] font-bold" style={{ color: `hsl(${h} 80% 75%)` }}>{initials(n)}</span>
                   <span className="absolute -right-0.5 -bottom-0.5 w-2 h-2 rounded-full bg-teal-400" />
                 </span>
-                <span className={`flex-1 truncate font-mono text-[13px] ${active ? 'text-teal-200' : 'text-surface-300 group-hover:text-surface-50'}`}>
-                  {n}
+                <span className="min-w-0 flex-1">
+                  <span className={`block truncate font-mono text-[13px] ${active ? 'text-teal-200' : 'text-surface-300 group-hover:text-surface-50'}`}>
+                    {n}
+                  </span>
+                  {/* 能力卡片:注册时带的一句话说清这 agent 干什么(学 a2a-ui AgentCard) */}
+                  {descriptions[n] ? (
+                    <span className="block truncate text-[11px] leading-snug text-surface-500" title={descriptions[n]}>
+                      {descriptions[n]}
+                    </span>
+                  ) : (
+                    <span className="block text-[10.5px] leading-snug text-surface-600/70">未标注能力</span>
+                  )}
                 </span>
                 {c > 0 && (
                   <span className="tnum text-[11px] font-bold min-w-[22px] text-center px-1 py-px text-rose-300 border border-rose-500/40 bg-rose-500/10">

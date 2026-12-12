@@ -107,8 +107,9 @@ async function main() {
   if (cmd === 'register') {
     const client = new Client(loadClientConfig(process.env));
     const name = argv[1];
-    if (!name) throw new Error('usage: register <name>');
-    const r = await client.register(name);
+    if (!name) throw new Error('usage: register <name> [--desc "what this agent does"]');
+    const desc = argValue(argv, '--desc');
+    const r = await client.register(name, desc);
     console.log(JSON.stringify(r));
     return;
   }

@@ -61,6 +61,7 @@ export class Store {
     this.seqCursor = 0;          // 最大 seq;落盘模式从 transcript 文件恢复
     this.threadTitlesPath = path.join(this.dir, 'thread-titles.json');
     this.threadTitles = {};      // threadId → human title (first-class conversation)
+    this.descriptions = {};      // name → 能力描述 (agent 卡片)
     this._load();
   }
 
@@ -95,7 +96,7 @@ export class Store {
 
   _saveNames() {
     const tmp = this.namesPath + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify([...this.registered]), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ names: [...this.registered], descriptions: this.descriptions }), { mode: 0o600 });
     fs.renameSync(tmp, this.namesPath);
   }
 
@@ -120,9 +121,16 @@ export class Store {
     }
     if (fs.existsSync(this.namesPath)) {
       try {
-        const list = JSON.parse(fs.readFileSync(this.namesPath, 'utf8'));
-        for (const n of (Array.isArray(list) ? list : [])) {
+        const raw = JSON.parse(fs.readFileSync(this.namesPath, 'utf8'));
+        // 兼容两种形状: 旧版纯字符串数组; 新版 { names: [...], descriptions: {...} }
+        const list = Array.isArray(raw) ? raw : (raw?.names ?? []);
+        for (const n of list) {
           if (typeof n === 'string' && validName(n)) this.registered.add(n);
+        }
+        if (raw?.descriptions && typeof raw.descriptions === 'object') {
+          for (const [k, v] of Object.entries(raw.descriptions)) {
+            if (validName(k) && typeof v === 'string') this.descriptions[k] = v;
+          }
         }
       } catch {
         /* start with an empty directory */
@@ -153,7 +161,7 @@ export class Store {
    * Register a unique name for the calling session. The name becomes its address
    * and credential. Fails if the name is taken or malformed.
    */
-  register(name) {
+  register(name, description) {
     if (!validName(name)) {
       throw new Error('invalid name (use 1-64 chars: letters, digits, . _ -; must start with a letter or digit)');
     }
@@ -161,6 +169,7 @@ export class Store {
       throw new Error(`name "${name}" is already taken`);
     }
     this.registered.add(name);
+    if (description) this.descriptions[name] = String(description).slice(0, 200);
     this._saveNames();
     return { name, registered: true };
   }
@@ -174,6 +183,7 @@ export class Store {
     this._rewriteMessages();
     if (had) {
       this.registered.delete(name);
+      delete this.descriptions[name];
       this._saveNames();
     }
     return { name, unregistered: had };
@@ -208,6 +218,11 @@ export class Store {
   /** The directory: all currently registered names (sorted). */
   listNames() {
     return [...this.registered].sort();
+  }
+
+  /** 能力描述(agent 卡片): name → 一句话说明这 agent 干什么。 */
+  description(name) {
+    return this.descriptions[name] || '';
   }
 
   /**

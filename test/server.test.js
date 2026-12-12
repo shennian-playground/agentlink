@@ -61,7 +61,18 @@ describe('register / lookup / names', () => {
     const r = await get('/api/names', 'pi-a');
     assert.deepEqual(r.json.names.sort(), ['pi-a', 'pi-b']);
   });
-});
+
+  test('register 带 description: /api/names 回能力描述', async () => {
+    const r1 = await post('/api/register', { name: 'card-a', description: '只做代码 review' })
+    assert.equal(r1.json.registered, true)
+    const r2 = await post('/api/register', { name: 'card-b' })
+    assert.equal(r2.json.registered, true)
+    const r = await get('/api/names', 'card-a')
+    assert.equal(r.json.descriptions['card-a'], '只做代码 review')
+    assert.equal(r.json.descriptions['card-b'], '')
+  })
+})
+
 
 describe('send / unread / inbox / read-to-empty', () => {
   test('缺凭证 -> 401', async () => {

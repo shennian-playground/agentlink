@@ -85,6 +85,8 @@ export default function App() {
     for (const m of feed.data?.messages ?? []) { set.add(m.from); set.add(m.to) }
     return [...set].sort()
   }, [names.data, feed.data])
+  // 能力描述(agent 卡片):后端 /api/names 带;消息里出现过但没注册描述的不补
+  const descriptions = useMemo(() => names.data?.descriptions ?? {}, [names.data])
 
   const threads = useMemo(() => {
     // 优先用 /api/threads 的一等会话(title + 双ACK 完成度),没有则从 feed 内存 groupby 退化
@@ -200,6 +202,7 @@ export default function App() {
       <div className="flex flex-1 min-h-0">
         <Sidebar
           names={allNames}
+          descriptions={descriptions}
           perNameUnread={perNameUnread}
           filter={filter}
           onPick={pickName}

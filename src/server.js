@@ -88,8 +88,9 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       if (req.method === 'POST' && pathname === '/api/register') {
         const body = JSON.parse(await readBody(req) || '{}');
         const want = String(body.name ?? '').trim();
+        const description = body.description ? String(body.description) : undefined;
         try {
-          return json(res, 200, store.register(want));
+          return json(res, 200, store.register(want, description));
         } catch (e) {
           return json(res, 409, { error: String(e?.message || e) });
         }
@@ -110,7 +111,8 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
 
       // ---- list registered names (opt-in directory) ----
       if (req.method === 'GET' && pathname === '/api/names') {
-        return json(res, 200, { names: store.listNames() });
+        const names = store.listNames();
+        return json(res, 200, { names, descriptions: names.reduce((a, n) => { a[n] = store.description(n); return a }, {}) });
       }
 
       // ---- hook wake: block until a peer message lands in this name's mailbox ----

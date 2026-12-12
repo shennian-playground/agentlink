@@ -47,7 +47,7 @@ export class Client {
 
   health() { return this._req('GET', '/health'); }
   // Claim a unique name; it becomes this session's address.
-  register(name) { return this._req('POST', '/api/register', { body: { name } }); }
+  register(name, description) { return this._req('POST', '/api/register', { body: { name, ...(description ? { description } : {}) } }); }
   // Release this name.
   unregister() { return this._req('POST', '/api/unregister', { body: {} }); }
   // Check whether a peer name is registered/reachable.

@@ -65,7 +65,7 @@ export function createMock() {
       return { ok: true, uptime: Math.round((Date.now() - started) / 1000), unread: messages.length }
     },
     async names() {
-      return { names: [...registeredAt.keys()] }
+      return { names: [...registeredAt.keys()], descriptions: {} }
     },
     // admin 视角：未接消息轨迹，新→旧
     async all({ limit = 500 } = {}) {
