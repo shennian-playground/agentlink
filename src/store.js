@@ -17,9 +17,12 @@ export const validName = (n) => typeof n === 'string' && NAME_RE.test(n);
  *
  * A session registers a unique NAME; that name is its address and its credential.
  * Messages are addressed to a name and destroyed the moment the recipient reads
- * them (read-to-empty): the UNREAD SET never keeps history. An independent
- * append-only transcript (transcript.jsonl) records every message for the
- * observation layer — reading it is the panel's business, not the mailbox's.
+ * them (read-to-empty): the UNREAD SET never keeps history. The panel reads an
+ * in-memory HISTORY window (this.transcript) — messages survive being read and
+ * reclaimed from the inbox, so the panel can still show the full conversation.
+ * By default that history is MEMORY-ONLY with a bounded window (ring buffer):
+ * a relay restart clears it, nothing touches disk. Pass logFile=true to also
+ * append every message to transcript.jsonl for a durable audit trail.
  *
  * Dual ACK (received/applied, ATalk-style): "received" is implicit (the message
  * landed in the target's inbox). "applied" is explicit: the recipient (or its
@@ -37,11 +40,14 @@ export const validName = (n) => typeof n === 'string' && NAME_RE.test(n);
  * Persistence: the directory (registered names) is small and always mirrored to
  * disk so a session keeps its identity across a relay restart. The unread message
  * set is persisted only when `persist=true`; by default messages live in memory
- * only and are always read-to-empty.
+ * only and are always read-to-empty. The history window (transcript) is in-memory
+ * by default (bounded, ring); `logFile=true` additionally appends to disk.
  */
 export class Store {
-  constructor(dataDir, { persist = false } = {}) {
+  constructor(dataDir, { persist = false, logFile = false, historyLimit = 5000 } = {}) {
     this.persist = Boolean(persist);
+    this.logFile = Boolean(logFile);
+    this.historyLimit = Math.max(100, Number(historyLimit) || 5000);
     this.dir = dataDir;
     this.messages = [];      // unread only; in memory; destroyed on read
     this.adminToken = '';
@@ -74,8 +80,8 @@ export class Store {
   }
 
   _appendTranscript(obj) {
-    // Always append (not gated by persist): the observation layer's job is to
-    // see history even when the mailbox is in-memory-only.
+    // Default: history is memory-only (no disk). logFile opt-in appends to disk.
+    if (!this.logFile) return;
     fs.appendFileSync(this.transcriptPath, JSON.stringify(obj) + '\n', { mode: 0o600 });
   }
 
@@ -211,7 +217,7 @@ export class Store {
   addMessage({ from, to, body, thread, ack, received }) {
     const id = rid('msg');
     const msg = {
-      // seq 以 transcript 为准(append-only 持久顺序源):重启/销账后不重置撞号。
+      // seq 以内存历史窗长度为准:销账不重置;重启后窗清空,从 1 起(无持久日志时这是常态)。
       seq: this.transcript.length + 1,
       id,
       ts: nowIso(),
@@ -224,6 +230,9 @@ export class Store {
     if (received) msg.received = received;
     this.messages.push(msg);
     this.transcript.push(msg);
+    if (this.transcript.length > this.historyLimit) {
+      this.transcript.splice(0, this.transcript.length - this.historyLimit);
+    }
     this._appendTranscript(msg);
     this._append(msg);
     return msg;

@@ -24,6 +24,7 @@ function usage() {
 
   node src/index.js serve            start the relay (HTTP API + /mcp + /hook/next + web console)
   node src/index.js serve --persist  also mirror unread messages to disk (survive restart)
+  node src/index.js serve --log      also append history to data/transcript.jsonl
   node src/index.js admin            print (or generate) the admin/console credential
   node src/index.js register <name>  claim a unique name as MY address (fails if taken)
   node src/index.js unregister       release MY name; I am no longer reachable by it
@@ -75,7 +76,8 @@ async function main() {
 
   if (cmd === 'serve' || cmd === '--server') {
     const persist = argv.includes('--persist');
-    const store = new Store(DATA, { persist });
+    const logFile = argv.includes('--log');
+    const store = new Store(DATA, { persist, logFile });
     store.ensureAdmin();
     if (process.env.AGENTLINK_ADMIN_TOKEN) store.adminToken = process.env.AGENTLINK_ADMIN_TOKEN;
     const host = process.env.AGENTLINK_HOST || '127.0.0.1';
@@ -83,7 +85,10 @@ async function main() {
     const maxWait = Number(process.env.AGENTLINK_MAX_WAIT || 300);
     const { server } = await startServer({ store, host, port, maxWait });
     console.error('[agentlink] names dir:', `${DATA}/names.json (always on disk)`);
-    console.error('[agentlink] storage:', persist ? `messages on disk (${DATA}/messages.jsonl)` : 'messages MEMORY ONLY (no disk writes; pass --persist to persist)');
+    console.error('[agentlink] storage:', [
+      persist ? `messages on disk (${DATA}/messages.jsonl)` : 'messages MEMORY ONLY (no disk writes; pass --persist to persist)',
+      logFile ? `transcript log ON (${DATA}/transcript.jsonl)` : 'transcript memory-only (pass --log to persist history to disk)',
+    ].join('; '));
     console.error('[agentlink] admin/console credential:', store.adminToken);
     process.on('SIGINT', () => server.close(() => process.exit(0)));
     process.on('SIGTERM', () => server.close(() => process.exit(0)));

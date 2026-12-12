@@ -120,28 +120,43 @@ describe('unregister 丢弃绑定邮件', () => {
 });
 
 describe('append-only transcript(观察层)', () => {
-  test('all() 读 transcript:ack 销账后仍能查全历史', () => {
+  test('all() 读历史窗:ack 销账后仍能查全历史(默认内存)', () => {
     const s = tmp(); s.register('a'); s.register('b');
     const m = s.fanout({ from: 'a', to: 'b', body: 'hi' })[0];
     s.ack('b', [m.id]);            // 信箱读后即焚
     assert.equal(s.unreadCount('b'), 0);
     assert.equal(s.inbox('b').length, 0);
-    // 但 transcript 里还在,面板全量可见
+    // 但内存历史窗里还在,面板全量可见
     assert.equal(s.all().length, 1);
     assert.equal(s.all()[0].id, m.id);
-    // getMessage 回退到 transcript(详情页能开已读消息)
+    // getMessage 回退到历史窗(详情页能开已读消息)
     assert.ok(s.getMessage(m.id));
   });
-  test('transcript 落盘:重启后历史不丢且 seq 不撞号', () => {
+  test('默认内存-only:重启后历史清空(不落盘)', () => {
     const dir = fs.mkdtempSync('/tmp/atk-tr-');
     const s1 = new Store(dir); s1.register('a'); s1.register('b');
+    const m = s1.fanout({ from: 'a', to: 'b', body: 'gone' })[0];
+    s1.ack('b', [m.id]);
+    assert.equal(s1.all().length, 1);          // 本进程内存里还在
+    const s2 = new Store(dir);                 // 模拟重启(默认)
+    assert.equal(s2.all().length, 0, '未开 --log 时重启清零');
+  });
+  test('--log 落盘:重启后历史不丢且 seq 不撞号', () => {
+    const dir = fs.mkdtempSync('/tmp/atk-tr-');
+    const s1 = new Store(dir, { logFile: true }); s1.register('a'); s1.register('b');
     const m1 = s1.fanout({ from: 'a', to: 'b', body: 'first' })[0];
     const m2 = s1.fanout({ from: 'a', to: 'b', body: 'second' })[0];
     s1.ack('b', [m1.id, m2.id]);   // 销账后未读集清空
-    const s2 = new Store(dir);     // 模拟重启
+    const s2 = new Store(dir, { logFile: true });   // 模拟重启(开日志)
     assert.equal(s2.all().length, 2);
     const m3 = s2.fanout({ from: 'a', to: 'b', body: 'third' })[0];
     assert.ok(m3.seq > m2.seq, `seq 不应撞号: m3=${m3.seq} > m2=${m2.seq}`);
+  });
+  test('历史窗有界:超过 historyLimit 截断最旧(防堆积)', () => {
+    const s = new Store(fs.mkdtempSync('/tmp/atk-tr-'), { historyLimit: 100 });
+    for (let i = 0; i < 250; i++) s.addMessage({ from: 'a', to: 'b', body: `m${i}` });
+    assert.equal(s.transcript.length, 100);
+    assert.equal(s.all()[0].body, 'm150');     // 最新的 100 条
   });
 });
 
