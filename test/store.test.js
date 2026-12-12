@@ -141,7 +141,7 @@ describe('append-only transcript(观察层)', () => {
     const s2 = new Store(dir);                 // 模拟重启(默认)
     assert.equal(s2.all().length, 0, '未开 --log 时重启清零');
   });
-  test('--log 落盘:重启后历史不丢且 seq 不撞号', () => {
+  test('--log 落盘:重启后历史不丢且 seq 接着旧值(不撞号)', () => {
     const dir = fs.mkdtempSync('/tmp/atk-tr-');
     const s1 = new Store(dir, { logFile: true }); s1.register('a'); s1.register('b');
     const m1 = s1.fanout({ from: 'a', to: 'b', body: 'first' })[0];
@@ -150,7 +150,14 @@ describe('append-only transcript(观察层)', () => {
     const s2 = new Store(dir, { logFile: true });   // 模拟重启(开日志)
     assert.equal(s2.all().length, 2);
     const m3 = s2.fanout({ from: 'a', to: 'b', body: 'third' })[0];
-    assert.ok(m3.seq > m2.seq, `seq 不应撞号: m3=${m3.seq} > m2=${m2.seq}`);
+    assert.equal(m3.seq, 3, '落盘重启: seq 接着旧最大值, 不撞号');
+  });
+  test('纯内存:重启后 seq 从 1 起(历史清零, 这是默认常态)', () => {
+    const dir = fs.mkdtempSync('/tmp/atk-tr-');
+    const s1 = new Store(dir); s1.addMessage({ from: 'a', to: 'b', body: 'x' });
+    const s2 = new Store(dir);                 // 重启, 默认无日志
+    const m = s2.addMessage({ from: 'a', to: 'b', body: 'y' });
+    assert.equal(m.seq, 1);
   });
   test('历史窗有界:超过 historyLimit 截断最旧(防堆积)', () => {
     const s = new Store(fs.mkdtempSync('/tmp/atk-tr-'), { historyLimit: 100 });

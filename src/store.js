@@ -57,7 +57,8 @@ export class Store {
     this.adminPath = path.join(this.dir, 'admin.json');
     this.namesPath = path.join(this.dir, 'names.json');
     this.transcriptPath = path.join(this.dir, 'transcript.jsonl');
-    this.transcript = [];        // append-only; every message ever sent, load-once
+    this.transcript = [];        // 内存历史窗(有界);每发一条都进,面板从这里读
+    this.seqCursor = 0;          // 最大 seq;落盘模式从 transcript 文件恢复
     this.threadTitlesPath = path.join(this.dir, 'thread-titles.json');
     this.threadTitles = {};      // threadId → human title (first-class conversation)
     this._load();
@@ -100,7 +101,7 @@ export class Store {
 
   _load() {
     for (const rec of this._readLines(this.transcriptPath)) {
-      if (rec?.id) this.transcript.push(rec);
+      if (rec?.id) { this.transcript.push(rec); this.seqCursor = Math.max(this.seqCursor, rec.seq || 0) }
     }
     for (const rec of this._readLines(this.messagesPath)) {
       // messages.jsonl (persist mode) mirrors the unread set; on restart the
@@ -217,8 +218,6 @@ export class Store {
   addMessage({ from, to, body, thread, ack, received }) {
     const id = rid('msg');
     const msg = {
-      // seq 以内存历史窗长度为准:销账不重置;重启后窗清空,从 1 起(无持久日志时这是常态)。
-      seq: this.transcript.length + 1,
       id,
       ts: nowIso(),
       from,
@@ -228,6 +227,8 @@ export class Store {
     };
     if (ack) msg.ack = ack;          // 双 ACK:本消息确认源消息(做完/收到)
     if (received) msg.received = received;
+    this.seqCursor++;
+    msg.seq = this.seqCursor;
     this.messages.push(msg);
     this.transcript.push(msg);
     if (this.transcript.length > this.historyLimit) {
