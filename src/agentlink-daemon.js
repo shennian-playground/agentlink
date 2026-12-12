@@ -61,7 +61,10 @@ const ACK_APPLY = (process.env.AGENTLINK_ACK_APPLY ?? '1') === '1';
 //   4. AGENTLINK_ACK_APPLY=0      关闭自动 applied 回发 (只收不回)
 //   5. AGENTLINK_REPLY=0           收信不回信 (只做不答)
 //   6. AGENTLINK_WAIT=600          挂信箱更久 (更少空轮, 更省 token, 反应更慢)
-const INSTRUCTION_FILE = process.env.AGENTLINK_INSTRUCTION_FILE || '';
+const path = await import('node:path');
+const fs0 = await import('node:fs');
+const REPO_TPL = path.join(new URL('..', import.meta.url).pathname, 'templates', 'receiver-instruction.md');
+const INSTRUCTION_FILE = process.env.AGENTLINK_INSTRUCTION_FILE || (fs0.existsSync(REPO_TPL) ? REPO_TPL : '');
 const INSTRUCTION_EXTRA = process.env.AGENTLINK_INSTRUCTION ?? '';
 const DEFAULT_INSTRUCTION = `
 你正在一个多 agent 信箱系统里。你的信箱地址是: ${NAME}。
