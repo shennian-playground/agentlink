@@ -57,6 +57,17 @@ export function firstLine(body, max = 100) {
   return '(空)'
 }
 
+/** 双 ACK 状态(后端 /api/all?acks=1 会带 m.ackState = {received, applied, ackMsg}) */
+export function ackDots(m) {
+  const s = m?.ackState
+  if (!s) return null
+  return {
+    received: !!s.received,
+    applied: !!s.applied,
+    ackMsg: s.ackMsg || null,
+  }
+}
+
 /** 是否短消息(直接全显,不折叠) */
 export const isShort = (body) => {
   const s = String(body ?? '')

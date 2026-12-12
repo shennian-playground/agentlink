@@ -29,8 +29,8 @@ export function createApiClient({ mode = 'live', baseUrl = '', token = '' } = {}
     mode: mode === 'local' ? 'local' : 'live',
     async health() { return j(await fetch(p('/health'))) },
     async names() { return j(await fetch(p('/api/names'), { headers: headers() })) },
-    async all({ limit = 500 } = {}) {
-      const d = await j(await fetch(p(`/api/all?limit=${limit}`), { headers: headers() }))
+    async all({ limit = 500, acks = true } = {}) {
+      const d = await j(await fetch(p(`/api/all?limit=${limit}${acks ? '&acks=1' : ''}`), { headers: headers() }))
       return { ...d, messages: (d.messages ?? []).map(normMsg) }
     },
     async thread(id) {

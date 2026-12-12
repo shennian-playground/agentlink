@@ -247,7 +247,10 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       if (req.method === 'GET' && pathname === '/api/all') {
         if (!isAdmin) return json(res, 403, { error: 'admin only' });
         const limit = Math.min(Number(url.searchParams.get('limit') || 500), 1000);
-        return json(res, 200, { messages: store.all({ limit }) });
+        const withAcks = url.searchParams.get('acks') !== '0';
+        const messages = store.all({ limit });
+        if (withAcks) for (const m of messages) m.ackState = store.ackState(m);
+        return json(res, 200, { messages });
       }
 
       if (req.method === 'GET' && pathname === '/api/message') {
@@ -270,6 +273,27 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const body = JSON.parse(await readBody(req) || '{}');
         const ids = Array.isArray(body.ids) ? body.ids : [];
         return json(res, 200, { acked: store.ack(isAdmin ? 'admin' : name, ids) });
+      }
+
+      // 双 ACK 查询:一条消息被接收方标记 received/applied 了吗(ATalk 语义)。
+      // 接收方通过 POST /api/ack-apply { ack: <src-id>, received?: <src-id> } 回写标记;
+      // 本端点给观察层(面板)读这些标记。
+      if (req.method === 'POST' && pathname === '/api/ack-apply') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const ack = body.ack ? String(body.ack) : '';
+        if (!ack) return json(res, 400, { error: 'missing "ack" (source message id)' });
+        const received = body.received ? String(body.received) : undefined;
+        const src = store.getMessage(ack);
+        if (!src) return json(res, 404, { error: 'source message not found' });
+        // 标记本身就是一条回发消息(收件人→发送者),落到源消息的 thread:
+        // 双 ACK 不引入新协议,只是发一条带 ack 标记的消息。
+        // from = 本节点身份(name),admin 可代理 from=某名。
+        const from = isAdmin ? String(body.from || 'admin') : name;
+        const m = store.addMessage({
+          from, to: src.from, body: '',
+          thread: src.thread, ack, ...(received ? { received } : {}),
+        });
+        return json(res, 200, { ok: true, marker: m });
       }
 
       return json(res, 404, { error: 'not found' });

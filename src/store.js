@@ -17,7 +17,16 @@ export const validName = (n) => typeof n === 'string' && NAME_RE.test(n);
  *
  * A session registers a unique NAME; that name is its address and its credential.
  * Messages are addressed to a name and destroyed the moment the recipient reads
- * them (read-to-empty). There is no message history.
+ * them (read-to-empty): the UNREAD SET never keeps history. An independent
+ * append-only transcript (transcript.jsonl) records every message for the
+ * observation layer — reading it is the panel's business, not the mailbox's.
+ *
+ * Dual ACK (received/applied, ATalk-style): "received" is implicit (the message
+ * landed in the target's inbox). "applied" is explicit: the recipient (or its
+ * supervisor) sends a message with `ack: <source-id>` in the SAME thread, and
+ * optionally `received: <source-id>`. An applied message IS a message — no new
+ * protocol on the agent side, just send one tagged message. The observation
+ * layer renders them as 收到/做完 status on the source.
  *
  * The set of REGISTERED names is the directory. Registration is opt-in: an
  * unregistered name has no mailbox presence and is not discoverable via lookup.
@@ -41,6 +50,8 @@ export class Store {
     this.messagesPath = path.join(this.dir, 'messages.jsonl');
     this.adminPath = path.join(this.dir, 'admin.json');
     this.namesPath = path.join(this.dir, 'names.json');
+    this.transcriptPath = path.join(this.dir, 'transcript.jsonl');
+    this.transcript = [];        // append-only; every message ever sent, load-once
     this._load();
   }
 
@@ -60,6 +71,12 @@ export class Store {
     fs.appendFileSync(this.messagesPath, JSON.stringify(obj) + '\n', { mode: 0o600 });
   }
 
+  _appendTranscript(obj) {
+    // Always append (not gated by persist): the observation layer's job is to
+    // see history even when the mailbox is in-memory-only.
+    fs.appendFileSync(this.transcriptPath, JSON.stringify(obj) + '\n', { mode: 0o600 });
+  }
+
   _rewriteMessages() {
     if (!this.persist) return;
     const tmp = this.messagesPath + '.tmp';
@@ -74,7 +91,15 @@ export class Store {
   }
 
   _load() {
+    for (const rec of this._readLines(this.transcriptPath)) {
+      if (rec?.id) this.transcript.push(rec);
+    }
     for (const rec of this._readLines(this.messagesPath)) {
+      // messages.jsonl (persist mode) mirrors the unread set; on restart the
+      // unread set is what's still there. The transcript already has everything.
+      if (rec?.id && !this.transcript.some((t) => t.id === rec.id)) {
+        this.transcript.push(rec);
+      }
       if (rec?.id) this.messages.push(rec);
     }
     if (fs.existsSync(this.adminPath)) {
@@ -151,7 +176,7 @@ export class Store {
    * the caller. The recipient need not be registered to receive (typos are the
    * sender's problem), but only registered names are discoverable via lookup.
    */
-  addMessage({ from, to, body, thread }) {
+  addMessage({ from, to, body, thread, ack, received }) {
     const id = rid('msg');
     const msg = {
       seq: this.messages.length + 1, // best-effort over the small unread set
@@ -162,7 +187,11 @@ export class Store {
       thread: thread || id,
       body: String(body ?? ''),
     };
+    if (ack) msg.ack = ack;          // 双 ACK:本消息确认源消息(做完/收到)
+    if (received) msg.received = received;
     this.messages.push(msg);
+    this.transcript.push(msg);
+    this._appendTranscript(msg);
     this._append(msg);
     return msg;
   }
@@ -187,12 +216,41 @@ export class Store {
     return this.messages.filter((m) => m.to === name).length;
   }
 
+  /**
+   * Every message ever delivered, newest last — read from the append-only
+   * transcript, NOT the unread set. So "the panel sees history even after the
+   * recipient has acked and the inbox reclaimed it". Bounded by the window.
+   */
   all({ limit = 500 } = {}) {
-    return this.messages.slice(-limit);
+    const t = this.transcript;
+    return t.slice(-Math.max(1, Math.min(limit, t.length)));
   }
 
   getMessage(id) {
-    return this.messages.find((m) => m.id === id) || null;
+    // Unread first (cheap); fall back to the transcript so the observation
+    // layer can open a message the recipient has already read & reclaimed.
+    return this.messages.find((m) => m.id === id) || this.transcript.find((m) => m.id === id) || null;
+  }
+
+  /**
+   * Dual-ACK resolution for the observation layer: given a source message, find
+   * the applied message that points at it (`ack === source.id`) and any
+   * received marker (`received === source.id`). Returns
+   * { received: bool, applied: bool, ackMsg?: msg } over the transcript.
+   */
+  ackState(sourceMsg) {
+    if (!sourceMsg) return { received: false, applied: false };
+    const sid = sourceMsg.id;
+    let applied = null;
+    let received = null;
+    for (const m of this.transcript) {
+      if (m.ack === sid) applied = m;
+      if (m.received === sid) received = m;
+    }
+    // 落地到收件人信箱即 implicit received;
+    // 显式的 received 标记(接收方回发)更重,取两者或值。
+    const landed = this.transcript.some((m) => m.id === sid && m.to === sourceMsg.to);
+    return { received: Boolean(received || landed), applied: Boolean(applied), ackMsg: applied };
   }
 
   thread(threadIdOrMessageId) {

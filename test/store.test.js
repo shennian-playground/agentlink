@@ -7,6 +7,7 @@
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
+import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, validName } from '../src/store.js';
@@ -115,5 +116,54 @@ describe('unregister 丢弃绑定邮件', () => {
     assert.equal(s.unreadCount('b'), 1);
     s.unregister('b');
     assert.equal(s.unreadCount('b'), 0);
+  });
+});
+
+describe('append-only transcript(观察层)', () => {
+  test('all() 读 transcript:ack 销账后仍能查全历史', () => {
+    const s = tmp(); s.register('a'); s.register('b');
+    const m = s.fanout({ from: 'a', to: 'b', body: 'hi' })[0];
+    s.ack('b', [m.id]);            // 信箱读后即焚
+    assert.equal(s.unreadCount('b'), 0);
+    assert.equal(s.inbox('b').length, 0);
+    // 但 transcript 里还在,面板全量可见
+    assert.equal(s.all().length, 1);
+    assert.equal(s.all()[0].id, m.id);
+    // getMessage 回退到 transcript(详情页能开已读消息)
+    assert.ok(s.getMessage(m.id));
+  });
+  test('transcript 落盘:重启后历史不丢', () => {
+    const dir = fs.mkdtempSync('/tmp/atk-tr-');
+    const s1 = new Store(dir); s1.register('a'); s1.register('b');
+    const m = s1.fanout({ from: 'a', to: 'b', body: 'persist' })[0];
+    s1.ack('b', [m.id]);
+    const s2 = new Store(dir);   // 模拟重启
+    assert.equal(s2.all().length, 1);
+    assert.equal(s2.all()[0].id, m.id);
+  });
+});
+
+describe('双 ACK(received / applied)', () => {
+  test('默认:落地即 implicit received,无 applied', () => {
+    const s = tmp(); s.register('a'); s.register('b');
+    const m = s.fanout({ from: 'a', to: 'b', body: 'task' })[0];
+    const st = s.ackState(m);
+    assert.equal(st.received, true, '落地到收件人信箱 = 收到');
+    assert.equal(st.applied, false);
+  });
+  test('接收方回发 applied 标记后,源消息 applied=true', () => {
+    const s = tmp(); s.register('a'); s.register('b');
+    const m = s.fanout({ from: 'a', to: 'b', body: 'task' })[0];
+    // b 做完活,回发一条 applied 标记消息(ack 指向源)
+    s.addMessage({ from: 'b', to: 'a', body: '', thread: m.thread, ack: m.id });
+    const st = s.ackState(m);
+    assert.equal(st.applied, true);
+    assert.ok(st.ackMsg && st.ackMsg.ack === m.id);
+  });
+  test('received 显式标记(比落地更强)', () => {
+    const s = tmp(); s.register('a'); s.register('b');
+    const m = s.fanout({ from: 'a', to: 'b', body: 'task' })[0];
+    s.addMessage({ from: 'b', to: 'a', body: '', thread: m.thread, received: m.id });
+    assert.equal(s.ackState(m).received, true);
   });
 });

@@ -4,8 +4,11 @@
 // 故默认预览前 20000 字 + 展开全部(这是详情页自己的性能闸,不是列表偷懒)。
 import { useMemo, useState } from 'react'
 import { hueOf, initials } from '../lib/identity'
-import { kindOf, sizeLabel, shape } from '../lib/messageView'
+import { kindOf, sizeLabel, shape, ackDots } from '../lib/messageView'
 import { fmtTime } from './Feed'
+
+// 双 ACK 状态点:收到 ✓(落地)/ 做完 ✓(接收方回发 applied 标记)
+// 交接卡点一眼可见 —— 这是 ATalk 的 received/applied 双 ACK 语义。
 
 const PREVIEW = 20000
 
@@ -93,6 +96,20 @@ export default function MessageDetail({ msg, messages, onBack, onJumpToThread })
         <span>seq <b className="tnum text-surface-200">#{msg.seq}</b></span>
         <span>类型 <b className="text-surface-200">{kindOf(msg.body)}</b></span>
         <span>大小 <b className="tnum text-surface-200">{sizeLabel(msg.body)}</b> · {sh.chars} 字 · {sh.lines} 行</span>
+        {(() => {
+          const a = ackDots(msg)
+          if (!a) return null
+          return (
+            <span className="flex items-center gap-1.5" title="双 ACK: 收到=落地到收件人信箱, 做完=收件方回发了 applied 标记">
+              <span className={`text-[11px] px-1.5 py-px rounded-[3px] border ${a.received ? 'border-teal-500/40 text-teal-300' : 'border-surface-700 text-surface-500'}`}>
+                收到 {a.received ? '✓' : '…'}
+              </span>
+              <span className={`text-[11px] px-1.5 py-px rounded-[3px] border ${a.applied ? 'border-teal-500/40 text-teal-300' : 'border-surface-700 text-surface-500'}`}>
+                做完 {a.applied ? '✓' : '…'}
+              </span>
+            </span>
+          )
+        })()}
         <span className="tnum" title={msg.id}>id {msg.id}</span>
         <button onClick={() => onJumpToThread?.(msg.thread)}
                 className="text-teal-300 hover:text-teal-200 underline decoration-teal-500/40 underline-offset-2" title="跳到通话记录看这条线">
