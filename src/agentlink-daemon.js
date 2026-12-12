@@ -23,6 +23,14 @@
 //   AGENTLINK_CWD      agent 干活的工作目录 (默认 process.cwd())
 //   AGENTLINK_MODEL    覆盖模型          (默认跟各驱动/settings)
 //   AGENTLINK_REPLY    是否回信          (默认 1；设 0 则只注入不回)
+//
+// 「可改」清单 —— 预设行为都从这里拨, 不改代码:
+//   AGENTLINK_INSTRUCTION  预设提示词模板 (默认内置; 设 '' 则不加)
+//   AGENTLINK_INSTRUCTION_FILE  用文件内容替换预设模板 (路径)
+//   AGENTLINK_WAIT  挂信箱超时 (默认 300s; 调大 = 反应慢但更省 token)
+//   AGENTLINK_REPLY  收到信后是否回信 (默认 1)
+//   AGENTLINK_ACK_APPLY  做完后是否自动回发 applied 双ACK 标记 (默认 1; 设 0 关闭闭环)
+//   AGENTLINK_CWD / AGENTLINK_MODEL / AGENTLINK_DRIVER  驱动/模型/工作目录
 import { Client } from './client.js';
 import { getDriver } from './drivers/index.js';
 import { Supervisor } from './supervisor.js';
@@ -39,6 +47,42 @@ const DRIVER_NAME = (process.env.AGENTLINK_DRIVER || 'pi').trim();
 const CWD = process.env.AGENTLINK_CWD || process.env.PI_CWD || process.cwd();
 const MODEL = process.env.AGENTLINK_MODEL || undefined;
 const REPLY = (process.env.AGENTLINK_REPLY ?? '1') === '1';
+const ACK_APPLY = (process.env.AGENTLINK_ACK_APPLY ?? '1') === '1';
+
+// ---------- 预设提示词模板 ----------
+// 默认给接收方 agent 一套「信箱操作契约」: 怎么读信、做完怎么回 applied 标记、
+// 怎么把长正文喂进会话。这是交接闭环能开箱即用的关键 —— 接收方不知道要回
+// applied 标记, 面板就永远亮不了「做完 ✓」。
+//
+// 可改的地方 (不改代码, 全靠这些变量拨):
+//   1. AGENTLINK_INSTRUCTION_FILE  整个模板换成你写的一份 (路径)
+//   2. AGENTLINK_INSTRUCTION       追加/覆盖一段自定义指令 (与默认拼接)
+//   3. AGENTLINK_INSTRUCTION=''    完全关闭预设 (agent 自己决定行为)
+//   4. AGENTLINK_ACK_APPLY=0      关闭自动 applied 回发 (只收不回)
+//   5. AGENTLINK_REPLY=0           收信不回信 (只做不答)
+//   6. AGENTLINK_WAIT=600          挂信箱更久 (更少空轮, 更省 token, 反应更慢)
+const INSTRUCTION_FILE = process.env.AGENTLINK_INSTRUCTION_FILE || '';
+const INSTRUCTION_EXTRA = process.env.AGENTLINK_INSTRUCTION ?? '';
+const DEFAULT_INSTRUCTION = `
+你正在一个多 agent 信箱系统里。你的信箱地址是: ${NAME}。
+
+规则:
+1. 收到的信是投递到你信箱的任务/消息。同一 thread 的多封信是同一次交接的连续片段, 请合并理解再动手。
+2. 如果指令里写了「完成本条后请回发 applied 双ACK标记」, 你在做完活、且已把结果发回发信人之后, 要调用:
+   POST ${URL_}/api/ack-apply   (Bearer 你的信箱名)
+   body: {"ack": "<指令消息的 id>"}   (指令正文里会给出这个 id)
+   这一步会让面板点亮「做完 ✓」。不回发则面板永远停在「做完 0/N」。
+3. 长指令(>500字)先读一遍、确认验收项, 再动手; 动手前若有歧义, 在同一 thread 里回信问清楚, 不要自行假设。
+4. 你的最终回复会被投递回发信人信箱 —— 把结论、diff、验收结果写清楚, 别只回「完成」。`;
+let instruction = DEFAULT_INSTRUCTION;
+if (INSTRUCTION_FILE) {
+  try {
+    const fs = await import('node:fs');
+    instruction = fs.readFileSync(INSTRUCTION_FILE, 'utf8');
+    log(`用 ${INSTRUCTION_FILE} 作为预设提示词模板`);
+  } catch (e) { log('读取 instruction 文件失败, 用内置:', e.message); }
+}
+if (INSTRUCTION_EXTRA) instruction += '\n\n' + INSTRUCTION_EXTRA;
 
 if (!NAME) {
   console.error('[post] 需要 NAME（本进程的收件名）。例: NAME=pi-a node src/agentlink-daemon.js');
@@ -222,6 +266,26 @@ async function main() {
           log(`已回信给 [${to.join(', ')}]`);
         } catch (e) {
           log('回信失败:', e.message || e);
+        }
+      }
+    }
+
+    // 自动回发 applied 双ACK 标记: 指令消息里会写明本条的 id, 做完+回信后指回它。
+    // 这让面板的「做完 ✓」自动点亮, 交接闭环开箱即用。AGENTLINK_ACK_APPLY=0 可关。
+    if (ACK_APPLY) {
+      for (const m of letters) {
+        const idm = /msg_[a-z0-9_]+/.exec(String(m.body || ''));
+        if (idm) {
+          try {
+            await fetch(`${URL_}/api/ack-apply`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', authorization: `Bearer ${NAME}` },
+              body: JSON.stringify({ ack: idm[0] }),
+            });
+            log(`已回发 applied 双ACK 标记 -> ${idm[0]}`);
+          } catch (e) {
+            log('applied 标记回发失败(不影响主流程):', e.message || e);
+          }
         }
       }
     }
