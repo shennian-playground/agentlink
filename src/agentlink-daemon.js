@@ -54,6 +54,12 @@ const ACK_APPLY = (process.env.AGENTLINK_ACK_APPLY ?? '1') === '1';
 // 怎么把长正文喂进会话。这是交接闭环能开箱即用的关键 —— 接收方不知道要回
 // applied 标记, 面板就永远亮不了「做完 ✓」。
 //
+
+if (!NAME) {
+  console.error('[post] 需要 NAME（本进程的收件名）。例: NAME=pi-a node src/agentlink-daemon.js');
+  process.exit(1);
+}
+
 // 可改的地方 (不改代码, 全靠这些变量拨):
 //   1. AGENTLINK_INSTRUCTION_FILE  整个模板换成你写的一份 (路径)
 //   2. AGENTLINK_INSTRUCTION       追加/覆盖一段自定义指令 (与默认拼接)
@@ -77,6 +83,9 @@ const DEFAULT_INSTRUCTION = `
    这一步会让面板点亮「做完 ✓」。不回发则面板永远停在「做完 0/N」。
 3. 长指令(>500字)先读一遍、确认验收项, 再动手; 动手前若有歧义, 在同一 thread 里回信问清楚, 不要自行假设。
 4. 你的最终回复会被投递回发信人信箱 —— 把结论、diff、验收结果写清楚, 别只回「完成」。`;
+const log = (...a) => console.error(`[post:${NAME}]`, ...a);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 let instruction = DEFAULT_INSTRUCTION;
 if (INSTRUCTION_FILE) {
   try {
@@ -86,14 +95,6 @@ if (INSTRUCTION_FILE) {
   } catch (e) { log('读取 instruction 文件失败, 用内置:', e.message); }
 }
 if (INSTRUCTION_EXTRA) instruction += '\n\n' + INSTRUCTION_EXTRA;
-
-if (!NAME) {
-  console.error('[post] 需要 NAME（本进程的收件名）。例: NAME=pi-a node src/agentlink-daemon.js');
-  process.exit(1);
-}
-
-const log = (...a) => console.error(`[post:${NAME}]`, ...a);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- 信箱客户端 ----------
 const client = new Client({ url: URL_, name: NAME });
