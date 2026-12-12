@@ -1,5 +1,5 @@
 // TopBar.jsx — 工业大屏顶栏:硬边铭牌、荧光标识、无圆角堆叠感。
-export default function TopBar({ connected, mode, health, paused, onTogglePause, onOpenSettings, onToggleSidebar, onOpenPalette }) {
+export default function TopBar({ connected, mode, health, paused, onTogglePause, onOpenSettings, onToggleSidebar, onOpenPalette, onOpenHandoff, canHandoff }) {
   return (
     <header className="relative z-30 flex items-center gap-3 px-3 sm:px-4 h-12 border-b border-teal-500/15 bg-surface-950/80 backdrop-blur-sm">
       {/* 顶部荧光发丝 */}
@@ -43,6 +43,16 @@ export default function TopBar({ connected, mode, health, paused, onTogglePause,
       </div>
 
       <div className="flex-1" />
+
+      {/* 发起交接(调度台): 选两个 agent 发一条指令, 开一条线看跑完 */}
+      <button onClick={onOpenHandoff} disabled={!canHandoff}
+              title={canHandoff ? '发起交接: 选两个 agent, 写指令, 开一条线看跑完' : '需 ≥2 个节点且已连接才能发起交接'}
+              className="flex items-center gap-1.5 px-2.5 py-1 border border-teal-500/35 bg-teal-500/10 font-mono text-[12px] font-medium text-teal-200 hover:bg-teal-500/20 hover:border-teal-500/50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors" style={{ borderRadius: 2 }}>
+        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+          <path strokeLinecap="round" d="M3.75 12h16.5M14.25 5.25 21 12l-6.75 6.75" />
+        </svg>
+        发起交接
+      </button>
 
       {/* ⌘K */}
       <button onClick={onOpenPalette}

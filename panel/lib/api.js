@@ -50,6 +50,12 @@ export function createApiClient({ mode = 'live', baseUrl = '', token = '' } = {}
       })
       return j(r)
     },
+    async handoff({ from, to, instruction, title }) {
+      const r = await fetch(p('/api/handoff'), {
+        method: 'POST', headers: headers(), body: JSON.stringify({ from, to, instruction, title }),
+      })
+      return j(r)
+    },
   }
 }
 

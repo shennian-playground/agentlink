@@ -230,8 +230,10 @@ export class Store {
    * the caller. The recipient need not be registered to receive (typos are the
    * sender's problem), but only registered names are discoverable via lookup.
    */
-  addMessage({ from, to, body, thread, ack, received }) {
-    const id = rid('msg');
+  addMessage({ from, to, body, thread, ack, received, id: presetId }) {
+    // id 可预设(交接指令需要把「本条 id」写进 body, 接收方 ack-apply 时指向它);
+    // 默认随机生成。
+    const id = presetId || rid('msg');
     const msg = {
       id,
       ts: nowIso(),

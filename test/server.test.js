@@ -14,6 +14,7 @@ let server, port, base, store, dir;
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'agentlink-srv-'));
   store = new Store(dir, { persist: false });
+  store.ensureAdmin();
   ({ server, port } = await startServer({ store, host: '127.0.0.1', port: 0, logger: () => {} }));
   base = `http://127.0.0.1:${port}`;
 });
@@ -72,7 +73,6 @@ describe('register / lookup / names', () => {
     assert.equal(r.json.descriptions['card-b'], '')
   })
 })
-
 
 describe('send / unread / inbox / read-to-empty', () => {
   test('缺凭证 -> 401', async () => {
@@ -165,3 +165,42 @@ describe('relay 静态伺服(面板)', () => {
     assert.match(r.headers.get('content-type'), /application\/json/);
   });
 });
+
+
+
+
+describe('handoff (面板发起的交接, admin)', () => {
+  test('缺 to -> 400', async () => {
+    const r = await post('/api/handoff', { instruction: '做点事' }, store.adminToken)
+    assert.equal(r.status, 400)
+  })
+  test('缺 instruction -> 400', async () => {
+    const r = await post('/api/handoff', { to: 'hf-a' }, store.adminToken)
+    assert.equal(r.status, 400)
+  })
+  test('admin 发起: 指令消息带约定 + 会话命名; 接收方 ack-apply 点亮双ACK', async () => {
+    await post('/api/register', { name: 'hf-a' })
+    await post('/api/register', { name: 'hf-b' })
+    const r = await post('/api/handoff', {
+      from: 'hf-a', to: 'hf-b', instruction: '重构 X', title: '重构 X',
+    }, store.adminToken)
+    assert.equal(r.status, 200)
+    const { thread, messageId } = r.json
+    assert.ok(messageId.startsWith('msg_handoff_'))
+    // 会话已命名
+    const th = await get('/api/threads', store.adminToken)
+    const conv = th.json.conversations.find((c) => c.thread === thread)
+    assert.equal(conv.title, '重构 X')
+    // 指令消息 body 里嵌了本条 id
+    const msg = await get(`/api/message?id=${messageId}`, store.adminToken)
+    assert.ok(msg.json.body.includes(messageId))
+    // 接收方 hf-b 做完, ack-apply 指回本条
+    const ack = await post('/api/ack-apply', { ack: messageId }, 'hf-b')
+    assert.equal(ack.status, 200)
+    // 源消息双ACK: applied 点亮
+    const all = await get('/api/all?acks=1&limit=100', store.adminToken)
+    const src = all.json.messages.find((m) => m.id === messageId)
+    assert.equal(src.ackState.applied, true, '接收方回发 applied 后, 源消息双ACK点亮')
+    assert.equal(src.ackState.received, true)
+  })
+})

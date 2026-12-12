@@ -12,6 +12,7 @@ import Threads from './components/Threads'
 import Conversation from './components/Conversation'
 import Flow from './components/Flow'
 import MessageDetail from './components/MessageDetail'
+import HandoffModal from './components/HandoffModal'
 import SettingsDrawer from './components/SettingsDrawer'
 import CommandPalette from './components/CommandPalette'
 
@@ -34,6 +35,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [handoffOpen, setHandoffOpen] = useState(false)
   const [paused, setPaused] = useState(false)
   // 详情页路由(参数式,不引 router):?msg=<id> 显示单条详情;pushState 跳转 + popstate 监听
   const [detailId, setDetailId] = useState(() => new URLSearchParams(window.location.search).get('msg'))
@@ -197,6 +199,8 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onOpenPalette={() => setPaletteOpen(true)}
+        onOpenHandoff={() => setHandoffOpen(true)}
+        canHandoff={connected && allNames.length >= 2}
       />
 
       <div className="flex flex-1 min-h-0">
@@ -285,6 +289,9 @@ export default function App() {
 
       <SettingsDrawer open={settingsOpen} settings={settings} onSave={saveSettings}
                       onClose={() => setSettingsOpen(false)} />
+      <HandoffModal open={handoffOpen} names={allNames} api={api} onClose={() => setHandoffOpen(false)}
+                    onSent={() => { convos.refresh?.(); feed.refresh?.() }}
+                    jumpThread={(t) => { setJumpThread(t); setTab('threads'); setFilter(null); closeDetail() }} />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)}
                       names={allNames} filter={filter}
                       onPickAgent={pickName}

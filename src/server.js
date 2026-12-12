@@ -2,6 +2,7 @@
 // Pure HTTP: JSON API + MCP endpoint (/mcp) + hook wake endpoint (/hook/next) + web console.
 // No subprocess is ever spawned; MCP clients POST JSON-RPC to /mcp.
 import http from 'node:http';
+import crypto from 'node:crypto';
 import { createHandler } from './mcp-protocol.js';
 import { validName } from './store.js';
 import { serveStaticFrom, UI_ROOT as DIST_UI } from './static-serve.js';
@@ -313,9 +314,32 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { acked: store.ack(isAdmin ? 'admin' : name, ids) });
       }
 
-      // 双 ACK 查询:一条消息被接收方标记 received/applied 了吗(ATalk 语义)。
-      // 接收方通过 POST /api/ack-apply { ack: <src-id>, received?: <src-id> } 回写标记;
-      // 本端点给观察层(面板)读这些标记。
+      // 面板发起的交接(handoff): 调度台一步把「发指令 + 开会话 + 命名 + 要求回 applied」做完。
+      // 只发一条指令消息(信箱 1:1 投递不变), 消息体里写明 thread 与「做完请回 applied 标记」约定;
+      // 接收方 agent 的提示词会据此 send 一条 ack 指向本消息的 applied 标记(双 ACK 闭环)。
+      // 面板拿到 thread 后在时间轴上看这条线怎么长完。
+      if (req.method === 'POST' && pathname === '/api/handoff') {
+        if (!isAdmin) return json(res, 403, { error: 'admin only' });
+        const body = JSON.parse(await readBody(req) || '{}');
+        const from = String(body.from || 'admin').trim();
+        const to = String(body.to || '').trim();
+        const instruction = String(body.instruction ?? '').trim();
+        if (!to) return json(res, 400, { error: 'missing "to"' });
+        if (!instruction) return json(res, 400, { error: 'missing "instruction"' });
+        const title = body.title ? String(body.title).trim().slice(0, 120) : '';
+        // 会话: 复用已有 thread(同线交接), 或新开一条(默认给个可读 thread 键)
+        const threadId = String(body.thread || '').trim() || `ch_${to}_${Date.now().toString(36)}`;
+        if (title) store.titleThread(threadId, title);
+        // 预设 id 并嵌入 body: 接收方读完做完了, ack-apply 用这个 id 指回本条
+        const id = crypto.randomBytes(6).toString('hex');
+        const msg = store.addMessage({
+          from, to, thread: threadId,
+          id: `msg_handoff_${id}`,
+          body: `${instruction}\n\n---\n交接约定: 会话 ${threadId}${title ? `「${title}」` : ''}, 本条消息 id=msg_handoff_${id}。完成本条后, 请回发一条 applied 双ACK标记(POST /api/ack-apply, Bearer 你的名, body {"ack": "msg_handoff_${id}"}), 面板据此点亮「做完 ✓」。`,
+        });
+        return json(res, 200, { thread: threadId, messageId: msg.id, to });
+      }
+
       if (req.method === 'POST' && pathname === '/api/ack-apply') {
         const body = JSON.parse(await readBody(req) || '{}');
         const ack = body.ack ? String(body.ack) : '';
