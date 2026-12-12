@@ -261,6 +261,42 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, m);
       }
 
+      // 线程命名(一等会话):把隐式 thread 键升级成可命名、可查的会话对象。
+      // PUT /api/thread/<id>/title { title } → 保存;GET /api/threads → 会话列表(带标题/参与方/量级/双ACK完成度)
+      if (req.method === 'PUT' && /^\/api\/thread\/[^/]+\/title$/.test(pathname)) {
+        if (!isAdmin) return json(res, 403, { error: 'admin only' });
+        const threadId = decodeURIComponent(pathname.replace(/^\/api\/thread\//, '').replace(/\/title$/, ''));
+        const body = JSON.parse(await readBody(req) || '{}');
+        const title = store.titleThread(threadId, body.title);
+        return json(res, 200, { thread: threadId, title });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/threads') {
+        if (!isAdmin) return json(res, 403, { error: 'admin only' });
+        const limit = Math.min(Number(url.searchParams.get('limit') || 500), 1000);
+        const g = new Map();
+        for (const m of store.all({ limit })) {
+          if (!g.has(m.thread)) g.set(m.thread, []);
+          g.get(m.thread).push(m);
+        }
+        const conversations = [...g.entries()].map(([thread, msgs]) => {
+          const ps = [...new Set(msgs.flatMap((m) => [m.from, m.to]))].sort();
+          const withState = msgs.map((m) => ({ ...m, ackState: store.ackState(m) }));
+          const applied = withState.filter((m) => m.ackState.applied).length;
+          const substantive = withState.filter((m) => !m.ack && !m.received).length;
+          return {
+            thread,
+            title: store.threadTitle(thread),
+            participants: ps,
+            count: msgs.length,
+            lastTs: withState[withState.length - 1]?.ts || null,
+            applied, substantive,
+            messages: withState,
+          };
+        }).sort((a, b) => new Date(b.lastTs) - new Date(a.lastTs));
+        return json(res, 200, { conversations });
+      }
+
       if (req.method === 'GET' && pathname === '/api/thread') {
         const id = url.searchParams.get('id');
         if (!id) return json(res, 400, { error: 'missing id' });

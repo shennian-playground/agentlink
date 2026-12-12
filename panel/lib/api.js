@@ -37,6 +37,19 @@ export function createApiClient({ mode = 'live', baseUrl = '', token = '' } = {}
       const d = await j(await fetch(p(`/api/thread?id=${encodeURIComponent(id)}`), { headers: headers() }))
       return { ...d, messages: (d.messages ?? []).map(normMsg) }
     },
+    async threads({ limit = 500 } = {}) {
+      const d = await j(await fetch(p(`/api/threads?limit=${limit}`), { headers: headers() }))
+      return { ...d, conversations: (d.conversations ?? []).map((c) => ({
+        ...c, lastTs: c.lastTs ? (Date.parse(c.lastTs) || 0) : 0,
+        messages: (c.messages ?? []).map(normMsg),
+      })) }
+    },
+    async threadTitle(thread, title) {
+      const r = await fetch(p(`/api/thread/${encodeURIComponent(thread)}/title`), {
+        method: 'PUT', headers: headers(), body: JSON.stringify({ title: title || '' }),
+      })
+      return j(r)
+    },
   }
 }
 

@@ -54,9 +54,13 @@ function LineRow({ m, first, last }) {
   )
 }
 
-function Session({ thread, msgs, lastTs, open, onToggle }) {
+function Session({ thread, title, msgs, participants, applied, substantive, lastTs, open, onToggle, onRename }) {
   const last = msgs[msgs.length - 1]
   const first = msgs[0]
+  // 首末句跳过空正文标记(双 ACK marker body='')
+  const substantiveMsgs = msgs.filter((m) => !m.ack && !m.received && m.body.trim())
+  const firstShown = substantiveMsgs[0] || first
+  const lastShown = substantiveMsgs[substantiveMsgs.length - 1] || last
   const ps = [...new Set(msgs.flatMap((m) => [m.from, m.to]))]
   const name = (n) => (
     <span key={n} className="inline-flex items-center gap-1">
@@ -71,18 +75,49 @@ function Session({ thread, msgs, lastTs, open, onToggle }) {
               aria-expanded={open}>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="flex items-center gap-1.5 flex-wrap">
-              {ps.slice(0, 4).map(name)}
-              {ps.length > 4 && <span className="text-[11px] text-surface-500">等 {ps.length} 方</span>}
-            </span>
-            <span className="tnum text-[11px] px-1.5 py-px rounded-[3px] border border-surface-700 text-surface-500 bg-surface-950/60" title={thread}>
-              {shortThread(thread)}
-            </span>
+            {/* 会话标题:一等对象。命名后大字标题;未命名时只出一个 thread 键(可点击命名),不重复 */}
+            {title ? (
+              <>
+                <button
+                  onClick={(e) => { e.stopPropagation(); onRename?.(thread, title) }}
+                  className="text-[14px] font-semibold text-teal-100 hover:text-teal-200 truncate max-w-[260px] transition-colors"
+                  title="点击重命名会话">
+                  {title}
+                </button>
+                <span className="tnum text-[11px] px-1.5 py-px rounded-[3px] border border-surface-700 text-surface-500 bg-surface-950/60" title={thread}>
+                  {thread}
+                </span>
+              </>
+            ) : (
+              <button
+                onClick={(e) => { e.stopPropagation(); onRename?.(thread, '') }}
+                className="tnum text-[12px] px-1.5 py-px rounded-[3px] border border-dashed border-surface-600 text-surface-400 hover:text-teal-200 hover:border-teal-500/40 transition-colors"
+                title="未命名会话——点击命名">
+                {shortThread(thread)}
+              </button>
+            )}
             <span className="tnum text-[11px] text-surface-500">{msgs.length} 条</span>
+            {/* 双 ACK 完成度:实质性消息里多少条「做完 ✓」——交接进度一眼可见 */}
+            {substantive > 0 && (
+              <span className={`tnum text-[11px] px-1.5 py-px rounded-[3px] border ${
+                applied === substantive
+                  ? 'border-teal-500/40 text-teal-300'
+                  : applied > 0
+                    ? 'border-amber-500/40 text-amber-300'
+                    : 'border-surface-700 text-surface-500'}`} title="收到/做完 双ACK 完成度">
+                做完 {applied}/{substantive}
+              </span>
+            )}
+            <span className="flex items-center gap-1.5 flex-wrap ml-auto">
+              {(participants || []).slice(0, 4).map((n) => (
+                <span key={n} className="font-mono text-[11.5px] text-surface-300">{n}</span>
+              ))}
+              {(participants || []).length > 4 && <span className="text-[11px] text-surface-500">等 {(participants || []).length} 方</span>}
+            </span>
           </div>
           <div className="truncate text-[12px] text-surface-500 mt-1">
-            首句 {first.from}：{firstLine(first.body, 70)}
-            <span className="text-surface-600"> · 末句 {last.from}：{firstLine(last.body, 50)}</span>
+            首句 {firstShown.from}：{firstLine(firstShown.body, 70)}
+            <span className="text-surface-600"> · 末句 {lastShown.from}：{firstLine(lastShown.body, 50)}</span>
           </div>
         </div>
         <div className="shrink-0 text-right">
@@ -105,7 +140,7 @@ function Session({ thread, msgs, lastTs, open, onToggle }) {
   )
 }
 
-export default function Conversation({ threads, jumpThread = null }) {
+export default function Conversation({ threads, jumpThread = null, onRename }) {
   const [openId, setOpenId] = useState(jumpThread)
   if (!threads.length) {
     return (
@@ -124,9 +159,12 @@ export default function Conversation({ threads, jumpThread = null }) {
   return (
     <section className="flex-1 min-h-0 overflow-auto pr-1 flex flex-col gap-2" aria-label="通话记录">
       {visible.map((t, i) => (
-        <Session key={t.thread} thread={t.thread} msgs={t.msgs} lastTs={t.lastTs}
+        <Session key={t.thread} thread={t.thread} title={t.title} msgs={t.msgs}
+                 participants={t.participants} applied={t.applied} substantive={t.substantive}
+                 lastTs={t.lastTs}
                  open={openId === t.thread || (openId === null && i === 0)}
-                 onToggle={() => setOpenId(openId === t.thread ? null : t.thread)} />
+                 onToggle={() => setOpenId(openId === t.thread ? null : t.thread)}
+                 onRename={onRename} />
       ))}
     </section>
   )

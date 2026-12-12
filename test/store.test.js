@@ -132,14 +132,16 @@ describe('append-only transcript(观察层)', () => {
     // getMessage 回退到 transcript(详情页能开已读消息)
     assert.ok(s.getMessage(m.id));
   });
-  test('transcript 落盘:重启后历史不丢', () => {
+  test('transcript 落盘:重启后历史不丢且 seq 不撞号', () => {
     const dir = fs.mkdtempSync('/tmp/atk-tr-');
     const s1 = new Store(dir); s1.register('a'); s1.register('b');
-    const m = s1.fanout({ from: 'a', to: 'b', body: 'persist' })[0];
-    s1.ack('b', [m.id]);
-    const s2 = new Store(dir);   // 模拟重启
-    assert.equal(s2.all().length, 1);
-    assert.equal(s2.all()[0].id, m.id);
+    const m1 = s1.fanout({ from: 'a', to: 'b', body: 'first' })[0];
+    const m2 = s1.fanout({ from: 'a', to: 'b', body: 'second' })[0];
+    s1.ack('b', [m1.id, m2.id]);   // 销账后未读集清空
+    const s2 = new Store(dir);     // 模拟重启
+    assert.equal(s2.all().length, 2);
+    const m3 = s2.fanout({ from: 'a', to: 'b', body: 'third' })[0];
+    assert.ok(m3.seq > m2.seq, `seq 不应撞号: m3=${m3.seq} > m2=${m2.seq}`);
   });
 });
 

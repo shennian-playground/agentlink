@@ -52,6 +52,8 @@ export class Store {
     this.namesPath = path.join(this.dir, 'names.json');
     this.transcriptPath = path.join(this.dir, 'transcript.jsonl');
     this.transcript = [];        // append-only; every message ever sent, load-once
+    this.threadTitlesPath = path.join(this.dir, 'thread-titles.json');
+    this.threadTitles = {};      // threadId → human title (first-class conversation)
     this._load();
   }
 
@@ -119,6 +121,14 @@ export class Store {
         /* start with an empty directory */
       }
     }
+    if (fs.existsSync(this.threadTitlesPath)) {
+      try {
+        const t = JSON.parse(fs.readFileSync(this.threadTitlesPath, 'utf8'));
+        if (t && typeof t === 'object') this.threadTitles = t;
+      } catch {
+        /* start with no titles */
+      }
+    }
   }
 
   ensureAdmin() {
@@ -166,6 +176,28 @@ export class Store {
     return this.registered.has(name);
   }
 
+  /** Thread registry: a thread id may carry a HUMAN-READABLE title.
+   *  Threads are implicit association keys (created on first send); a title makes
+   *  one a first-class, nameable "conversation". Persisted like names.json so a
+   *  titled thread survives restart. Un-titled threads are simply absent here. */
+  titleThread(threadId, title) {
+    const t = String(title ?? '').trim().slice(0, 120)
+    if (!t) { delete this.threadTitles[String(threadId)]; this._saveThreadTitles(); return null }
+    this.threadTitles[String(threadId)] = t
+    this._saveThreadTitles()
+    return t
+  }
+
+  threadTitle(threadId) {
+    return this.threadTitles[String(threadId)] || ''
+  }
+
+  _saveThreadTitles() {
+    const tmp = this.threadTitlesPath + '.tmp'
+    fs.writeFileSync(tmp, JSON.stringify(this.threadTitles), { mode: 0o600 })
+    fs.renameSync(tmp, this.threadTitlesPath)
+  }
+
   /** The directory: all currently registered names (sorted). */
   listNames() {
     return [...this.registered].sort();
@@ -179,7 +211,8 @@ export class Store {
   addMessage({ from, to, body, thread, ack, received }) {
     const id = rid('msg');
     const msg = {
-      seq: this.messages.length + 1, // best-effort over the small unread set
+      // seq 以 transcript 为准(append-only 持久顺序源):重启/销账后不重置撞号。
+      seq: this.transcript.length + 1,
       id,
       ts: nowIso(),
       from,

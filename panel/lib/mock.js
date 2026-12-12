@@ -75,6 +75,21 @@ export function createMock() {
       const list = messages.filter((m) => m.thread === id || m.id === id).sort((a, b) => a.seq - b.seq)
       return { thread: list[0]?.thread ?? id, messages: list }
     },
+    // 会话(一等对象):演示模式从内存 groupby,无 title(不可命名)
+    async threads({ limit = 500 } = {}) {
+      const g = new Map()
+      for (const m of messages) { if (!g.has(m.thread)) g.set(m.thread, []); g.get(m.thread).push(m) }
+      const conversations = [...g.entries()].map(([thread, msgs]) => ({
+        thread, title: '',
+        participants: [...new Set(msgs.flatMap((m) => [m.from, m.to]))].sort(),
+        count: msgs.length,
+        lastTs: msgs[msgs.length - 1]?.ts ?? null,
+        applied: 0, substantive: msgs.length,
+        messages: msgs,
+      }))
+      return { conversations }
+    },
+    async threadTitle() { return { ok: false, error: 'mock: 演示数据不可命名' } },
     // demo 专属：模拟器开关
     async simToggle() {
       paused = !paused

@@ -71,6 +71,8 @@ export default function App() {
   const health = usePolling(() => api.health(), 5000, [api])
   const names = usePolling(() => api.names(), 3000, [api])
   const feed = usePolling(() => api.all({ limit: 500 }), paused ? null : 2000, [api, paused])
+  // 会话(一等对象):来自 /api/threads,带 title / 参与方 / 双ACK完成度
+  const convos = usePolling(() => api.threads({ limit: 500 }), paused ? null : 5000, [api, paused])
 
   const perNameUnread = useMemo(() => {
     const c = {}
@@ -85,6 +87,18 @@ export default function App() {
   }, [names.data, feed.data])
 
   const threads = useMemo(() => {
+    // 优先用 /api/threads 的一等会话(title + 双ACK 完成度),没有则从 feed 内存 groupby 退化
+    if (convos.data?.conversations?.length) {
+      return convos.data.conversations.map((c) => ({
+        thread: c.thread,
+        title: c.title,
+        msgs: c.messages,
+        participants: c.participants,
+        applied: c.applied,
+        substantive: c.substantive,
+        lastTs: c.lastTs,
+      }))
+    }
     const g = new Map()
     for (const m of feed.data?.messages ?? []) {
       if (!g.has(m.thread)) g.set(m.thread, [])
@@ -93,11 +107,14 @@ export default function App() {
     return [...g.entries()]
       .map(([thread, msgs]) => ({
         thread,
+        title: '',
         msgs: msgs.sort((a, b) => a.seq - b.seq),
+        participants: [...new Set(msgs.flatMap((m) => [m.from, m.to]))].sort(),
+        applied: 0, substantive: msgs.length,
         lastTs: Math.max(...msgs.map((m) => m.ts)),
       }))
       .sort((a, b) => b.lastTs - a.lastTs)
-  }, [feed.data])
+  }, [convos.data, feed.data])
 
   const shownMessages = useMemo(() => {
     const list = feed.data?.messages ?? []
@@ -132,6 +149,15 @@ export default function App() {
     }
   }, [api])
   togglePauseRef.current = togglePause
+
+  // 给会话命名(一等对象):改标题并刷新会话列表
+  const renameThread = useCallback(async (thread, currentTitle) => {
+    if (api.mode === 'mock') return // 演示数据不可命名
+    const next = window.prompt('给这条会话起个名字(留空=清除命名):', currentTitle || '')
+    if (next === null) return
+    try { await api.threadTitle(thread, next.trim()) } catch { /* 忽略 */ }
+    convos.refresh?.()
+  }, [api, convos])
 
   // ⌘K / Ctrl+K 打开命令面板;Esc 关闭;1/2 切 tab;p 暂停
   useEffect(() => {
@@ -248,7 +274,7 @@ export default function App() {
               {tab === 'feed' && <Feed messages={shownMessages} loading={feed.loading} />}
               {tab === 'flow' && <Flow names={allNames} messages={feed.data?.messages ?? []}
                                       perNameUnread={perNameUnread} filter={filter} onPick={pickName} />}
-              {tab === 'threads' && <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} jumpThread={jumpThread} />}
+              {tab === 'threads' && <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} jumpThread={jumpThread} onRename={renameThread} />}
             </>
           )}
         </main>
