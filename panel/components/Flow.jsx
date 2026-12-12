@@ -2,7 +2,7 @@
 // A→B 与 B→A 是同一条线的两个方向,在边上分开标注计数,不画成两组单向箭头。
 // 边粗 = 该线总投递量;点节点筛选;悬停点亮整条线。这是观测者独有的价值:
 // 一眼看清谁和谁在通话、通了多少、哪条线在单向倒大 prompt。
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { avatarStyle, initials, hueOf } from '../lib/identity'
 
 const W = 860
@@ -37,10 +37,45 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
   const [hover, setHover] = useState(null)
   const [hoverEdge, setHoverEdge] = useState(null)
 
-  // 线路:无序节点对聚合,双向计数分开记
+  // 时间轴重放(学 visualagents buildHistory):transcript 是事件流,拖动 playhead 到 T,
+  // 图按「T 之前全部消息」重算 —— 往回拖即倒放。不存图,图是算出来的。
+  // playhead = null 表示 Live(此刻);有值 = 快照时刻 T(毫秒)。
+  const [playhead, setPlayhead] = useState(null)
+  const [playing, setPlaying] = useState(false)
+  const playTimer = useRef(null)
+  // 时间范围:T0 = 最早消息,T1 = 最新消息(都从 transcript 算)
+  const range = useMemo(() => {
+    const ts = (messages ?? []).map((m) => m.ts).filter(Boolean)
+    if (!ts.length) return { t0: 0, t1: 0 }
+    return { t0: Math.min(...ts), t1: Math.max(...ts) }
+  }, [messages])
+  const atT = (m) => playhead == null || m.ts <= playhead
+
+  // 播放:从当前 playhead(或 T0)往 T1 走,步进 = 区间/100,约 100 步 ~10s 走完
+  const togglePlay = () => {
+    if (playing) { clearInterval(playTimer.current); setPlaying(false); return }
+    setPlaying(true)
+    const start = playhead ?? range.t0
+    const stepMs = Math.max(1, Math.floor((range.t1 - range.t0) / 100))
+    playTimer.current = setInterval(() => {
+      setPlayhead((cur) => {
+        const base = cur ?? start
+        const next = base + stepMs
+        if (next >= range.t1) {
+          clearInterval(playTimer.current); setPlaying(false); return null // 走到末尾切回 Live
+        }
+        return next
+      })
+    }, 100)
+  }
+  useEffect(() => () => clearInterval(playTimer.current), [])
+
+  // 线路:无序节点对聚合,双向计数分开记 —— 只统计 playhead 之前的消息(重放投影)
   const lines = useMemo(() => {
     const m = new Map()
     for (const msg of messages ?? []) {
+      if (!atT(msg)) continue
+      if (msg.from === msg.to) continue // 自环不画(节点给自己发)
       const [a, b] = msg.from < msg.to ? [msg.from, msg.to] : [msg.to, msg.from]
       const k = `${a}\u2194${b}`
       const L = m.get(k) || { a, b, ab: 0, ba: 0, total: 0, lastTs: 0 }
@@ -50,7 +85,8 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
       m.set(k, L)
     }
     return [...m.values()].sort((x, y) => y.total - x.total)
-  }, [messages])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, playhead])
   // 展开成渲染边:每条线一条边(不再按方向拆两条)
   const edges = lines.map((L) => ({ from: L.a, to: L.b, count: L.total, line: L }))
 
@@ -84,6 +120,33 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
 
   return (
     <section className="flex-1 min-h-0 flex flex-col items-stretch gap-2">
+      {/* 时间轴重放:拖动 playhead 或播放,图按 T 时刻重算(不是录像,是事件流投影) */}
+      <div className="panel-card px-4 py-3 flex items-center gap-3 flex-wrap">
+        <button onClick={togglePlay}
+                className="px-3 py-1.5 border border-surface-700 text-[13px] text-surface-200 hover:text-teal-100 hover:border-teal-500/40 transition-colors shrink-0" style={{ borderRadius: 4 }}
+                aria-label={playing ? '暂停回放' : '播放回放'}>
+          {playing ? '⏸ 暂停' : '▶ 回放'}
+        </button>
+        <button onClick={() => { clearInterval(playTimer.current); setPlaying(false); setPlayhead(null) }}
+                disabled={playhead == null && !playing}
+                className="px-3 py-1.5 border border-teal-500/40 text-[13px] text-teal-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-teal-500/10 transition-colors shrink-0" style={{ borderRadius: 4 }}>
+          ● Live{playhead == null ? '(现在)' : ''}
+        </button>
+        <input type="range"
+               min={range.t0} max={range.t1} step={Math.max(1, Math.floor((range.t1 - range.t0) / 200) || 1)}
+               value={playhead ?? range.t1}
+               onChange={(e) => { clearInterval(playTimer.current); setPlaying(false); setPlayhead(Number(e.target.value)) }}
+               className="flex-1 min-w-[160px] accent-teal-400"
+               aria-label="时间轴:拖动回看任意时刻" />
+        <span className="tnum text-[12px] text-surface-400 shrink-0">
+          {playhead == null
+            ? `现在 · ${new Date(range.t1).toLocaleTimeString('zh-CN', { hour12: false })}`
+            : `${new Date(playhead).toLocaleTimeString('zh-CN', { hour12: false })} · 回看中`}
+        </span>
+        <span className="text-[11px] text-surface-600">
+          {playhead == null ? '拖动滑杆或按 ▶ 回放,看线路怎么长出来' : '点 Live 回到现在'}
+        </span>
+      </div>
       <div className="panel-card corner-frame relative overflow-hidden"><div aria-hidden className="absolute inset-0 bg-grid"></div>
         
         <svg viewBox={`0 0 ${W} ${H}`} className="relative w-full h-full"
