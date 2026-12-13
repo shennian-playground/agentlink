@@ -9,6 +9,7 @@
 //
 // 版本对应关系记在 package.json 的 `agentlink.sdk` 字段（BINDING 是兜底默认）。
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 /** agentlink 依赖的 Pi SDK 顶层导出符号。SDK 升级改了这里 => 契约破裂。 */
 export const REQUIRED_API = [
@@ -67,6 +68,8 @@ export function resolveSdkPath(env = process.env) {
   const candidates = [];
   if (env.PI_SDK_PATH) candidates.push(env.PI_SDK_PATH);
   const roots = [
+    // 项目本地优先(devDependency, CI 可复现);再回退全局。两套 pi 版本脱节是坑。
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'node_modules'),
     '/usr/local/lib/node_modules/@agegr/pi-web/node_modules',
     '/usr/local/lib/node_modules',
     env.NODE_PATH,
