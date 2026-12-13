@@ -250,7 +250,7 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
           <span className="panel-label">线路</span>
           <span className="text-[12px] text-surface-500 ml-auto">线粗 = 总投递量 · 边上数字 = 双向计数 · 点节点筛选</span>
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-1.5">
           {lines.slice(0, 12).map((L) => {
             const e = edges.find((x) => x.line === L)
             const both = L.ab > 0 && L.ba > 0

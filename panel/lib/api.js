@@ -19,8 +19,16 @@ export function createApiClient({ mode = 'live', baseUrl = '', token = '' } = {}
   const headers = () => (token && mode !== 'local')
     ? { 'content-type': 'application/json', authorization: `Bearer ${token}` }
     : { 'content-type': 'application/json' }
+  // 错误带 status:401(缺/坏 token)与 500(服务端)可区分,面板给不同提示
+  class ApiError extends Error {
+    constructor(status, body) {
+      super(`${status} ${body}`)
+      this.status = status
+      this.body = body
+    }
+  }
   const j = async (res) => {
-    if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 80)}`)
+    if (!res.ok) throw new ApiError(res.status, (await res.text()).slice(0, 120))
     return res.json()
   }
   // 拼接:base 为空 → 相对路径;否则 http://host:port/path
