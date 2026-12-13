@@ -30,7 +30,7 @@ export const REQUIRED_SESSION_API = [
  */
 export const BINDING = {
   sdkPackage: '@earendil-works/pi-coding-agent',
-  expectedVersion: '1.4.0',
+  expectedVersion: '1.10.0',
 };
 
 /** 读 SDK package.json 的版本号；读不到返回 null。 */

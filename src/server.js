@@ -2,6 +2,9 @@
 // Pure HTTP: JSON API + MCP endpoint (/mcp) + hook wake endpoint (/hook/next) + web console.
 // No subprocess is ever spawned; MCP clients POST JSON-RPC to /mcp.
 import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { createHandler } from './mcp-protocol.js';
 import { validName } from './store.js';
@@ -356,6 +359,32 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
           thread: src.thread, ack, ...(received ? { received } : {}),
         });
         return json(res, 200, { ok: true, marker: m });
+      }
+
+      // 预设提示词模板的读/改(面板控制台里编辑, 不是开 vim)。
+      // 文件: data/instruction-template.json (默认模板另在 templates/receiver-instruction.md,
+      // 这里存的是"用户改过的版本"; 未改过则 GET 回读仓内默认模板)。
+      if (req.method === 'GET' && pathname === '/api/instruction-template') {
+        if (!isAdmin) return json(res, 403, { error: 'admin only' });
+        const p = path.join(store.dir, 'instruction-template.json');
+        let content = null;
+        try { content = fs.readFileSync(p, 'utf8'); } catch { content = null; }
+        if (content === null) {
+          // 回读仓内默认模板(若存在), 否则给空
+          try {
+            const def = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates', 'receiver-instruction.md'), 'utf8');
+            content = def;
+          } catch { content = ''; }
+        }
+        return json(res, 200, { content, source: 'user' });
+      }
+
+      if (req.method === 'PUT' && pathname === '/api/instruction-template') {
+        if (!isAdmin) return json(res, 403, { error: 'admin only' });
+        const body = JSON.parse(await readBody(req) || '{}');
+        const content = String(body.content ?? '');
+        fs.writeFileSync(path.join(store.dir, 'instruction-template.json'), content, { mode: 0o600 });
+        return json(res, 200, { ok: true, len: content.length });
       }
 
       return json(res, 404, { error: 'not found' });

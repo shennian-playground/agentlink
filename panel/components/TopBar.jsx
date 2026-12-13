@@ -1,5 +1,5 @@
 // TopBar.jsx — 工业大屏顶栏:硬边铭牌、荧光标识、无圆角堆叠感。
-export default function TopBar({ connected, mode, health, paused, onTogglePause, onOpenSettings, onToggleSidebar, onOpenPalette, onOpenHandoff, canHandoff }) {
+export default function TopBar({ connected, mode, health, paused, onTogglePause, onOpenSettings, onToggleSidebar, onOpenPalette, onOpenHandoff, canHandoff, onOpenInstruction }) {
   return (
     <header className="relative z-30 flex items-center gap-3 px-3 sm:px-4 h-12 border-b border-teal-500/15 bg-surface-950/80 backdrop-blur-sm">
       {/* 顶部荧光发丝 */}
@@ -72,6 +72,17 @@ export default function TopBar({ connected, mode, health, paused, onTogglePause,
               style={{ borderRadius: 2 }}>
         <span className={`inline-block w-2 h-2 rounded-full ${paused ? 'bg-amber-400' : 'bg-teal-400'}`} />
         {paused ? '已暂停' : '刷新中'}
+      </button>
+
+      {/* 模板: 在面板里编辑预设提示词 */}
+      <button onClick={onOpenInstruction} aria-label="编辑提示词模板"
+              title="编辑接收方 agent 的预设提示词模板(在面板里改, 不用开文件)"
+              className="p-1.5 border border-surface-700 bg-surface-900/60 text-surface-400
+                         hover:text-teal-200 hover:border-teal-500/40 transition-colors" style={{ borderRadius: 2 }}>
+        <svg className="w-[17px] h-[17px]" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
+          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+          <path d="M18.5 2.5 21.5 5.5 12 15l-4 1 1-4Z" />
+        </svg>
       </button>
 
       {/* 设置 */}

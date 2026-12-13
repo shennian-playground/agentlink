@@ -56,6 +56,16 @@ export function createApiClient({ mode = 'live', baseUrl = '', token = '' } = {}
       })
       return j(r)
     },
+    async getInstructionTemplate() {
+      const r = await fetch(p('/api/instruction-template'), { headers: headers() })
+      return j(r)
+    },
+    async putInstructionTemplate(content) {
+      const r = await fetch(p('/api/instruction-template'), {
+        method: 'PUT', headers: headers(), body: JSON.stringify({ content }),
+      })
+      return j(r)
+    },
   }
 }
 

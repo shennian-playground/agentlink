@@ -35,7 +35,7 @@
   "agentlink": {
     "sdk": {
       "package": "@earendil-works/pi-coding-agent",
-      "expected": "1.4.0"
+      "expected": "1.10.0"
     }
   },
   "devDependencies": {

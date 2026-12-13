@@ -69,8 +69,12 @@ if (!NAME) {
 //   6. AGENTLINK_WAIT=600          挂信箱更久 (更少空轮, 更省 token, 反应更慢)
 const path = await import('node:path');
 const fs0 = await import('node:fs');
+// 模板优先级: 用户显式指定 > 面板在 data/ 改过的版本 > 仓内默认模板
+const DATA_DIR = process.env.AGENTLINK_DATA_DIR || path.join(process.cwd(), 'data');
+const DATA_TPL = path.join(DATA_DIR, 'instruction-template.json');
 const REPO_TPL = path.join(new URL('..', import.meta.url).pathname, 'templates', 'receiver-instruction.md');
-const INSTRUCTION_FILE = process.env.AGENTLINK_INSTRUCTION_FILE || (fs0.existsSync(REPO_TPL) ? REPO_TPL : '');
+const autoTpl = fs0.existsSync(DATA_TPL) ? DATA_TPL : (fs0.existsSync(REPO_TPL) ? REPO_TPL : '');
+const INSTRUCTION_FILE = process.env.AGENTLINK_INSTRUCTION_FILE || autoTpl;
 const INSTRUCTION_EXTRA = process.env.AGENTLINK_INSTRUCTION ?? '';
 const DEFAULT_INSTRUCTION = `
 你正在一个多 agent 信箱系统里。你的信箱地址是: ${NAME}。

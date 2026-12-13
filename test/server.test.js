@@ -204,3 +204,25 @@ describe('handoff (面板发起的交接, admin)', () => {
     assert.equal(src.ackState.received, true)
   })
 })
+
+
+describe('instruction-template (面板内编辑预设提示词)', () => {
+  test('GET 默认回读仓内模板; PUT 改后 GET 回改过的', async () => {
+    const g1 = await get('/api/instruction-template', store.adminToken)
+    assert.equal(g1.status, 200)
+    assert.ok(typeof g1.json.content === 'string')
+    // 改
+    const p = await fetch(base + '/api/instruction-template', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${store.adminToken}` },
+      body: JSON.stringify({ content: '# 我的模板\n规则: 做完回 applied' }),
+    }).then(async (r) => ({ status: r.status, json: await r.json() }))
+    assert.equal(p.status, 200)
+    const g2 = await get('/api/instruction-template', store.adminToken)
+    assert.equal(g2.json.content, '# 我的模板\n规则: 做完回 applied')
+  })
+  test('非 admin -> 403', async () => {
+    const r = await get('/api/instruction-template', 'pi-a')
+    assert.equal(r.status, 403)
+  })
+})
