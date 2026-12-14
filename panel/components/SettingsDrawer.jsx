@@ -72,8 +72,8 @@ export default function SettingsDrawer({ open, settings, onSave, onClose }) {
                                 focus:outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-500/20 transition-all placeholder:text-surface-600" />
             </label>
             <label className="block">
-              <span className="text-[12px] text-surface-400 font-medium">admin 凭证(AGENTLINK_ADMIN_TOKEN)</span>
-              <input type="password" value={draft.token} onChange={set('token')} placeholder="面板用 /api/all 需要它"
+              <span className="text-[12px] text-surface-400 font-medium">admin 凭证（仅写操作需要）</span>
+              <input type="password" value={draft.token} onChange={set('token')} placeholder="只看不用填; 发起交接/改名/编辑模板才需要"
                      className="mt-1.5 w-full bg-surface-800/60 border border-surface-700 rounded-[4px] px-3 py-2.5 font-mono text-[13px] text-surface-100
                                 focus:outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-500/20 transition-all placeholder:text-surface-600" />
             </label>

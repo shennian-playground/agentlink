@@ -221,8 +221,16 @@ describe('instruction-template (面板内编辑预设提示词)', () => {
     const g2 = await get('/api/instruction-template', store.adminToken)
     assert.equal(g2.json.content, '# 我的模板\n规则: 做完回 applied')
   })
-  test('非 admin -> 403', async () => {
-    const r = await get('/api/instruction-template', 'pi-a')
+  test('GET 公开读(观测面板不绑 token); PUT 写仍需 admin', async () => {
+    // GET 不带身份也要 200(面板是只读观测台, 打开就能看模板)
+    const pub = await get('/api/instruction-template')
+    assert.equal(pub.status, 200)
+    // PUT 非 admin -> 403(写才需要 admin token)
+    const r = await fetch(base + '/api/instruction-template', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'x-agent-name': 'pi-a' },
+      body: JSON.stringify({ content: 'x' }),
+    })
     assert.equal(r.status, 403)
   })
 })

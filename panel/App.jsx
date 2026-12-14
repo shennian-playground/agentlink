@@ -253,7 +253,7 @@ export default function App() {
               </svg>
               {String(feed.error).startsWith('401') ? (
                 <span className="flex items-center gap-2 flex-wrap">
-                  <span>凭证缺失或无效（绑非本机时不自动注入）</span>
+                  <span>连接异常（读已公开, 这通常是 relay 未启动或地址不对）</span>
                   <button onClick={() => setSettingsOpen(true)}
                           className="px-2.5 py-1 border border-teal-500/40 text-teal-200 hover:bg-teal-500/10 font-mono text-[11px] transition-colors" style={{ borderRadius: 2 }}>
                     打开设置 → 填 admin 凭证

@@ -31,7 +31,10 @@ export default function HandoffModal({ open, names, onClose, onSent, api, jumpTh
       jumpThread(d.thread)
       onClose()
     } catch (e) {
-      setErr(String(e?.message || e))
+      // 写操作(交接)需要 admin token; 401 直接说清楚去哪填, 不给裸错误
+      setErr(String(e?.message || e).startsWith('401')
+        ? '需要 admin 凭证才能发起交接 —— 打开设置填 AGENTLINK_ADMIN_TOKEN'
+        : String(e?.message || e))
       setBusy(false)
     }
   }

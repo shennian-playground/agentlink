@@ -83,7 +83,15 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       // protocol-level handshakes a client MUST be able to complete before it has claimed a
       // name. Identity is enforced per tool-call inside the MCP handler (send/read/listen throw
       // "missing name" if there's no Bearer), not at the transport boundary.
-      const openPath = pathname === '/api/register' || pathname === '/api/lookup' || pathname === '/mcp';
+      //
+      // 面板定位是**只读观测台**:GET 读端点公开,打开网址就能看到会话/消息(不该要用户填 token);
+      // 写端点(send/handoff/ack-apply/改名/模板)仍要身份或 admin token。
+      const PUBLIC_READ = new Set([
+        '/api/names', '/api/all', '/api/threads', '/api/thread',
+        '/api/message', '/api/instruction-template',
+      ]);
+      const openPath = pathname === '/api/register' || pathname === '/api/lookup' || pathname === '/mcp'
+        || (req.method === 'GET' && PUBLIC_READ.has(pathname));
       if ((pathname.startsWith('/api/') || pathname.startsWith('/hook/')) && !name && !openPath) {
         return json(res, 401, { error: 'missing name (register first)' });
       }
@@ -251,7 +259,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       }
 
       if (req.method === 'GET' && pathname === '/api/all') {
-        if (!isAdmin) return json(res, 403, { error: 'admin only' });
+        // 公开读: 面板是只读观测台, 不绑 token(绑定由写端点管)。
         const limit = Math.min(Number(url.searchParams.get('limit') || 500), 1000);
         const withAcks = url.searchParams.get('acks') !== '0';
         const messages = store.all({ limit });
@@ -263,8 +271,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const id = url.searchParams.get('id');
         const m = id ? store.getMessage(id) : null;
         if (!m) return json(res, 404, { error: 'message not found or already reclaimed' });
-        if (!isAdmin && m.to !== name) return json(res, 403, { error: 'not a recipient' });
-        return json(res, 200, m);
+        return json(res, 200, m);   // 公开读
       }
 
       // 线程命名(一等会话):把隐式 thread 键升级成可命名、可查的会话对象。
@@ -278,7 +285,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       }
 
       if (req.method === 'GET' && pathname === '/api/threads') {
-        if (!isAdmin) return json(res, 403, { error: 'admin only' });
+        // 公开读: 会话列表是面板主视图, 不绑 token。
         const limit = Math.min(Number(url.searchParams.get('limit') || 500), 1000);
         const g = new Map();
         for (const m of store.all({ limit })) {
@@ -307,8 +314,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const id = url.searchParams.get('id');
         if (!id) return json(res, 400, { error: 'missing id' });
         const msgs = store.thread(id);
-        if (!isAdmin && !msgs.some((m) => m.to === name)) return json(res, 403, { error: 'not a recipient' });
-        return json(res, 200, { thread: msgs.length ? msgs[0].thread : String(id), messages: msgs });
+        return json(res, 200, { thread: msgs.length ? msgs[0].thread : String(id), messages: msgs });   // 公开读
       }
 
       if (req.method === 'POST' && pathname === '/api/ack') {
@@ -365,7 +371,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       // 文件: data/instruction-template.json (默认模板另在 templates/receiver-instruction.md,
       // 这里存的是"用户改过的版本"; 未改过则 GET 回读仓内默认模板)。
       if (req.method === 'GET' && pathname === '/api/instruction-template') {
-        if (!isAdmin) return json(res, 403, { error: 'admin only' });
+        // 公开读: 模板内容给面板展示/预览。写(PUT)仍要 admin。
         const p = path.join(store.dir, 'instruction-template.json');
         let content = null;
         try { content = fs.readFileSync(p, 'utf8'); } catch { content = null; }
