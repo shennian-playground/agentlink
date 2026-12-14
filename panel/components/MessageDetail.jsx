@@ -112,7 +112,7 @@ export default function MessageDetail({ msg, messages, onBack, onJumpToThread })
         })()}
         <span className="tnum" title={msg.id}>id {msg.id}</span>
         <button onClick={() => onJumpToThread?.(msg.thread)}
-                className="text-teal-300 hover:text-teal-200 underline decoration-teal-500/40 underline-offset-2" title="跳到通话记录看这条线">
+                className="text-teal-300 hover:text-teal-200 underline decoration-teal-500/40 underline-offset-2" title="跳到会话看这条线">
           thread {msg.thread}
         </button>
         <span className="ml-auto flex gap-1.5">

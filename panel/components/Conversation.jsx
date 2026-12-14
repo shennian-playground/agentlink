@@ -1,10 +1,13 @@
-// Conversation.jsx — 通话记录:以 thread 为一条线,正序时间线(先来后到)。
+// Conversation.jsx — 会话视图(主视图):以 thread 为一条线,正序时间线(先来后到)。
 // 不是群聊气泡:信箱是 1:1 投递,thread 只是关联键。
-// 呈现:线头显示参与方与首末句;展开按时间正序逐条列,长消息折叠(与投递流同一套分诊判定)。
+// 呈现:线头显示参与方与首末句;展开按时间正序逐条列,长消息跳详情。
+// 元数据(seq/类型/字节)不在卡片上露面 —— 只留详情页;卡片只放"谁跟谁说了啥"。
 import { useState } from 'react'
 import { initials } from '../lib/identity'
-import { isShort, kindOf, firstLine, sizeLabel } from '../lib/messageView'
+import { isShort, firstLine } from '../lib/messageView'
 import { openDetail } from './Feed'
+
+const PAGE = 12   // 分页:每页会话数
 
 const fmtTime = (ts) => {
   const diff = Date.now() - ts
@@ -13,34 +16,26 @@ const fmtTime = (ts) => {
   if (diff < 3600_000) return `${Math.floor(diff / 60_000)}m 前`
   return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false })
 }
-const shortThread = (t) => (t.length > 16 ? t.slice(0, 12) + '…' : t)
 
-function LineRow({ m, first, last }) {
+function LineRow({ m, last }) {
   const short = isShort(m.body)
   return (
     <div className="relative pl-5">
       {/* 时间线竖线 + 节点 */}
       {!last && <span aria-hidden className="absolute left-[7px] top-4 bottom-0 w-px bg-white/[0.07]" />}
       <span aria-hidden className="absolute left-[3px] top-[7px] w-[9px] h-[9px] rounded-full border border-teal-500/50 bg-surface-900" />
-      <div className="py-1.5">
+      <div className="py-2">
         <div className="flex items-baseline gap-1.5 flex-wrap text-[12px]">
           <span className="font-mono font-semibold text-[12.5px] text-surface-100">{m.from}</span>
           <span className="text-surface-500">→</span>
           <span className="font-mono font-semibold text-[12.5px] text-surface-300">{m.to}</span>
           <span className="tnum text-surface-500">{fmtTime(m.ts)}</span>
-          <span className="tnum text-surface-600">#{m.seq}</span>
-          {!short && (
-            <>
-              <span className="text-[11px] px-1.5 py-px rounded-[3px] border border-surface-700 text-surface-400 bg-surface-950/60">{kindOf(m.body)}</span>
-              <span className="tnum text-[11px] text-surface-500">{sizeLabel(m.body)}</span>
-            </>
-          )}
         </div>
         {short ? (
-          <p className="mt-0.5 text-[13.5px] leading-relaxed text-surface-200 whitespace-pre-wrap break-words">{m.body}</p>
+          <p className="mt-1 text-[13.5px] leading-relaxed text-surface-200 whitespace-pre-wrap break-words">{m.body}</p>
         ) : (
           <button onClick={() => openDetail(m.id)}
-                  className="mt-0.5 w-full text-left group/body cursor-pointer" title="打开详情看全文">
+                  className="mt-1 w-full text-left group/body cursor-pointer" title="打开详情看全文">
             <span className="block text-[13px] leading-relaxed text-surface-400 truncate group-hover/body:text-surface-100 transition-colors">
               {firstLine(m.body)}
             </span>
@@ -61,65 +56,57 @@ function Session({ thread, title, msgs, participants, applied, substantive, last
   const substantiveMsgs = msgs.filter((m) => !m.ack && !m.received && m.body.trim())
   const firstShown = substantiveMsgs[0] || first
   const lastShown = substantiveMsgs[substantiveMsgs.length - 1] || last
-  const ps = [...new Set(msgs.flatMap((m) => [m.from, m.to]))]
-  const name = (n) => (
-    <span key={n} className="inline-flex items-center gap-1">
-      <span className="w-5 h-5 rounded-[3px] border border-surface-700 bg-surface-800 flex items-center justify-center text-[9px] font-bold text-surface-300">{initials(n)}</span>
-      <span className="font-mono text-[12.5px] text-surface-200">{n}</span>
-    </span>
-  )
+  // 完成度:3 档 —— 全部做完(绿) / 进行中(琥珀) / 未开始(灰)
+  const doneAll = substantive > 0 && applied === substantive
+  const inProgress = substantive > 0 && applied > 0 && applied < substantive
   return (
-    <div className="rounded-[4px] border border-white/[0.06] bg-surface-900/70 overflow-hidden hover:border-white/[0.1] transition-colors">
+    <div className={`rounded-[4px] border bg-surface-900/70 overflow-hidden transition-colors ${
+      open ? 'border-teal-500/30' : 'border-white/[0.06] hover:border-white/[0.12]'}`}>
       <button onClick={onToggle}
               className="w-full flex items-center gap-3 px-4 py-3 text-left cursor-pointer"
               aria-expanded={open}>
+        {/* 参与方头像叠条 */}
+        <div className="flex -space-x-1.5 shrink-0">
+          {(participants || []).slice(0, 3).map((n) => (
+            <span key={n} className="w-6 h-6 rounded-[3px] border-2 border-surface-900 bg-surface-800 flex items-center justify-center text-[9px] font-bold text-surface-300">
+              {initials(n)}
+            </span>
+          ))}
+        </div>
+
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            {/* 会话标题:一等对象。命名后大字标题;未命名时只出一个 thread 键(可点击命名),不重复 */}
             {title ? (
-              <>
-                <button
-                  onClick={(e) => { e.stopPropagation(); onRename?.(thread, title) }}
-                  className="text-[14px] font-semibold text-teal-100 hover:text-teal-200 truncate max-w-[260px] transition-colors"
-                  title="点击重命名会话">
-                  {title}
-                </button>
-                <span className="tnum text-[11px] px-1.5 py-px rounded-[3px] border border-surface-700 text-surface-500 bg-surface-950/60" title={thread}>
-                  {thread}
-                </span>
-              </>
+              <button
+                onClick={(e) => { e.stopPropagation(); onRename?.(thread, title) }}
+                className="text-[14px] font-semibold text-teal-100 hover:text-teal-200 truncate max-w-[300px] transition-colors"
+                title="点击重命名会话">
+                {title}
+              </button>
             ) : (
               <button
                 onClick={(e) => { e.stopPropagation(); onRename?.(thread, '') }}
-                className="tnum text-[12px] px-1.5 py-px rounded-[3px] border border-dashed border-surface-600 text-surface-400 hover:text-teal-200 hover:border-teal-500/40 transition-colors"
+                className="font-mono text-[12.5px] text-surface-300 hover:text-teal-200 truncate max-w-[240px]"
                 title="未命名会话——点击命名">
-                {shortThread(thread)}
+                {thread}
               </button>
             )}
-            <span className="tnum text-[11px] text-surface-500">{msgs.length} 条</span>
-            {/* 双 ACK 完成度:实质性消息里多少条「做完 ✓」——交接进度一眼可见 */}
             {substantive > 0 && (
               <span className={`tnum text-[11px] px-1.5 py-px rounded-[3px] border ${
-                applied === substantive
-                  ? 'border-teal-500/40 text-teal-300'
-                  : applied > 0
-                    ? 'border-amber-500/40 text-amber-300'
-                    : 'border-surface-700 text-surface-500'}`} title="收到/做完 双ACK 完成度">
-                做完 {applied}/{substantive}
+                doneAll ? 'border-teal-500/40 text-teal-300'
+                : inProgress ? 'border-amber-500/40 text-amber-300'
+                : 'border-surface-700 text-surface-500'}`} title="双 ACK 完成度">
+                {doneAll ? '做完' : `做完 ${applied}/${substantive}`}
               </span>
             )}
-            <span className="flex items-center gap-1.5 flex-wrap ml-auto">
-              {(participants || []).slice(0, 4).map((n) => (
-                <span key={n} className="font-mono text-[11.5px] text-surface-300">{n}</span>
-              ))}
-              {(participants || []).length > 4 && <span className="text-[11px] text-surface-500">等 {(participants || []).length} 方</span>}
-            </span>
+            <span className="tnum text-[11px] text-surface-600">{msgs.length} 条</span>
           </div>
           <div className="truncate text-[12px] text-surface-500 mt-1">
-            首句 {firstShown.from}：{firstLine(firstShown.body, 70)}
-            <span className="text-surface-600"> · 末句 {lastShown.from}：{firstLine(lastShown.body, 50)}</span>
+            {firstShown.from}：{firstLine(firstShown.body, 64)}
+            <span className="text-surface-600"> · {lastShown.from}：{firstLine(lastShown.body, 44)}</span>
           </div>
         </div>
+
         <div className="shrink-0 text-right">
           <div className="tnum text-[12px] text-surface-400">{fmtTime(lastTs)}</div>
         </div>
@@ -132,7 +119,7 @@ function Session({ thread, title, msgs, participants, applied, substantive, last
       {open && (
         <div className="border-t border-white/[0.05] px-4 py-2.5 bg-surface-950/40">
           {msgs.map((m, i) => (
-            <LineRow key={m.id} m={m} first={i === 0} last={i === msgs.length - 1} />
+            <LineRow key={m.id} m={m} last={i === msgs.length - 1} />
           ))}
         </div>
       )}
@@ -142,6 +129,7 @@ function Session({ thread, title, msgs, participants, applied, substantive, last
 
 export default function Conversation({ threads, jumpThread = null, onRename }) {
   const [openId, setOpenId] = useState(jumpThread)
+  const [limit, setLimit] = useState(PAGE)
   if (!threads.length) {
     return (
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 border border-dashed border-surface-700/60 rounded-[4px] bg-surface-900/30">
@@ -150,14 +138,17 @@ export default function Conversation({ threads, jumpThread = null, onRename }) {
             <path strokeLinecap="round" d="M4 19V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14l-4-3H6a2 2 0 0 1-2-2Z" />
           </svg>
         </div>
-        <div className="text-[14px] text-surface-400 font-medium">暂无通话记录</div>
-        <div className="text-[12px] text-surface-600">同一条线上的往来会归成一份记录</div>
+        <div className="text-[14px] text-surface-400 font-medium">还没有会话</div>
+        <div className="text-[12px] text-surface-600 text-center max-w-[360px]">
+          点顶栏「发起交接」给某个 agent 发一条指令,就会开出一条会话线
+        </div>
       </div>
     )
   }
-  const visible = threads.slice(0, 40)
+  const visible = threads.slice(0, limit)
+  const rest = threads.length - visible.length
   return (
-    <section className="flex-1 min-h-0 overflow-auto pr-1 flex flex-col gap-2" aria-label="通话记录">
+    <section className="flex-1 min-h-0 overflow-auto pr-1 flex flex-col gap-2" aria-label="会话">
       {visible.map((t, i) => (
         <Session key={t.thread} thread={t.thread} title={t.title} msgs={t.msgs}
                  participants={t.participants} applied={t.applied} substantive={t.substantive}
@@ -166,6 +157,13 @@ export default function Conversation({ threads, jumpThread = null, onRename }) {
                  onToggle={() => setOpenId(openId === t.thread ? null : t.thread)}
                  onRename={onRename} />
       ))}
+      {rest > 0 && (
+        <button onClick={() => setLimit((n) => n + PAGE)}
+                className="self-center mt-1 mb-2 px-4 py-1.5 border border-surface-700 text-[12.5px] text-surface-300 hover:text-teal-100 hover:border-teal-500/40 transition-colors"
+                style={{ borderRadius: 4 }}>
+          加载更早的 {Math.min(PAGE, rest)} 条会话 · 共 {threads.length} 条
+        </button>
+      )}
     </section>
   )
 }

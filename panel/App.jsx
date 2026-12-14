@@ -1,6 +1,7 @@
 // App.jsx — agentlink 控制台(React)
 // 定位:可观测层,只读旁观,不做聊天产品。
-// 数据源:mock(默认)/ local(单机 agentlink --http)/ live(中央 relay)。
+// 数据源:live(默认,中央 relay,同源)/ local(单机 agentlink --http)。
+// 演示数据(mock)已删 —— 面板不自造假数据,只有真实后端一个真相源。
 
 import { useMemo, useState, useCallback, useRef, useEffect } from 'react'
 import { createApiClient } from './lib/api'
@@ -19,19 +20,20 @@ import CommandPalette from './components/CommandPalette'
 
 // 默认真对接:live 同源(同端口 relay 伺服面板+API),token 优先页面注入
 // (relay 绑本机时 index.html 里的 window.__PANEL_TOKEN__),其次 localStorage 手填值。
-// mock 只在用户显式选过时才进(设置里的「演示数据」),不是默认。
 const loadSettings = () => ({
   mode: localStorage.getItem('panel.mode') || 'live',
   baseUrl: localStorage.getItem('panel.baseUrl') || '',
   token: (typeof window !== 'undefined' && window.__PANEL_TOKEN__) || localStorage.getItem('panel.token') || '',
+  // 高级视图(拓扑/回放/原始消息流)默认藏,需要再开
+  showAdvanced: localStorage.getItem('panel.showAdvanced') === '1',
 })
 
 export default function App() {
   const [settings, setSettings] = useState(loadSettings)
   const [tab, setTab] = useState(() => {
     const t = new URLSearchParams(window.location.search).get('tab')
-    return ['feed', 'flow', 'threads'].includes(t) ? t : 'feed'
-  })          // feed(投递流) | flow(流向) | threads(归组)
+    return ['feed', 'flow', 'threads'].includes(t) ? t : 'threads'
+  })          // feed(投递流) | flow(流向) | threads(会话)
   const [filter, setFilter] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -67,10 +69,6 @@ export default function App() {
   const api = apiRef.current
 
   useEffect(() => () => apiRef.current?.stop?.(), [])
-
-  useEffect(() => {
-    if (api.mode === 'mock') api.setPaused?.(paused)
-  }, [api, paused])
 
   const health = usePolling(() => api.health(), 5000, [api])
   const names = usePolling(() => api.names(), 3000, [api])
@@ -142,28 +140,28 @@ export default function App() {
       'panel.baseUrl': next.baseUrl,
       'panel.token': next.token,
       'panel.lastMode': next.mode,
+      'panel.showAdvanced': next.showAdvanced ? '1' : '0',
     }).forEach(([k, v]) => localStorage.setItem(k, v))
     setSettingsOpen(false)
   }, [])
 
   const togglePause = useCallback(async () => {
-    if (api.mode === 'mock') {
-      const r = await api.simToggle()
-      setPaused(!r.on)
-    } else {
-      setPaused((p) => !p)
-    }
-  }, [api])
+    setPaused((p) => !p)
+  }, [])
   togglePauseRef.current = togglePause
 
   // 给会话命名(一等对象):改标题并刷新会话列表
   const renameThread = useCallback(async (thread, currentTitle) => {
-    if (api.mode === 'mock') return // 演示数据不可命名
     const next = window.prompt('给这条会话起个名字(留空=清除命名):', currentTitle || '')
     if (next === null) return
     try { await api.threadTitle(thread, next.trim()) } catch { /* 忽略 */ }
     convos.refresh?.()
   }, [api, convos])
+
+  useEffect(() => {
+    // 高级视图关闭时, 线路/消息流不可见(可能被 ⌘K 切过去), 强制回会话
+    if (!settings.showAdvanced && (tab === 'feed' || tab === 'flow')) setTab('threads')
+  }, [settings.showAdvanced, tab])
 
   // ⌘K / Ctrl+K 打开命令面板;Esc 关闭;1/2 切 tab;p 暂停
   useEffect(() => {
@@ -179,6 +177,8 @@ export default function App() {
       if (typing) return
       if (e.key === '1') setTab('feed')
       else if (e.key === '2') setTab('threads')
+      else if (e.key === '3') setTab('feed')
+      else if (e.key === '4') setTab('flow')
       else if (e.key === 'p' || e.key === 'P') togglePauseRef.current?.()
     }
     window.addEventListener('keydown', onKey)
@@ -226,7 +226,7 @@ export default function App() {
             </span>
             <span>未接 <b className={`tnum ${((health.data?.unread) ?? 0) > 0 ? 'text-rose-300' : 'text-surface-200'}`}>{health.data?.unread ?? 0}</b> 条</span>
             <span><b className="tnum text-surface-200">{allNames.length}</b> 个节点</span>
-            <span><b className="tnum text-surface-200">{threads.length}</b> 条 thread</span>
+            <span><b className="tnum text-surface-200">{threads.length}</b> 条会话</span>
             <span className="ml-auto tnum text-surface-500">
               {paused ? '已暂停刷新' : (feed.lastUpdatedAt ? `${new Date(feed.lastUpdatedAt).toLocaleTimeString('zh-CN', { hour12: false })} 刷新 · 每 2s` : '刷新中…')}
             </span>
@@ -268,9 +268,9 @@ export default function App() {
             </div>
           )}
 
-          {/* Tab 切换:投递流(原始) / 流向(拓扑) / Thread 归组(派生) */}
+          {/* Tab 切换:会话(主视图,真实用途) / 线路+消息流(高级,设置里开) */}
           <div className={`flex items-center gap-1.5 ${detailId ? 'opacity-40 pointer-events-none' : ''}`} aria-hidden={!!detailId}>
-            {[['feed', '投递流'], ['flow', '线路'], ['threads', '通话记录']].map(([k, label]) => (
+            {[['threads', '会话'], ...(settings.showAdvanced ? [['flow', '线路'], ['feed', '消息流']] : [])].map(([k, label]) => (
               <button key={k} onClick={() => setTab(k)}
                 className={`relative px-3.5 py-1.5 text-[13px] font-medium border whitespace-nowrap transition-colors ${
                   tab === k
@@ -281,8 +281,15 @@ export default function App() {
                 {tab === k && <div className="absolute -bottom-px left-1/2 -translate-x-1/2 w-6 h-0.5 bg-teal-400 rounded-full" />}
               </button>
             ))}
+            {!settings.showAdvanced && (
+              <button onClick={() => setSettingsOpen(true)}
+                      title="打开设置, 开启「高级视图」可看拓扑/回放/消息流"
+                      className="text-[11.5px] text-surface-600 hover:text-teal-300 transition-colors">
+                拓扑 / 回放 · 在设置里开
+              </button>
+            )}
             <span className="ml-auto text-[12px] text-surface-600 hidden md:block">
-              {paused ? '已暂停 · 按 P 或点上方按钮恢复' : '只读旁观 · 其他视角见线路/通话记录'}
+              {paused ? '已暂停 · 按 P 恢复' : '只读旁观 · 数据来自 relay'}
             </span>
           </div>
 
@@ -293,8 +300,8 @@ export default function App() {
                            onJumpToThread={(threadId) => { setJumpThread(threadId); setTab('threads'); setFilter(null); closeDetail() }} />
           ) : (
             <>
-              {tab === 'feed' && <Feed messages={shownMessages} loading={feed.loading} />}
-              {tab === 'flow' && <Flow names={allNames} messages={feed.data?.messages ?? []}
+              {tab === 'feed' && settings.showAdvanced && <Feed messages={shownMessages} loading={feed.loading} />}
+              {tab === 'flow' && settings.showAdvanced && <Flow names={allNames} messages={feed.data?.messages ?? []}
                                       perNameUnread={perNameUnread} filter={filter} onPick={pickName} />}
               {tab === 'threads' && <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} jumpThread={jumpThread} onRename={renameThread} />}
             </>

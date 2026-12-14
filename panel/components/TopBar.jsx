@@ -39,7 +39,7 @@ export default function TopBar({ connected, mode, health, paused, onTogglePause,
         {connected ? '已连接' : '连接中断'}
       </div>
       <div className="hidden lg:flex items-center gap-1 font-mono text-[12px] text-surface-500 border border-surface-700 px-2 py-1" style={{ borderRadius: 2 }}>
-        数据源 · {mode === 'mock' ? '模拟' : mode === 'local' ? '本机' : '中继'}
+        数据源 · {mode === 'local' ? '单机' : '中继'}
       </div>
 
       <div className="flex-1" />

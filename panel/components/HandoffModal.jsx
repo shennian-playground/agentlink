@@ -96,7 +96,7 @@ export default function HandoffModal({ open, names, onClose, onSent, api, jumpTh
               {busy ? '发送中…' : '发起 →'}
             </button>
             <span className="text-[11px] text-surface-600">
-              发消息后跳「通话记录」看这条线; 接收方做完回 applied 即点亮「做完 ✓」
+              发消息后跳「会话」看这条线; 接收方做完回 applied 即点亮「做完 ✓」
             </span>
           </div>
         </div>
