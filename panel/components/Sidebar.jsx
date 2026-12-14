@@ -101,13 +101,6 @@ export default function Sidebar({ names, descriptions = {}, perNameUnread, filte
             )
           })}
         </div>
-
-        {/* 底部 */}
-        <div className="border-t border-teal-500/10 px-3.5 py-2.5">
-          <p className="text-[11px] leading-relaxed text-surface-500">
-            点节点名按它筛选<br />再点一次取消
-          </p>
-        </div>
       </aside>
     </>
   )

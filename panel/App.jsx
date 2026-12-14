@@ -26,6 +26,13 @@ const loadSettings = () => ({
   token: (typeof window !== 'undefined' && window.__PANEL_TOKEN__) || localStorage.getItem('panel.token') || '',
   // 高级视图(拓扑/回放/原始消息流)默认藏,需要再开
   showAdvanced: localStorage.getItem('panel.showAdvanced') === '1',
+  // 显示开关(默认全关 = 极简):想看哪个自嗨功能,去设置里开
+  show: {
+    ack: localStorage.getItem('panel.show.ack') === '1',              // 「做完 x/y」徽章
+    threadId: localStorage.getItem('panel.show.threadId') === '1',  // 会话编号 th-xxx
+    count: localStorage.getItem('panel.show.count') === '1',       // 「N 条」
+    seq: localStorage.getItem('panel.show.seq') === '1',            // 消息行 #seq
+  },
 })
 
 export default function App() {
@@ -141,6 +148,10 @@ export default function App() {
       'panel.token': next.token,
       'panel.lastMode': next.mode,
       'panel.showAdvanced': next.showAdvanced ? '1' : '0',
+      'panel.show.ack': next.show?.ack ? '1' : '0',
+      'panel.show.threadId': next.show?.threadId ? '1' : '0',
+      'panel.show.count': next.show?.count ? '1' : '0',
+      'panel.show.seq': next.show?.seq ? '1' : '0',
     }).forEach(([k, v]) => localStorage.setItem(k, v))
     setSettingsOpen(false)
   }, [])
@@ -281,16 +292,6 @@ export default function App() {
                 {tab === k && <div className="absolute -bottom-px left-1/2 -translate-x-1/2 w-6 h-0.5 bg-teal-400 rounded-full" />}
               </button>
             ))}
-            {!settings.showAdvanced && (
-              <button onClick={() => setSettingsOpen(true)}
-                      title="打开设置, 开启「高级视图」可看拓扑/回放/消息流"
-                      className="text-[11.5px] text-surface-600 hover:text-teal-300 transition-colors">
-                拓扑 / 回放 · 在设置里开
-              </button>
-            )}
-            <span className="ml-auto text-[12px] text-surface-600 hidden md:block">
-              {paused ? '已暂停 · 按 P 恢复' : '只读旁观 · 数据来自 relay'}
-            </span>
           </div>
 
           {detailId ? (
@@ -303,7 +304,7 @@ export default function App() {
               {tab === 'feed' && settings.showAdvanced && <Feed messages={shownMessages} loading={feed.loading} />}
               {tab === 'flow' && settings.showAdvanced && <Flow names={allNames} messages={feed.data?.messages ?? []}
                                       perNameUnread={perNameUnread} filter={filter} onPick={pickName} />}
-              {tab === 'threads' && <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} jumpThread={jumpThread} onRename={renameThread} />}
+              {tab === 'threads' && <Conversation threads={filter ? threads.filter((t) => t.msgs.some((m) => m.to === filter || m.from === filter)) : threads} jumpThread={jumpThread} onRename={renameThread} show={settings.show} />}
             </>
           )}
         </main>

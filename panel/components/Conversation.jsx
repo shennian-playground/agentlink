@@ -17,7 +17,7 @@ const fmtTime = (ts) => {
   return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false })
 }
 
-function LineRow({ m, last }) {
+function LineRow({ m, last, showSeq }) {
   const short = isShort(m.body)
   return (
     <div className="relative pl-5">
@@ -30,6 +30,7 @@ function LineRow({ m, last }) {
           <span className="text-surface-500">→</span>
           <span className="font-mono font-semibold text-[12.5px] text-surface-300">{m.to}</span>
           <span className="tnum text-surface-500">{fmtTime(m.ts)}</span>
+          {showSeq && <span className="tnum text-surface-600">#{m.seq}</span>}
         </div>
         {short ? (
           <p className="mt-1 text-[13.5px] leading-relaxed text-surface-200 whitespace-pre-wrap break-words">{m.body}</p>
@@ -49,7 +50,7 @@ function LineRow({ m, last }) {
   )
 }
 
-function Session({ thread, title, msgs, participants, applied, substantive, lastTs, open, onToggle, onRename }) {
+function Session({ thread, title, msgs, participants, applied, substantive, lastTs, open, onToggle, onRename, show }) {
   const last = msgs[msgs.length - 1]
   const first = msgs[0]
   // 首末句跳过空正文标记(双 ACK marker body='')
@@ -79,19 +80,21 @@ function Session({ thread, title, msgs, participants, applied, substantive, last
             {title ? (
               <button
                 onClick={(e) => { e.stopPropagation(); onRename?.(thread, title) }}
-                className="text-[14px] font-semibold text-teal-100 hover:text-teal-200 truncate max-w-[300px] transition-colors"
+                className="text-[14px] font-semibold text-surface-50 hover:text-teal-200 truncate max-w-[340px] transition-colors"
                 title="点击重命名会话">
                 {title}
               </button>
             ) : (
               <button
                 onClick={(e) => { e.stopPropagation(); onRename?.(thread, '') }}
-                className="font-mono text-[12.5px] text-surface-300 hover:text-teal-200 truncate max-w-[240px]"
-                title="未命名会话——点击命名">
-                {thread}
+                className="text-[14px] font-semibold text-surface-50 hover:text-teal-200 truncate max-w-[300px] transition-colors"
+                title="点击命名会话">
+                {(participants || []).slice(0, 2).join(' × ')}
               </button>
             )}
-            {substantive > 0 && (
+            {show?.threadId && <span className="tnum text-[11px] text-surface-600 truncate max-w-[140px]" title={thread}>{thread}</span>}
+            {show?.count && <span className="tnum text-[11px] text-surface-600">{msgs.length} 条</span>}
+            {show?.ack && substantive > 0 && (
               <span className={`tnum text-[11px] px-1.5 py-px rounded-[3px] border ${
                 doneAll ? 'border-teal-500/40 text-teal-300'
                 : inProgress ? 'border-amber-500/40 text-amber-300'
@@ -99,11 +102,10 @@ function Session({ thread, title, msgs, participants, applied, substantive, last
                 {doneAll ? '做完' : `做完 ${applied}/${substantive}`}
               </span>
             )}
-            <span className="tnum text-[11px] text-surface-600">{msgs.length} 条</span>
           </div>
           <div className="truncate text-[12px] text-surface-500 mt-1">
             {firstShown.from}：{firstLine(firstShown.body, 64)}
-            <span className="text-surface-600"> · {lastShown.from}：{firstLine(lastShown.body, 44)}</span>
+            {lastShown !== firstShown && <><span className="text-surface-600"> · {lastShown.from}：{firstLine(lastShown.body, 44)}</span></>}
           </div>
         </div>
 
@@ -119,7 +121,7 @@ function Session({ thread, title, msgs, participants, applied, substantive, last
       {open && (
         <div className="border-t border-white/[0.05] px-4 py-2.5 bg-surface-950/40">
           {msgs.map((m, i) => (
-            <LineRow key={m.id} m={m} last={i === msgs.length - 1} />
+            <LineRow key={m.id} m={m} last={i === msgs.length - 1} showSeq={!!show?.seq} />
           ))}
         </div>
       )}
@@ -127,7 +129,7 @@ function Session({ thread, title, msgs, participants, applied, substantive, last
   )
 }
 
-export default function Conversation({ threads, jumpThread = null, onRename }) {
+export default function Conversation({ threads, jumpThread = null, onRename, show }) {
   const [openId, setOpenId] = useState(jumpThread)
   const [limit, setLimit] = useState(PAGE)
   if (!threads.length) {
@@ -139,9 +141,6 @@ export default function Conversation({ threads, jumpThread = null, onRename }) {
           </svg>
         </div>
         <div className="text-[14px] text-surface-400 font-medium">还没有会话</div>
-        <div className="text-[12px] text-surface-600 text-center max-w-[360px]">
-          点顶栏「发起交接」给某个 agent 发一条指令,就会开出一条会话线
-        </div>
       </div>
     )
   }
@@ -153,6 +152,7 @@ export default function Conversation({ threads, jumpThread = null, onRename }) {
         <Session key={t.thread} thread={t.thread} title={t.title} msgs={t.msgs}
                  participants={t.participants} applied={t.applied} substantive={t.substantive}
                  lastTs={t.lastTs}
+                 show={show}
                  open={openId === t.thread || (openId === null && i === 0)}
                  onToggle={() => setOpenId(openId === t.thread ? null : t.thread)}
                  onRename={onRename} />

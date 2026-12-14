@@ -143,9 +143,6 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
             ? `现在 · ${new Date(range.t1).toLocaleTimeString('zh-CN', { hour12: false })}`
             : `${new Date(playhead).toLocaleTimeString('zh-CN', { hour12: false })} · 回看中`}
         </span>
-        <span className="text-[11px] text-surface-600">
-          {playhead == null ? '拖动滑杆或按 ▶ 回放,看线路怎么长出来' : '点 Live 回到现在'}
-        </span>
       </div>
       <div className="panel-card corner-frame relative overflow-hidden"><div aria-hidden className="absolute inset-0 bg-grid"></div>
         
@@ -248,7 +245,6 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
       <div className="panel-card px-4 py-3">
         <div className="flex items-center gap-2 mb-2">
           <span className="panel-label">线路</span>
-          <span className="text-[12px] text-surface-500 ml-auto">线粗 = 总投递量 · 边上数字 = 双向计数 · 点节点筛选</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-1.5">
           {lines.slice(0, 12).map((L) => {

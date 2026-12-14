@@ -1,11 +1,27 @@
 // SettingsDrawer.jsx — 数据源设置:中央 relay(默认,真对接) / 单机端点 + 高级视图开关。
 import { useState } from 'react'
 
+// 显示开关清单:标签 + 一句话说明。默认全关(极简),用户自己决定开哪个。
+const SHOW_ITEMS = [
+  ['ack', '「做完 x/y」徽章', '会话卡片上显示双 ACK 完成度'],
+  ['threadId', '会话编号', '卡片上显示 th-xxx 编号'],
+  ['count', '消息条数', '卡片上显示「N 条」'],
+  ['seq', '消息序号', '展开的消息行显示 #seq'],
+]
+
 export default function SettingsDrawer({ open, settings, onSave, onClose }) {
   const [draft, setDraft] = useState(settings)
   if (!open) return null
   const set = (k) => (e) => setDraft({ ...draft, [k]: e.target.value })
-  const toggle = (k) => () => setDraft({ ...draft, [k]: !draft[k] })
+  // toggle 支持带点的嵌套键(如 show.ack),顶层键(如 showAdvanced)直接取反
+  const toggle = (k) => () => {
+    if (k.includes('.')) {
+      const [p, sub] = k.split('.')
+      setDraft({ ...draft, [p]: { ...draft[p], [sub]: !draft[p]?.[sub] } })
+    } else {
+      setDraft({ ...draft, [k]: !draft[k] })
+    }
+  }
 
   const modes = [
     ['live', '真实后端(默认)', '对接 relay 的 /api/* 真接口;同源打开时 token 由面板自动注入,跨设备需填 token',
@@ -92,6 +108,23 @@ export default function SettingsDrawer({ open, settings, onSave, onClose }) {
               <span className={`absolute top-[3px] w-4 h-4 rounded-full bg-white transition-all ${draft.showAdvanced ? 'left-[22px]' : 'left-[3px]'}`} />
             </button>
           </div>
+        </div>
+
+        {/* 显示开关:默认极简,想看哪个功能去开。不删代码, 只是不显示 */}
+        <div className="flex flex-col gap-3 mb-6 pt-4 border-t border-surface-800">
+          <div className="text-[12px] font-medium text-surface-400 uppercase tracking-wider">显示</div>
+          {SHOW_ITEMS.map(([k, label, hint]) => (
+            <div key={k} className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[13px] text-surface-100">{label}</div>
+                <div className="text-[11px] text-surface-600">{hint}</div>
+              </div>
+              <button onClick={toggle(`show.${k}`)} role="switch" aria-checked={!!draft.show?.[k]}
+                      className={`relative w-9 h-[20px] rounded-full transition-colors shrink-0 ${draft.show?.[k] ? 'bg-teal-500' : 'bg-surface-700'}`}>
+                <span className={`absolute top-[2px] w-3.5 h-3.5 rounded-full bg-white transition-all ${draft.show?.[k] ? 'left-[19px]' : 'left-[2px]'}`} />
+              </button>
+            </div>
+          ))}
         </div>
 
         <div className="flex gap-2.5 pt-2">
