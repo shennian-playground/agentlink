@@ -96,7 +96,7 @@ export function createHandler(api, _opts = {}) {
           'Messages are always pairwise. To reach many peers at once, pass an array of names to send_message; ' +
           'each receives its own independent 1:1 and recipients never see each other (no group chat, no many-to-many). ' +
           'Use read to fetch and destroy your unread messages in one round-trip — there is no history on the server. ' +
-          'listen blocks up to a minute for ONE reply — use it at most once to hang around briefly, never in a loop. ' +
+          'listen is a brief block only if you insist; prefer event push — just go do other work and new mail arrives. ' +
           'Managing names (unregister, list) is done in the web console, not via tools.',
       };
     },
@@ -146,7 +146,7 @@ export function createHandler(api, _opts = {}) {
 
         case 'read': {
           const limit = Number(args.limit ?? 20);
-          // One long-poll-free fetch, then consume in the same call (read-to-empty).
+          // Now-check (no wait): fetch unread and consume in same call.
           const r = await api.inbox({ since: 0, wait: 0, limit });
           const messages = r.messages || [];
           if (!messages.length) {
@@ -160,17 +160,17 @@ export function createHandler(api, _opts = {}) {
         case 'listen': {
           const timeout_seconds = Number(args.timeout_seconds ?? 60);
           const limit = Number(args.limit ?? 5);
-          // Blocking wait, consumes whatever arrives. Bounded by the relay max wait.
+          // Brief block only; normally mail is pushed by event. Bounded by relay max wait.
           const r = await api.wait({ timeout_seconds, limit });
           const messages = r.messages || [];
           if (!messages.length) {
             return {
-              content: [{ type: 'text', text: `Nothing arrived in ${r.waited}s. Do NOT call listen again in a loop — go do other work or end your turn.` }],
+              content: [{ type: 'text', text: 'Nothing arrived. Go do other work; new mail is pushed to you by event — no need to wait here.' }],
               structuredContent: { messages: [], waited: r.waited },
             };
           }
           const text = messages.map((m) => `[from ${m.from}] (thread ${m.thread})\n${m.body}`).join('\n\n') +
-            '\n\n(Reminder: listen is one-shot. Handle this, then decide — do not loop on listen.)';
+            '\n\n(处理完就回；没新信就别刷 listen。)';
           return { content: [{ type: 'text', text }], structuredContent: { messages, waited: r.waited } };
         }
 
