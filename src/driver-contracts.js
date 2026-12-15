@@ -13,7 +13,7 @@ import { getDriver } from './drivers/index.js';
 export const DRIVER_CONTRACTS = {
   pi: {
     pkg: '@earendil-works/pi-coding-agent',
-    exports: ['createAgentSession', 'ModelRuntime', 'resolveCliModel'],
+    exports: ['createAgentSession', 'ModelRuntime', 'resolveCliModel', 'SessionManager'],
     members: { session: ['prompt', 'dispose'] },
   },
   claude: {

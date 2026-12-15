@@ -44,6 +44,7 @@ function prevEnv() {
     claude: process.env.AGENTLINK_CLAUDE_HOME,
     codex: process.env.AGENTLINK_CODEX_HOME,
     sandboxRoot: process.env.TEST_SANDBOX_ROOT,
+    piNewSession: process.env.AGENTLINK_PI_NEW_SESSION,
   };
 }
 
@@ -53,6 +54,7 @@ function restoreEnv(prev) {
     AGENTLINK_CLAUDE_HOME: prev.claude,
     AGENTLINK_CODEX_HOME: prev.codex,
     TEST_SANDBOX_ROOT: prev.sandboxRoot,
+    AGENTLINK_PI_NEW_SESSION: prev.piNewSession,
   })) {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
@@ -77,6 +79,8 @@ export class TestSandbox {
     await mkdir(workDir, { recursive: true });
 
     process.env.AGENTLINK_PI_HOME = join(root, 'pi');
+    // 测试沙箱豁免新会话禁令(仍在 tmpdir 内, 用完即毁); 产品默认禁新建不变
+    process.env.AGENTLINK_PI_NEW_SESSION = '1';
     process.env.AGENTLINK_CLAUDE_HOME = join(root, 'claude');
     process.env.AGENTLINK_CODEX_HOME = join(root, 'codex');
     process.env.TEST_SANDBOX_ROOT = root;

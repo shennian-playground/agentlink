@@ -39,13 +39,31 @@ export function resolveCliModel({ cliProvider, cliModel, modelRuntime } = {}) {
   };
 }
 
-export async function createAgentSession({ model, cwd, continueSession } = {}) {
+export const SessionManager = {
+  // 镜像真 SDK 的续会话语义：open(path) 记下路径当 sessionId，createAllowed 仅测试显式新开时用
+  _byPath: new Map(),
+  open(path) {
+    const id = String(path).split('/').pop().replace(/\.jsonl$/, '');
+    const sm = { _id: id, _file: String(path), getSessionId: () => id, getSessionFile: () => String(path) };
+    SessionManager._byPath.set(String(path), sm);
+    return sm;
+  },
+  create(cwd) {
+    const id = `mock-new-${Math.random().toString(36).slice(2, 8)}`;
+    return { _id: id, _file: undefined, getSessionId: () => id, getSessionFile: () => undefined };
+  },
+};
+
+export async function createAgentSession({ model, cwd, sessionManager, continueSession } = {}) {
   calls.sessions += 1;
   const session = {
     __mock: true,
     model,
     cwd,
     continueSession,
+    sessionManager,
+    sessionId: sessionManager?.getSessionId?.() || 'mock-session',
+    sessionFile: sessionManager?.getSessionFile?.(),
     messages: [],   // 新驱动用 extractLastAssistantText(session.messages) 取回复，所以维护这个数组
     async prompt(text) {
       calls.prompts.push(text);
@@ -73,4 +91,4 @@ export async function createAgentSession({ model, cwd, continueSession } = {}) {
   return { session };
 }
 
-export default { ModelRuntime, resolveCliModel, createAgentSession, reset, getCalls };
+export default { ModelRuntime, resolveCliModel, createAgentSession, SessionManager, reset, getCalls };

@@ -27,6 +27,7 @@ const startDaemon = (name) => {
       NAME: name,
       PI_SDK_PATH: MOCK_SDK,
       PI_CWD: dir,
+        AGENTLINK_PI_NEW_SESSION: '1',
       AGENTLINK_WAIT: '2',
       MOCK_SESSION_LOG: logFile,
       AGENTLINK_REPLY: '1',

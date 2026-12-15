@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 /** agentlink 依赖的 Pi SDK 顶层导出符号。SDK 升级改了这里 => 契约破裂。 */
 export const REQUIRED_API = [
-  'createAgentSession',   // createAgentSession({model,cwd,continueSession}) -> {session}
+  'createAgentSession',   // createAgentSession({model,cwd,sessionManager}) -> {session}（禁新建:显式传 open 的 SessionManager）
   'ModelRuntime',         // ModelRuntime.create({allowModelNetwork})
   'resolveCliModel',      // resolveCliModel({cliProvider,cliModel,modelRuntime}) -> {model}
 ];

@@ -97,3 +97,25 @@ describe('MCP register 透传 meta (名字即身份)', () => {
     assert.equal(saved.sessionId, 'frame-9f3a');
   });
 });
+
+describe('禁止新建 Pi 会话（铁律回归）', () => {
+  test('沙箱无旧 jsonl 且未开 AGENTLINK_PI_NEW_SESSION 时，create 必须拒绝', async () => {
+    const sandbox = await import('./helpers/sandbox.js');
+    const sb = await sandbox.TestSandbox.create({ strict: false });
+    const prev = process.env.AGENTLINK_PI_NEW_SESSION;
+    delete process.env.AGENTLINK_PI_NEW_SESSION;
+    delete process.env.AGENTLINK_PI_SESSION_FILE;
+    try {
+      const { getDriver } = await import('../src/drivers/index.js');
+      const d = await getDriver('pi');
+      await assert.rejects(
+        () => d.create({ cwd: sb.cwd }),
+        /阻止新建会话/,
+        '没有旧会话又没显式允许时，不许默默新建（continueSession 旧 bug 的回归）',
+      );
+    } finally {
+      if (prev !== undefined) process.env.AGENTLINK_PI_NEW_SESSION = prev;
+      await sb.dispose();
+    }
+  });
+});

@@ -1,6 +1,10 @@
 // Pi 驱动 —— 用 Pi SDK(@earendil-works/pi-coding-agent)进程内驱动 Pi。
 // API 见 docs/EXPERIENCE-sdk-drive.md:createAgentSession → session.prompt → 取最后 assistant 文本 → dispose。
 //
+// 会话复用铁律（2026-12-15 纠正）:createAgentSession 的 continueSession 选项新版 SDK 已不读，
+// 不传 sessionManager 时每次都会新建空会话。**禁止出新会话**:必须显式 SessionManager.open()
+// 打开已有 jsonl（找不到就抛错）。只有显式 AGENTLINK_PI_NEW_SESSION=1 才允许新建一个。
+//
 // 模型策略(docs/DECISION-model-signal.md):**沿用优先**。
 // Pi 的会话文件 ~/.pi/agent/sessions/**/<id>.jsonl 里记录了 model_change 事件(provider + modelId)，
 // 恢复旧会话时读它，把原模型带回去；只有显式 pin(model 参数)才覆盖。
@@ -101,10 +105,42 @@ export default {
       modelRuntime,
     });
     const m = picked.model; // undefined = 用 settings 默认
-    // createAgentSession 返回包装对象 { session, ... }；真会话(AgentSession)在 .session。
-    // continueSession:true = 接该 cwd 最近会话，上下文连续。
-    const wrapper = await createAgentSession({ model: m, cwd: workDir, continueSession: true });
+
+    // --- 禁止新建会话：必须续用已有 jsonl ---
+    // 旧代码的 continueSession:true 新版 SDK 不读，重启 daemon 就多一代新会话。现改为显式打开。
+    const { SessionManager } = SDK;
+    if (!SessionManager?.open) {
+      throw new Error('[pi] SDK 缺 SessionManager.open，无法保证续会话，拒绝新建（升级 SDK 或检查 PI_SDK_PATH）');
+    }
+    const allowNew = (process.env.AGENTLINK_PI_NEW_SESSION || '') === '1';
+    // 目标文件：AGENTLINK_PI_SESSION_FILE > 最近会话文件 > 无
+    const explicitFile = process.env.AGENTLINK_PI_SESSION_FILE || '';
+    let targetFile = explicitFile || null;
+    if (!targetFile) {
+      targetFile = (await findRecentSessionFile(workDir)) || null;
+    }
+    let sessionManager;
+    if (targetFile) {
+      sessionManager = SessionManager.open(targetFile);
+    } else if (allowNew) {
+      sessionManager = SessionManager.create(workDir);
+    } else {
+      throw new Error(
+        `[pi] 未找到可续用的 Pi 会话（cwd=${workDir}）。已阻止新建会话` +
+        `（确需首建请显式 AGENTLINK_PI_NEW_SESSION=1，或用 AGENTLINK_PI_SESSION_FILE 指定旧文件）`);
+    }
+    const expectId = sessionManager.getSessionId();
+    const wrapper = await createAgentSession({ model: m, cwd: workDir, sessionManager });
     const session = wrapper.session ?? wrapper;
+    // 铁律断言：续会话后的 id 必须和打开的一致，否则就是又新开了，立即停机
+    const gotId = session?.sessionId || sessionManager.getSessionId();
+    const gotFile = session?.sessionFile || sessionManager.getSessionFile();
+    if (expectId && gotId && gotId !== expectId) {
+      throw new Error(`[pi] 会话 id 漂移：打开 ${expectId} 却得到 ${gotId}，疑似新建，拒绝启动`);
+    }
+    if (targetFile && gotFile && gotFile !== targetFile) {
+      throw new Error(`[pi] 会话文件漂移：打开 ${targetFile} 却得到 ${gotFile}，疑似新建，拒绝启动`);
+    }
     session.__modelSource = source;
     session.__requestedModel = effectiveModel;
     return session;
