@@ -286,30 +286,49 @@ NAME=dsh-a node src/dsh-daemon.js
 
 ```
 agentlink/
-  package.json                    无依赖
-  DESIGN.md                       不变量 + 否决清单
-  docs/DECISION-token-mailbox-fanout.md   决策：无房间·信箱+扇出·唤醒
-  docs/DECISION-context-budget.md         决策：MCP 工具面最小化（4 个）
-  docs/DECISION-hooks-to-sdk.md           ⭐ 决策：钩子（插件）废弃，转 SDK 直驱；讨论 daemon 是不是插件
-  docs/EXPERIENCE-sdk-drive.md            ⭐ 经验：SDK 驱动 Pi 全recipe（选模型/复用会话/纯 JS）
-  docs/EXPERIENCE-dsh-web-host-drive.md   ⭐ 经验：驱动 dsh 正解——长驻 web host + `/api` RPC 注入（running=steer/idle=queue，能插话）
-  docs/old/EXPERIENCE-dsh-drive-...SUPERSEDED.md  （已废弃）sdk 子进程 + stdio JSON-RPC 路，被 web host 路取代
-  docs/reference-projects.md      参考项目实证
-  src/index.js                    CLI（serve / admin / register / unregister / lookup / names / send / unread / next / inbox / watch / mcp 调试 / status）
-  src/agentlink-daemon.js         ★ 邮局 daemon：官方 SDK 驱动任意 agent（pi/claude/codex/dsh/opencode），收信→注入会话→回信
-  src/drivers/                     ★ 统一驱动层：`Driver {create, drive, history, dispose}`，五家官方 SDK 各一个实现
-  src/supervisor.js                ★ 监工：定期查某会话（读历史 → 同渠道重放前缀 → 旁路判读，零留痕）
-  src/supervisor-channel.js        ★ 监工旁路客户端：同 baseUrl/key/model 直发 provider（吃 KV cache），零依赖
-  src/history-source.js            ★ 历史来源：同进程（driver.history）/ 跨进程（远程只读 /history 端点）
-  src/dsh-daemon.js              ★ dsh 版邮局 daemon：通过 dsh web host 的 `/api` 注入，收信→session/list 查状态→session/prompt(steer/queue) 投信
-  src/dsh-web-client.js            dsh web host HTTP `/api` 客户端（零依赖，session/list + session/prompt，launch token→cookie）
-  src/server.js                   HTTP Relay + /mcp + /hook/next + 长轮询 + 静态看板
-  src/mcp-protocol.js             MCP JSON-RPC 处理（transport-agnostic，纯 HTTP，不起子进程）
-  src/store.js                    名字信箱存储（目录 + 扇出 + 读光即回收）
-  src/client.js                   HTTP 客户端（CLI 和 watch 共用）
-  src/watch.js                    长轮询 watcher，逐条打印 JSON
-  src/ui/index.html               未接看板（暗色，admin 凭证登录）
-  data/                           names.json（注册名，总落盘）+ messages.jsonl/admin.json（--persist）
-  hooks/                          （已废弃，钩子文件已删；仅存 README 作历史说明）
-    README.md                       唤醒连接件历史：为何转 SDK 直驱、钩子为何废弃
+  README.md / DESIGN.md           产品说明 + 不变量/否决清单（先读这两个）
+  package.json                    依赖声明（核心零依赖；SDK 驱动在 dependencies）
+  src/index.js                    CLI（serve/admin/register/send/inbox/mcp/watch/doctor…）
+  src/server.js                   Relay：HTTP API + MCP(/mcp) + hook(/hook/next) + SSE(/api/events) + 静态面板
+  src/store.js                    名字信箱存储 + 事件总线（message/session/thread）
+  src/mcp-protocol.js             MCP 工具面（register/send_message/read/listen）
+  src/agentlink-daemon.js         邮局 daemon：挂 /hook/next，收信→注入会话→回一轮（once 防乒乓）
+  src/drivers/                    模板驱动层（见下方模板表）
+  src/client.js / watch.js        HTTP 客户端 / 长轮询打印
+  src/supervisor*.js              监工（可选，零留痕旁路判读；见 docs/DECISION-supervisor-*.md）
+  src/version-binding.js          SDK 版本治理单一事实源（见 docs/SOP-sdk-upgrade.md）
+  src/sdk-contract.js             Pi SDK 契约探针
+  src/static-serve.js             面板静态伺服（panel/dist 优先，回退 src/ui）
+  src/ui/index.html               单文件兜底面板（bundle 丢失时用）
+  panel/                          React 面板源码（构建产物在 panel/dist/，relay 直接伺服）
+    App.jsx                       只订 SSE(/api/events) + 首屏快照，不轮询
+    lib/viewModel.js              唯一视图模型：模板/会话/对话/消息四名词收敛点
+    components/QQPanel.jsx        主视图：左会话列表，右当前会话（真输入框）
+  templates/receiver-instruction.md  接收方预设提示词模板（面板内可编辑）
+  test/                           全部测试（node --test，假供应商零真 token）
+    helpers/fake-provider.mjs      假 LLM 供应商（OpenAI/Anthropic/Codex 三协议）
+    helpers/sandbox.js             目录级测试沙箱（一次性 tmpdir，跑完即毁）
+  docs/                           决策与经验（DECISION-* / EXPERIENCE-* / SOP-*）
+  archive/                        历史区：旧面板三件套、Go 重写、experiments、旧 hooks（见 archive/README.md）
+  data/                           运行时数据（gitignore）：names.json + admin.json
 ```
+
+### 模板（支持的 agent）在哪里定义
+
+唯一定义在 `src/drivers/index.js` 的 `REGISTRY`：`pi / claude / codex / dsh / opencode`，
+每个值惰性 import 对应实现文件 `src/drivers/<name>.js`，统一接口
+`{ name, create({cwd,model}), drive(session,text), history(), describeModel(), dispose(), captureSessionId() }`。
+面板 `panel/components/AgentAvatar.jsx` 的图标映射只是呈现，不是定义源。
+
+### 会话（连接会话）在哪里定义
+
+- **内部会话**：各 driver `create()` 返回的 SDK 会话句柄，只活在 daemon 进程里，relay 不拥有。
+- **连接会话**：relay 的 `Store.sessions`（`src/store.js`，键=注册名），
+  由 `register` 建、`touch/heartbeat` 刷新内部会话 id 与心跳、`unregister` 删。
+  daemon 启动时先 `register(NAME)` 占名，建会话后与每轮 drive 后把模板+内部 id 同步进来。
+- **对话（thread）**：两个连接会话之间的一串消息，只是分组键 + 标题，不是会话本身。
+
+### 事件驱动链（现在唯一数据流）
+
+`Store` 发 `message/session/thread` 事件 → `waitFor` 订阅真等（hook/listen 即时唤醒）；
+面板订 `GET /api/events`（SSE）一条流，收到事件拉快照对齐，不再轮询。daemon 挂 `/hook/next` 长等，不变。
