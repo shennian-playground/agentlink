@@ -136,8 +136,12 @@ export default {
     return thread;
   },
 
+  // 取内部会话 id(codex threadId; create 时 thread 已有 id, run 结果里也有)。
+  captureSessionId(thread) { return thread?.threadId ?? thread?.id ?? null; },
+
   async drive(thread, text) {
     const result = await thread.run(text);
+    if (result?.threadId) thread.threadId = result.threadId;
     return String(result?.finalResponse ?? '');
   },
 

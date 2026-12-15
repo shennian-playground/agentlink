@@ -225,6 +225,25 @@ export class Store {
     return { name, registered: true, agent: this.sessions.get(name).agent, sessionId: this.sessions.get(name).sessionId };
   }
 
+  /**
+   * Refresh an existing connection session: internal sessionId / template / cwd +
+   * heartbeat. Called by the daemon after driver.create() and after each drive()
+   * round, when the framework's内部会话 id first becomes known (claude init / dsh run).
+   * Only updates fields actually provided; unknown name is a no-op (returns null).
+   */
+  touch(name, meta = {}) {
+    const s = this.sessions.get(name);
+    if (!s) return null;
+    if (meta.agent) s.agent = String(meta.agent).slice(0, 32);
+    if (meta.sessionId) s.sessionId = String(meta.sessionId).slice(0, 80);
+    if (meta.cwd) s.cwd = String(meta.cwd).slice(0, 200);
+    if (meta.status) s.status = String(meta.status).slice(0, 24);
+    if (meta.description) { s.description = String(meta.description).slice(0, 200); this.descriptions[name] = s.description; }
+    s.lastSeen = Date.now();
+    this._saveNames();
+    return { ...s, online: true };
+  }
+
   /** 任何活动(收/发/查询)都刷新心跳;超过 TTL 视为离线。节流避免每请求写盘。 */
   heartbeat(name) {
     if (name && this.sessions.has(name)) {

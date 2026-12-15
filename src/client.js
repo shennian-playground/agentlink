@@ -47,7 +47,11 @@ export class Client {
 
   health() { return this._req('GET', '/health'); }
   // Claim a unique name; it becomes this session's address.
-  register(name, description) { return this._req('POST', '/api/register', { body: { name, ...(description ? { description } : {}) } }); }
+  register(name, description, meta = {}) { return this._req('POST', '/api/register', { body: { name, ...(description ? { description } : {}), ...meta } }); }
+  // Refresh connection-session meta (agent template / internal sessionId / cwd) for an
+  // already-registered name. Used by the daemon after driver.create() and after each
+  // drive() round, when the framework's internal session id becomes known/changes.
+  touch(meta = {}) { return this._req('POST', '/api/heartbeat', { body: { ...meta } }); }
   // Release this name.
   unregister() { return this._req('POST', '/api/unregister', { body: {} }); }
   // Check whether a peer name is registered/reachable.

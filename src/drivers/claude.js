@@ -146,6 +146,9 @@ export default {
     return null;
   },
 
+  // 取内部会话 id(claude 框架的 sessionId, 首轮 init 后才有)。
+  captureSessionId(session) { return session?.sessionId || null; },
+
   async dispose() {
     // query() 每轮独立,无持久句柄要释放(sessionId 已缓存在 session 对象)
   },

@@ -116,6 +116,16 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         }
       }
 
+      // ---- heartbeat/touch: 刷新连接会话的内部会话id/模板/cwd + 心跳(每轮 drive 后) ----
+      if (req.method === 'POST' && pathname === '/api/heartbeat') {
+        const body = JSON.parse(await readBody(req) || '{}');
+        const out = store.touch(name, {
+          agent: body.agent, sessionId: body.sessionId, cwd: body.cwd,
+          status: body.status, description: body.description,
+        });
+        return json(res, 200, out || { name, online: false });
+      }
+
       // ---- sessions: 真实节点列表(节点=session, 含在线状态) ----
       if (req.method === 'GET' && pathname === '/api/sessions') {
         return json(res, 200, { sessions: store.listSessions() });

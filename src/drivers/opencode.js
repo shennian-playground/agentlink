@@ -57,6 +57,9 @@ export default {
     };
   },
 
+  // 取内部会话 id(opencode sessionID, create 时即有)。
+  captureSessionId(handle) { return handle?.sessionID || null; },
+
   async drive(handle, text) {
     const { opencode, sessionID } = handle;
     // prompt 是异步入队(steer/queue 语义),返回的是 user inbox 消息,不是 assistant 回复。

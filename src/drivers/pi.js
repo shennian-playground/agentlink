@@ -110,6 +110,13 @@ export default {
     return session;
   },
 
+  // 取内部会话 id(pi AgentSession 的 sessionFile basename / id)。
+  captureSessionId(session) {
+    const f = session?.sessionFile;
+    if (f) return String(f).split('/').pop().replace(/\.jsonl$/, '') || null;
+    return session?.id || session?.sessionId || null;
+  },
+
   async drive(session, text) {
     await session.prompt(text);
     return extractLastAssistantText(session.messages);

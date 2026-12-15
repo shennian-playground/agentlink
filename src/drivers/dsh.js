@@ -62,10 +62,15 @@ export default {
     const resp = String(result?.finalResponse ?? '');
     // 缓存本次 run 的事件,供 history() 读(纯读已发生的事件,不重新提问)
     if (result?.events) harness.__lastEvents = result.events;
+    // 内部会话 id: run() 才返回 sessionId, 缓存供 captureSessionId 读(首轮前为 null)。
+    if (result?.sessionId) harness.__sessionId = result.sessionId;
     if (resp) return resp;
     // 兜底:从事件流抠最后一条 assistant 文本
     return extractLastAssistantText(result?.events ?? []);
   },
+
+  // 取内部会话 id(dsh run() 返回的 sessionId, 缓存到 harness 上)。
+  captureSessionId(harness) { return harness?.__sessionId || null; },
 
   async history(harness, n = 20) {
     // dsh SDK 的高层 API 不直接暴露历史列表;这里给最近一次 run 的事件流。

@@ -103,6 +103,31 @@ if (INSTRUCTION_EXTRA) instruction += '\n\n' + INSTRUCTION_EXTRA;
 // ---------- 信箱客户端 ----------
 const client = new Client({ url: URL_, name: NAME });
 
+// 取驱动内部会话 id(claude sessionId / pi sessionFile / codex threadId / dsh __sessionId /
+// opencode sessionID)。优先 driver.captureSessionId(session)(五家已实现), 缺时兜底常见字段。
+function internalSessionId(driver, session) {
+  try {
+    if (typeof driver?.captureSessionId === 'function') {
+      const v = driver.captureSessionId(session);
+      if (v) return String(v);
+    }
+  } catch { /* 兜底走字段猜 */ }
+  const cand = session?.sessionId || session?.sessionID || session?.threadId || session?.id || session?.__sessionId;
+  return cand ? String(cand) : null;
+}
+
+// 把「模板 + 内部会话id + cwd」登记/刷新到 relay 的连接会话记录上。
+// 注册(claim 名字)只在 ensureRegistered 做一次; 这里是建会话后/每轮 drive 后的感知同步。
+async function syncConnectionSession(driver, session, why) {
+  const sid = internalSessionId(driver, session);
+  try {
+    await client.touch({ agent: driver.name, sessionId: sid || undefined, cwd: CWD, status: 'active' });
+    if (sid) log(`连接会话已同步 (${why}): 模板=${driver.name} 内部会话=${sid}`);
+  } catch (e) {
+    log(`连接会话同步失败 (${why}):`, e.message || e);
+  }
+}
+
 async function ensureRegistered() {
   const look = await client.lookup(NAME).catch(() => null);
   if (look && look.registered) { log(`地址 "${NAME}" 已注册`); return; }
@@ -135,6 +160,7 @@ async function main() {
     process.exit(1);
   }
   log(`会话就绪 (driver=${driver.name}, cwd=${CWD})，开始守邮局：挂 ${URL_}/hook/next，每轮最多 ${WAIT}s`);
+  await syncConnectionSession(driver, session, '建会话后');
 
   // ---- 可选:本地只读历史端点(供跨进程监管者拉历史)----
   // 默认不开;开则只绑 127.0.0.1,只有 GET /history?n=N,只读、不注入、不留痕。
@@ -260,6 +286,7 @@ async function main() {
     let replyText = '';
     try {
       replyText = (await driver.drive(session, composed)) || '';   // ← 驱动抽象注入对应会话
+      await syncConnectionSession(driver, session, 'drive 后');
     } catch (e) {
       log('注入会话出错:', e.message || e);
       replyText = `(处理出错: ${e.message || e})`;
