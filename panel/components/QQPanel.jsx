@@ -22,7 +22,7 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  const [q, setQ] = useState('')
  const [selectedThread, setSelectedThread] = useState(null)
  
- // 在线状态:节点来自 /api/sessions;消息里出现过但没注册的不在线
+ // 连接会话来自 /api/sessions(模板+内部会话id+心跳); 只在消息里出现过的没连上 = 离线
  const sessionByName = useMemo(() => {
  const m = new Map()
  for (const s of sessions?.data?.sessions ?? []) m.set(s.name, s)
@@ -30,7 +30,7 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  }, [sessions?.data])
  const onlineOf = (n) => sessionByName.get(n)?.online ?? false
 
- // 左侧会话列表(筛选节点后只留它参与的)
+ // 左侧对话列表(按 thread 分组; 筛选连接会话后只留它参与的对话)
  const visibleThreads = useMemo(() => {
  let list = threads
  if (filter) list = list.filter((t) => t.participants?.includes(filter))
@@ -43,15 +43,15 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  return list
  }, [threads, filter, q])
 
- // 左侧节点列表
+ // 左侧连接会话列表(模板图标 + 注册名 + 在线状态 + 内部会话id)
  const visibleNodes = useMemo(() => {
- let list = (sessions?.data?.sessions ?? []).map((s) => ({ name: s.name, online: s.online, agent: s.agent }))
- if (list.length === 0) list = allNames.map((n) => ({ name: n, online: onlineOf(n), agent: sessionByName.get(n)?.agent || '' }))
+ let list = (sessions?.data?.sessions ?? []).map((s) => ({ name: s.name, online: s.online, agent: s.agent, sessionId: s.sessionId, cwd: s.cwd }))
+ if (list.length === 0) list = allNames.map((n) => ({ name: n, online: onlineOf(n), agent: sessionByName.get(n)?.agent || '', sessionId: sessionByName.get(n)?.sessionId || '', cwd: sessionByName.get(n)?.cwd || '' }))
  if (q) list = list.filter((n) => n.name.toLowerCase().includes(q.toLowerCase()))
  return list
  }, [sessions?.data, allNames, q])
 
- // 当前选中的会话
+ // 当前选中的对话
  const current = useMemo(() => {
  if (selectedThread != null) {
  return visibleThreads.find((t) => t.thread === selectedThread) ?? visibleThreads[0] ?? null
@@ -77,11 +77,11 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  return (
  <div className="flex flex-1 min-h-0 overflow-hidden rounded-[4px] border"
  style={{ background: C.bg, borderColor: C.border }}>
- {/* ===== 左栏: 会话/节点 ===== */}
+ {/* ===== 左栏: 对话 / 连接会话 ===== */}
  <aside className="w-[280px] shrink-0 flex flex-col border-r bg-white"
  style={{ borderColor: C.border }}>
  <div className="flex items-center gap-1 px-2 pt-2 pb-1.5">
- {[['threads', '会话'], ['nodes', '节点']].map(([k, label]) => (
+ {[['threads', '对话'], ['nodes', '连接']].map(([k, label]) => (
  <button key={k} onClick={() => setLeftView(k)}
  className="px-2.5 py-1 text-[12.5px] font-medium rounded-[3px] transition-colors"
  style={{ color: leftView === k ? C.blueDark : C.sub, background: leftView === k ? C.active : 'transparent' }}>
@@ -99,7 +99,7 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  <div className="flex-1 overflow-auto px-1.5 pb-2">
  {leftView === 'threads' ? (
  visibleThreads.length === 0 ? (
- <Empty text={filter ? `没有 ${filter} 参与的会话` : '还没有会话'} />
+ <Empty text={filter ? `没有 ${filter} 参与的对话` : '还没有对话'} />
  ) : visibleThreads.map((t) => {
  const title = t.title || (t.participants || []).join(' × ') || t.thread
  const last = (t.msgs || [])[t.msgs.length - 1]
@@ -128,7 +128,7 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  )
  })
  ) : (
- visibleNodes.length === 0 ? <Empty text="还没有节点" /> : visibleNodes.map((n) => {
+ visibleNodes.length === 0 ? <Empty text="还没有连接会话" /> : visibleNodes.map((n) => {
  const active = filter === n.name
  return (
  <button key={n.name} onClick={() => onPick(n.name)}
@@ -137,8 +137,8 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  <AgentAvatar agent={n.agent || inferAgent(n.name, sessionByName)} name={n.name} size={34} online={n.online} />
  <div className="min-w-0 flex-1">
  <div className="truncate text-[13px] font-medium" style={{ color: C.text }}>{n.name}</div>
- <div className="truncate text-[11px]" style={{ color: C.sub }}>
- {n.online ? '在线' : '离线'}{n.agent ? ` · ${n.agent}` : ''}
+ <div className="truncate text-[11px]" style={{ color: C.sub }} title={n.sessionId ? `内部会话 ${n.sessionId}` : ''}>
+ {n.online ? '在线' : '离线'}{n.agent ? ` · ${n.agent}` : ''}{n.sessionId && n.sessionId !== n.name ? ` · 会话 ${String(n.sessionId).slice(0, 12)}…` : ''}
  </div>
  </div>
  </button>
@@ -155,7 +155,7 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  style={{ borderColor: C.border }}>
  <div className="min-w-0 flex-1">
  <div className="truncate text-[14px] font-semibold" style={{ color: C.text }}>
- {current ? (current.title || (current.participants || []).join(' × ')) : '会话'}
+ {current ? (current.title || (current.participants || []).join(' × ')) : '对话'}
  </div>
  {otherName && (
  <div className="text-[11.5px] flex items-center gap-1.5" style={{ color: C.sub }}>
@@ -176,7 +176,7 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
 
  {/* 气泡区 */}
  <div className="flex-1 overflow-auto px-4 py-3 flex flex-col gap-2.5">
- {!current && <Empty text="选择左侧一个会话" />}
+ {!current && <Empty text="选择左侧一个对话" />}
  {view?.msgs.map((m) => {
  const mine = m.from === view.self
  return (

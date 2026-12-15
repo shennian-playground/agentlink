@@ -62,8 +62,12 @@ export class Store {
     this.threadTitlesPath = path.join(this.dir, 'thread-titles.json');
     this.threadTitles = {};      // threadId → human title (first-class conversation)
     this.descriptions = {};      // name → 能力描述 (agent 卡片)
-    // 节点实体 = session:一个 agent 的一次具体会话(有 id/宿主/cwd/状态/心跳)。
-    // 最小通信单位是 session, 不是进程也不是模板名。agent 只是宿主程序。
+    // 概念三层(勿混):
+    //  1) 模板 agent: 程序类型(pi/claude/codex/dsh/opencode/admin=本系统), 只是"用什么程序"。
+    //  2) 内部会话: agent 框架自己的会话(claude 的 sessionId/resume, pi 的 AgentSession)—— agentlink 不拥有, 只在注册时记下它的 id。
+    //  3) 连接会话(节点): 一个内部会话连上 relay 的实例 —— 注册名(name)是它在我们这边的地址,
+    //     有 cwd/状态/心跳。最小通信单位是它: 两个连接会话之间发消息。
+    //  对话(thread): 两个连接会话之间的一串消息, 不是会话本身。
     this.sessions = new Map();   // name → {name, agent, sessionId, cwd, status, description, registeredAt, lastSeen}
     this._load();
   }
@@ -206,7 +210,7 @@ export class Store {
     }
     this.registered.add(name);
     if (description) this.descriptions[name] = String(description).slice(0, 200);
-    // 节点 = session 实体
+    // 连接会话实体: 模板(session.agent) + 内部会话 id(meta.sessionId) + 注册名
     this.sessions.set(name, {
       name,
       agent: String(meta.agent || '').slice(0, 32),           // 宿主程序: pi/claude/codex/dsh/opencode/...
@@ -233,7 +237,7 @@ export class Store {
     }
   }
 
-  /** 真实节点列表 = 活跃 session(含在线状态, TTL 内为 online)。 */
+  /** 连接会话列表: 每个 = 一个连上 relay 的内部会话实例(含模板/内部会话id/在线状态)。 */
   listSessions(ttlMs = 120_000) {
     const now = Date.now();
     return [...this.sessions.values()]
@@ -261,10 +265,8 @@ export class Store {
     return this.registered.has(name);
   }
 
-  /** Thread registry: a thread id may carry a HUMAN-READABLE title.
-   *  Threads are implicit association keys (created on first send); a title makes
-   *  one a first-class, nameable "conversation". Persisted like names.json so a
-   *  titled thread survives restart. Un-titled threads are simply absent here. */
+  /** 对话登记: thread id 可带人读标题。thread = 两个连接会话之间的一串消息(对话), 不是会话。
+   *  thread 是隐式关联键(首次发消息时建); 标题让它可命名、可查。落盘同 names.json。 */
   titleThread(threadId, title) {
     const t = String(title ?? '').trim().slice(0, 120)
     if (!t) { delete this.threadTitles[String(threadId)]; this._saveThreadTitles(); return null }

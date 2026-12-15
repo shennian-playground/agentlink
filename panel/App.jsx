@@ -27,7 +27,7 @@ const loadSettings = () => ({
  // 显示开关(默认全关 = 极简):想看哪个自嗨功能,去设置里开
  show: {
  ack: localStorage.getItem('panel.show.ack') === '1', // 「做完 x/y」徽章
- threadId: localStorage.getItem('panel.show.threadId') === '1', // 会话编号 th-xxx
+ threadId: localStorage.getItem('panel.show.threadId') === '1', // 对话编号 th-xxx
  count: localStorage.getItem('panel.show.count') === '1', // 「N 条」
  seq: localStorage.getItem('panel.show.seq') === '1', // 消息行 #seq
  },
@@ -38,7 +38,7 @@ export default function App() {
  const [tab, setTab] = useState(() => {
  const t = new URLSearchParams(window.location.search).get('tab')
  return ['feed', 'flow', 'threads'].includes(t) ? t : 'threads'
- }) // feed(投递流) | flow(流向) | threads(会话)
+ }) // feed(投递流) | flow(流向) | threads(对话)
  const [filter, setFilter] = useState(null)
  const [settingsOpen, setSettingsOpen] = useState(false)
  const [paletteOpen, setPaletteOpen] = useState(false)
@@ -77,10 +77,10 @@ export default function App() {
 
  const health = usePolling(() => api.health(), 5000, [api])
  const names = usePolling(() => api.names(), 3000, [api])
- // 节点 = session(真实运行实例, 带在线状态/宿主 agent)
+ // 连接会话 = 一个内部会话(agent 框架的 session)连上 relay 的实例: 注册名 + 模板(agent) + 内部会话id + 心跳
  const sessions = usePolling(() => api.sessions(), 5000, [api])
  const feed = usePolling(() => api.all({ limit: 500 }), paused ? null : 2000, [api, paused])
- // 会话(一等对象):来自 /api/threads,带 title / 参与方 / 双ACK完成度
+ // 对话(一等对象):来自 /api/threads, thread=两个连接会话之间的一串消息, 带 title/参与方/双ACK
  const convos = usePolling(() => api.threads({ limit: 500 }), paused ? null : 5000, [api, paused])
 
  const perNameUnread = useMemo(() => {
@@ -98,7 +98,7 @@ export default function App() {
  const descriptions = useMemo(() => names.data?.descriptions ?? {}, [names.data])
 
  const threads = useMemo(() => {
- // 优先用 /api/threads 的一等会话(title + 双ACK 完成度),没有则从 feed 内存 groupby 退化
+ // 优先用 /api/threads 的对话(title + 双ACK), 没有则从 feed 内存 groupby 退化
  if (convos.data?.conversations?.length) {
  return convos.data.conversations.map((c) => ({
  thread: c.thread,
@@ -161,16 +161,16 @@ export default function App() {
  }, [])
  togglePauseRef.current = togglePause
 
- // 给会话命名(一等对象):改标题并刷新会话列表
+ // 给对话命名: 改 thread 标题并刷新对话列表
  const renameThread = useCallback(async (thread, currentTitle) => {
- const next = window.prompt('给这条会话起个名字(留空=清除命名):', currentTitle || '')
+ const next = window.prompt('给这条对话起个名字(留空=清除命名):', currentTitle || '')
  if (next === null) return
  try { await api.threadTitle(thread, next.trim()) } catch { /* 忽略 */ }
  convos.refresh?.()
  }, [api, convos])
 
  useEffect(() => {
- // 高级视图关闭时, 线路/消息流不可见(可能被 ⌘K 切过去), 强制回会话
+ // 高级视图关闭时, 线路/消息流不可见(可能被 ⌘K 切过去), 强制回对话
  if (!settings.showAdvanced && (tab === 'feed' || tab === 'flow')) setTab('threads')
  }, [settings.showAdvanced, tab])
 
@@ -217,10 +217,10 @@ export default function App() {
  lastUpdated={feed.lastUpdatedAt}
  />
 
- {/* 高级视图切换:只在设置里开了「高级视图」才显示,默认只有会话 */}
+ {/* 高级视图切换:只在设置里开了「高级视图」才显示,默认只有对话 */}
  {settings.showAdvanced && (
  <div className="flex items-center gap-1.5 px-4 py-2 bg-white border-b shrink-0" style={{ borderColor: '#e3e5e8' }}>
- {[['threads', '会话'], ['flow', '线路'], ['feed', '消息流']].map(([k, label]) => (
+ {[['threads', '对话'], ['flow', '线路'], ['feed', '消息流']].map(([k, label]) => (
  <button key={k} onClick={() => setTab(k)}
  className="px-3 py-1 text-[13px] rounded-[3px] transition-colors"
  style={{ color: tab === k ? '#0e9ed4' : '#8a8f99', background: tab === k ? '#e8f6fd' : 'transparent' }}>
