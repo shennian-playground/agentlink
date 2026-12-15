@@ -36,7 +36,7 @@ describe('register / unregister', () => {
   beforeEach(() => { s = tmp(); });
 
   test('注册成功 -> {name, registered:true}', () => {
-    assert.deepEqual(s.register('pi-a'), { name: 'pi-a', registered: true });
+    assert.deepEqual(s.register('pi-a'), { name: 'pi-a', registered: true, agent: '', sessionId: 'pi-a' });
     assert.equal(s.isRegistered('pi-a'), true);
   });
   test('重复注册 THROWS name taken', () => {
@@ -50,7 +50,7 @@ describe('register / unregister', () => {
     s.register('pi-a');
     assert.deepEqual(s.unregister('pi-a'), { name: 'pi-a', unregistered: true });
     assert.equal(s.isRegistered('pi-a'), false);
-    assert.deepEqual(s.register('pi-a'), { name: 'pi-a', registered: true });
+    assert.deepEqual(s.register('pi-a'), { name: 'pi-a', registered: true, agent: '', sessionId: 'pi-a' });
   });
   test('listNames 只列已注册', () => {
     s.register('a'); s.register('b'); s.unregister('a');

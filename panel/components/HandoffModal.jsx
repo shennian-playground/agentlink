@@ -10,17 +10,17 @@ const PRESETS = [
   { label: '空', text: '' },
 ]
 
-export default function HandoffModal({ open, names, onClose, onSent, api, jumpThread }) {
+export default function HandoffModal({ open, names, onClose, onSent, api, jumpThread, target = '' }) {
   const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
+  const [to, setTo] = useState(target)
   const [instruction, setInstruction] = useState('')
   const [title, setTitle] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (open) { setErr(''); setBusy(false); setInstruction('') }
-  }, [open])
+    if (open) { setErr(''); setBusy(false); setInstruction(''); if (target) setTo(target) }
+  }, [open, target])
 
   const canSend = from && to && instruction.trim() && !busy
   const submit = async () => {

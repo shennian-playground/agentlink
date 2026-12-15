@@ -62,6 +62,9 @@ export class Store {
     this.threadTitlesPath = path.join(this.dir, 'thread-titles.json');
     this.threadTitles = {};      // threadId → human title (first-class conversation)
     this.descriptions = {};      // name → 能力描述 (agent 卡片)
+    // 节点实体 = session:一个 agent 的一次具体会话(有 id/宿主/cwd/状态/心跳)。
+    // 最小通信单位是 session, 不是进程也不是模板名。agent 只是宿主程序。
+    this.sessions = new Map();   // name → {name, agent, sessionId, cwd, status, description, registeredAt, lastSeen}
     this._load();
   }
 
@@ -96,7 +99,8 @@ export class Store {
 
   _saveNames() {
     const tmp = this.namesPath + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ names: [...this.registered], descriptions: this.descriptions }), { mode: 0o600 });
+    // 持久化 names + descriptions + sessions(节点=session 实体), session 元数据随 names 一起存。
+    fs.writeFileSync(tmp, JSON.stringify({ names: [...this.registered], descriptions: this.descriptions, sessions: [...this.sessions.values()] }), { mode: 0o600 });
     fs.renameSync(tmp, this.namesPath);
   }
 
@@ -132,6 +136,38 @@ export class Store {
             if (validName(k) && typeof v === 'string') this.descriptions[k] = v;
           }
         }
+        // 老数据回填: 已注册但没有 session 记录的, 补一个默认 session(离线态)
+        for (const n of this.registered) {
+          if (!this.sessions.has(n)) {
+            this.sessions.set(n, {
+              name: n,
+              agent: '',
+              sessionId: n,
+              cwd: '',
+              status: 'active',
+              description: this.descriptions[n] || '',
+              registeredAt: Date.now(),
+              lastSeen: 0,
+            });
+          }
+        }
+        // 恢复 session 实体(节点);lastSeen 重设为 0 → 重启后默认离线, 心跳到才 online
+        if (Array.isArray(raw?.sessions)) {
+          for (const s of raw.sessions) {
+            if (s && validName(String(s.name))) {
+              this.sessions.set(String(s.name), {
+                name: String(s.name),
+                agent: String(s.agent || ''),
+                sessionId: String(s.sessionId || s.name),
+                cwd: String(s.cwd || ''),
+                status: String(s.status || 'active'),
+                description: String(s.description || this.descriptions[s.name] || ''),
+                registeredAt: Number(s.registeredAt) || Date.now(),
+                lastSeen: 0, // 重启即离线; 下一次心跳才重新 online
+              });
+            }
+          }
+        }
       } catch {
         /* start with an empty directory */
       }
@@ -161,7 +197,7 @@ export class Store {
    * Register a unique name for the calling session. The name becomes its address
    * and credential. Fails if the name is taken or malformed.
    */
-  register(name, description) {
+  register(name, description, meta = {}) {
     if (!validName(name)) {
       throw new Error('invalid name (use 1-64 chars: letters, digits, . _ -; must start with a letter or digit)');
     }
@@ -170,8 +206,39 @@ export class Store {
     }
     this.registered.add(name);
     if (description) this.descriptions[name] = String(description).slice(0, 200);
+    // 节点 = session 实体
+    this.sessions.set(name, {
+      name,
+      agent: String(meta.agent || '').slice(0, 32),           // 宿主程序: pi/claude/codex/dsh/opencode/...
+      sessionId: String(meta.sessionId || name).slice(0, 80),  // agent 框架的会话 id
+      cwd: String(meta.cwd || '').slice(0, 200),
+      status: String(meta.status || 'active').slice(0, 24),
+      description: this.descriptions[name] || '',
+      registeredAt: Date.now(),
+      lastSeen: Date.now(),
+    });
     this._saveNames();
-    return { name, registered: true };
+    return { name, registered: true, agent: this.sessions.get(name).agent, sessionId: this.sessions.get(name).sessionId };
+  }
+
+  /** 任何活动(收/发/查询)都刷新心跳;超过 TTL 视为离线。节流避免每请求写盘。 */
+  heartbeat(name) {
+    if (name && this.sessions.has(name)) {
+      const s = this.sessions.get(name);
+      const now = Date.now();
+      if (now - s.lastSeen > 15_000) {
+        s.lastSeen = now;
+        this._saveNames();
+      }
+    }
+  }
+
+  /** 真实节点列表 = 活跃 session(含在线状态, TTL 内为 online)。 */
+  listSessions(ttlMs = 120_000) {
+    const now = Date.now();
+    return [...this.sessions.values()]
+      .map((s) => ({ ...s, online: now - s.lastSeen < ttlMs }))
+      .sort((a, b) => (b.online - a.online) || (b.lastSeen - a.lastSeen));
   }
 
   /** Release a name: it leaves the directory and can be claimed by someone else. */
@@ -184,6 +251,7 @@ export class Store {
     if (had) {
       this.registered.delete(name);
       delete this.descriptions[name];
+      this.sessions.delete(name);
       this._saveNames();
     }
     return { name, unregistered: had };

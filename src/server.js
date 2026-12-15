@@ -87,7 +87,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       // 面板定位是**只读观测台**:GET 读端点公开,打开网址就能看到会话/消息(不该要用户填 token);
       // 写端点(send/handoff/ack-apply/改名/模板)仍要身份或 admin token。
       const PUBLIC_READ = new Set([
-        '/api/names', '/api/all', '/api/threads', '/api/thread',
+        '/api/names', '/api/all', '/api/threads', '/api/thread', '/api/sessions',
         '/api/message', '/api/instruction-template',
       ]);
       const openPath = pathname === '/api/register' || pathname === '/api/lookup' || pathname === '/mcp'
@@ -95,6 +95,8 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       if ((pathname.startsWith('/api/') || pathname.startsWith('/hook/')) && !name && !openPath) {
         return json(res, 401, { error: 'missing name (register first)' });
       }
+      // 任何带身份的活动都刷新 session 心跳(节点=session, 在线状态据此判定)
+      if (name) store.heartbeat(name);
 
       // ---- register: claim a unique name; it becomes this session's address ----
       if (req.method === 'POST' && pathname === '/api/register') {
@@ -102,10 +104,21 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const want = String(body.name ?? '').trim();
         const description = body.description ? String(body.description) : undefined;
         try {
-          return json(res, 200, store.register(want, description));
+          // meta 携带宿主程序/会话 id/cwd → 节点 = session 实体
+          return json(res, 200, store.register(want, description, {
+            agent: body.agent,
+            sessionId: body.sessionId,
+            cwd: body.cwd,
+            status: body.status,
+          }));
         } catch (e) {
           return json(res, 409, { error: String(e?.message || e) });
         }
+      }
+
+      // ---- sessions: 真实节点列表(节点=session, 含在线状态) ----
+      if (req.method === 'GET' && pathname === '/api/sessions') {
+        return json(res, 200, { sessions: store.listSessions() });
       }
 
       // ---- lookup: resolve a registered name (the only way to find a peer) ----
