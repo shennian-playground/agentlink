@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 
-import { C, avatarColor } from '../lib/theme'
+import { C } from '../lib/theme'
+import AgentAvatar, { inferAgent, agentTemplate } from './AgentAvatar'
 
-const initials = (n) => (n || '?').slice(0, 2).toUpperCase()
 const fmtTime = (ts) => {
  if (!ts) return ''
  const d = new Date(ts)
@@ -15,21 +15,6 @@ const fmtTime = (ts) => {
 const firstLine = (s, n) => {
  const t = String(s || '').replace(/\s+/g, ' ').trim()
  return t.length > n ? t.slice(0, n) + '…' : t
-}
-
-function Avatar({ name, size = 36, online = null }) {
- return (
- <div className="relative shrink-0" style={{ width: size, height: size }}>
- <div className="w-full h-full rounded-[6px] flex items-center justify-center text-white font-bold select-none"
- style={{ background: avatarColor(name), fontSize: size * 0.36 }}>
- {initials(name)}
- </div>
- {online !== null && (
- <span className="absolute -right-0.5 -bottom-0.5 rounded-full border-2"
- style={{ width: 10, height: 10, background: online ? C.online : C.offline, borderColor: '#fff' }} />
- )}
- </div>
- )
 }
 
 export default function QQPanel({ threads, sessions, allNames, descriptions, filter, onPick, onHandoff, show = {} }) {
@@ -126,7 +111,7 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  <div className="flex -space-x-2 shrink-0">
  {(t.participants || []).slice(0, 2).map((p) => (
  <div key={p} className="rounded-full border-2 border-white" style={{ width: 30, height: 30 }}>
- <Avatar name={p} size={26} />
+ <AgentAvatar agent={inferAgent(p, sessionByName)} name={p} size={26} />
  </div>
  ))}
  </div>
@@ -149,7 +134,7 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  <button key={n.name} onClick={() => onPick(n.name)}
  className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-[4px] text-left transition-colors"
  style={{ background: active ? C.active : 'transparent' }}>
- <Avatar name={n.name} size={34} online={n.online} />
+ <AgentAvatar agent={n.agent || inferAgent(n.name, sessionByName)} name={n.name} size={34} online={n.online} />
  <div className="min-w-0 flex-1">
  <div className="truncate text-[13px] font-medium" style={{ color: C.text }}>{n.name}</div>
  <div className="truncate text-[11px]" style={{ color: C.sub }}>
@@ -196,7 +181,7 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  const mine = m.from === view.self
  return (
  <div key={m.id} className={`flex items-end gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
- <Avatar name={m.from} size={30} />
+ <AgentAvatar agent={inferAgent(m.from, sessionByName)} name={m.from} size={30} />
  <div className={`max-w-[68%] flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
  <div className="px-3 py-2 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap"
  style={{
