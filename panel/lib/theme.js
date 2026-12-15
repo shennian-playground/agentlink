@@ -8,9 +8,3 @@ export const C = {
   hover: '#f5f7fa', danger: '#e5484d', dangerBg: '#fff1f0',
   warnBg: '#fff7e6', warn: '#d48806',
 }
-export const AVATAR_COLORS = ['#12b7f5', '#7b61ff', '#ff9f43', '#00b894', '#e17055', '#0984e3', '#e84393', '#6c5ce7']
-export const avatarColor = (name) => {
-  let h = 0
-  for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0
-  return AVATAR_COLORS[h % AVATAR_COLORS.length]
-}

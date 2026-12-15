@@ -22,14 +22,6 @@ export const AGENT_TEMPLATES = {
 const norm = (a) => String(a || '').trim().toLowerCase()
 export const agentTemplate = (agent) => AGENT_TEMPLATES[norm(agent)] || AGENT_TEMPLATES.unknown
 
-// 由注册名推断模板(旧数据无 agent 字段时): 只在注册名与内置模板同名时认定。
-export const inferAgent = (name, sessionsByName) => {
-  const s = sessionsByName?.get?.(name)
-  if (s?.agent) return s.agent
-  const k = norm(name)
-  return AGENT_TEMPLATES[k] && k !== 'unknown' && AGENT_TEMPLATES[k].icon ? k : ''
-}
-
 export default function AgentAvatar({ agent, name, size = 36, online = null }) {
   const t = agentTemplate(agent)
   const [broken, setBroken] = useState(false)
