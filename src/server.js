@@ -39,21 +39,51 @@ function readBody(req, limitBytes = 4 * 1024 * 1024) {
 }
 
 export async function startServer({ store, host = '127.0.0.1', port = 7777, maxWait = 300, logger = console.error } = {}) {
-  // Block until a message arrives for `name`; returns the messages and consumes them
-  // when consume=true (used by the hook wake and by listen).
+  // 事件驱动等待：先查一次存量，空就订阅 store 的 'message' 事件。
+  // 零忙轮询；wait 只作超时上限（到点返回空，由调用方决定是否续挂）。
   async function waitFor(name, { since = 0, wait = 0, limit = 10, consume = false }) {
     const started = Date.now();
     const deadline = started + Math.min(Math.max(0, wait), maxWait) * 1000;
-    for (;;) {
+    const check = () => {
       const messages = store.inbox(name, { since, limit });
-      if (messages.length > 0) {
-        if (consume) store.ack(name, messages.map((m) => m.id));
-        return { messages, waited: Math.round((Date.now() - started) / 1000) };
-      }
-      const left = deadline - Date.now();
-      if (left <= 0) return { messages: [], waited: Math.round((Date.now() - started) / 1000) };
-      await sleep(Math.min(200, left));
-    }
+      if (!messages.length) return null;
+      if (consume) store.ack(name, messages.map((m) => m.id));
+      return { messages, waited: Math.round((Date.now() - started) / 1000) };
+    };
+    const first = check();
+    if (first) return first;
+    const leftMs = deadline - Date.now();
+    if (leftMs <= 0) return { messages: [], waited: Math.round((Date.now() - started) / 1000) };
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        store.off('message', onMsg);
+        const r = check();
+        resolve(r ?? { messages: [], waited: Math.round((Date.now() - started) / 1000) });
+      };
+      const onMsg = ({ message }) => {
+        if (!message || message.to !== name) return;
+        finish();
+      };
+      const timer = setTimeout(finish, leftMs);
+      store.on('message', onMsg);
+      // 订阅后立刻再查一次，堵「查完到订阅之间刚落地」的竞态
+      queueMicrotask(() => { if (!done) { const r = check(); if (r) finish(); } });
+    });
+  }
+
+  // SSE 事件流：面板只订这一条（公开读，同 /api/threads）。
+  // 事件：message / session / thread（见 store.js 事件总线）。心跳 25s。
+  const sseClients = new Set();
+  const broadcast = (type, payload) => {
+    const line = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const res of sseClients) { try { res.write(line); } catch { /* 断开时清理 */ } }
+  };
+  for (const type of ['message', 'session', 'thread']) {
+    store.on(type, (payload) => broadcast(type, payload));
   }
 
   const server = http.createServer(async (req, res) => {
@@ -87,7 +117,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       // 面板定位是**只读观测台**:GET 读端点公开,打开网址就能看到会话/消息(不该要用户填 token);
       // 写端点(send/handoff/ack-apply/改名/模板)仍要身份或 admin token。
       const PUBLIC_READ = new Set([
-        '/api/names', '/api/all', '/api/threads', '/api/thread', '/api/sessions',
+        '/api/names', '/api/all', '/api/threads', '/api/thread', '/api/sessions', '/api/events',
         '/api/message', '/api/instruction-template',
       ]);
       const openPath = pathname === '/api/register' || pathname === '/api/lookup' || pathname === '/mcp'
@@ -124,6 +154,20 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
           status: body.status, description: body.description,
         });
         return json(res, 200, out || { name, online: false });
+      }
+
+      // ---- events: SSE 事件流（面板唯一订阅；断线后 EventSource 自动重连） ----
+      if (req.method === 'GET' && pathname === '/api/events') {
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+        });
+        res.write('event: ready\ndata: {}\n\n');
+        sseClients.add(res);
+        const heartbeat = setInterval(() => { try { res.write(': ping\n\n'); } catch { clearInterval(heartbeat); } }, 25_000);
+        req.on('close', () => { clearInterval(heartbeat); sseClients.delete(res); });
+        return;
       }
 
       // ---- sessions: 真实节点列表(节点=session, 含在线状态) ----

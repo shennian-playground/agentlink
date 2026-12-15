@@ -3,6 +3,7 @@
 // unregister later to release its name. To talk to someone you must know their
 // name — like an email address, knowing it is the only way to write to it.
 import fs from 'node:fs';
+import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
@@ -43,8 +44,15 @@ export const validName = (n) => typeof n === 'string' && NAME_RE.test(n);
  * only and are always read-to-empty. The history window (transcript) is in-memory
  * by default (bounded, ring); `logFile=true` additionally appends to disk.
  */
-export class Store {
+export class Store extends EventEmitter {
   constructor(dataDir, { persist = false, logFile = false, historyLimit = 5000 } = {}) {
+    super();
+    // 事件总线（全系统唯一事件源，面板 SSE 与 waitFor 都订它）：
+    //   message   {message}                    新消息落地
+    //   session   {session}                    会话注册/touch/注销
+    //   thread    {threadId, title}            对话改名
+    // waitFor 订阅 message 集，不再忙轮询；面板订 /api/events 后只收这三种。
+    this.setMaxListeners(0);
     this.persist = Boolean(persist);
     this.logFile = Boolean(logFile);
     this.historyLimit = Math.max(100, Number(historyLimit) || 5000);
@@ -222,6 +230,7 @@ export class Store {
       lastSeen: Date.now(),
     });
     this._saveNames();
+    this.emit('session', { session: { ...this.sessions.get(name), online: true } });
     return { name, registered: true, agent: this.sessions.get(name).agent, sessionId: this.sessions.get(name).sessionId };
   }
 
@@ -241,6 +250,7 @@ export class Store {
     if (meta.description) { s.description = String(meta.description).slice(0, 200); this.descriptions[name] = s.description; }
     s.lastSeen = Date.now();
     this._saveNames();
+    this.emit('session', { session: { ...s, online: true } });
     return { ...s, online: true };
   }
 
@@ -276,6 +286,7 @@ export class Store {
       delete this.descriptions[name];
       this.sessions.delete(name);
       this._saveNames();
+      this.emit('session', { session: { name, removed: true } });
     }
     return { name, unregistered: had };
   }
@@ -291,6 +302,7 @@ export class Store {
     if (!t) { delete this.threadTitles[String(threadId)]; this._saveThreadTitles(); return null }
     this.threadTitles[String(threadId)] = t
     this._saveThreadTitles()
+    this.emit('thread', { threadId: String(threadId), title: t });
     return t
   }
 
@@ -342,6 +354,7 @@ export class Store {
     }
     this._appendTranscript(msg);
     this._append(msg);
+    this.emit('message', { message: msg });
     return msg;
   }
 

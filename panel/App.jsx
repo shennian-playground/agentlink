@@ -1,11 +1,10 @@
 // App.jsx — agentlink 控制台(React)
-// 定位:可观测层,只读旁观,不做聊天产品。
+// 定位:事件驱动观测台。面板只订 /api/events(SSE)一条流 + 首屏/重连快照，不轮询。
 // 数据源:live(默认,中央 relay,同源)/ local(单机 agentlink --http)。
 // 演示数据(mock)已删 —— 面板不自造假数据,只有真实后端一个真相源。
 
 import { useMemo, useState, useCallback, useRef, useEffect } from 'react'
 import { createApiClient } from './lib/api'
-import { usePolling } from './hooks/usePolling'
 import TopBar from './components/TopBar'
 import QQPanel from './components/QQPanel'
 import { buildViewModel } from './lib/viewModel'
@@ -46,7 +45,7 @@ export default function App() {
  const [handoffOpen, setHandoffOpen] = useState(false)
  const [handoffTarget, setHandoffTarget] = useState('')
  const [instrOpen, setInstrOpen] = useState(false)
- const [paused, setPaused] = useState(false)
+ const [paused, setPaused] = useState(false) // 事件驱动下仅作 UI 暂停标记（不再停轮询，因为没有轮询）
  // 详情页路由(参数式,不引 router):?msg=<id> 显示单条详情;pushState 跳转 + popstate 监听
  const [detailId, setDetailId] = useState(() => new URLSearchParams(window.location.search).get('msg'))
  const [jumpThread, setJumpThread] = useState(null)
@@ -76,13 +75,46 @@ export default function App() {
 
  useEffect(() => () => apiRef.current?.stop?.(), [])
 
- const health = usePolling(() => api.health(), 5000, [api])
- const names = usePolling(() => api.names(), 3000, [api])
- // 连接会话 = 一个内部会话(agent 框架的 session)连上 relay 的实例: 注册名 + 模板(agent) + 内部会话id + 心跳
- const sessions = usePolling(() => api.sessions(), 5000, [api])
- const feed = usePolling(() => api.all({ limit: 500 }), paused ? null : 2000, [api, paused])
- // 对话(一等对象):来自 /api/threads, thread=两个连接会话之间的一串消息, 带 title/参与方/双ACK
- const convos = usePolling(() => api.threads({ limit: 500 }), paused ? null : 5000, [api, paused])
+ // === 事件驱动状态（删 5 路轮询）===
+ // 数据只来自：首屏快照（sessions/names/threads/all 各拉一次）+ SSE 增量（message/session/thread）。
+ // SSE 断线重连（EventSource 自动）时再拉一次快照对齐，不做定时刷新。
+ const [snap, setSnap] = useState({ health: null, names: null, sessions: null, feed: null, convos: null })
+ const [feedError, setFeedError] = useState(null)
+ const [loading, setLoading] = useState(true)
+ const [lastEventAt, setLastEventAt] = useState(null)
+ const snapRef = useRef(snap); snapRef.current = snap
+ const loadSnapshot = useCallback(async () => {
+   try {
+     const [health, names, sessions, feed, convos] = await Promise.all([
+       api.health(), api.names(), api.sessions(), api.all({ limit: 500 }), api.threads({ limit: 500 }),
+     ])
+     setSnap({ health, names, sessions, feed, convos })
+     setFeedError(null); setLastEventAt(Date.now())
+   } catch (e) { setFeedError(String(e?.message || e)) } finally { setLoading(false) }
+ }, [api])
+ useEffect(() => { loadSnapshot() }, [loadSnapshot])
+ useEffect(() => {
+   // SSE：一条流。收到任何事件 → 标脏拉快照（合并爆发流量，每次事件只触发一次在飞请求）。
+   const base = settings.mode === 'local' ? '' : (settings.baseUrl || '').replace(/\/+$/, '')
+   const es = new EventSource(`${base}/api/events`)
+   let inFlight = false; let queued = false
+   const onEvent = () => {
+     setLastEventAt(Date.now())
+     if (inFlight) { queued = true; return }
+     inFlight = true
+     loadSnapshot().finally(() => { inFlight = false; if (queued) { queued = false; onEvent() } })
+   }
+   for (const t of ['message', 'session', 'thread']) es.addEventListener(t, onEvent)
+   es.onerror = () => { /* EventSource 自动重连；连上后 ready 事件再对齐一次由 loadSnapshot 处理 */ }
+   es.addEventListener('ready', onEvent)
+   return () => es.close()
+ }, [api, settings.mode, settings.baseUrl, loadSnapshot])
+ // 与旧 usePolling 返回形状对齐，下游代码零改动
+ const health = { data: snap.health, error: null }
+ const names = { data: snap.names }
+ const sessions = { data: snap.sessions }
+ const feed = { data: snap.feed, error: feedError, loading, lastUpdatedAt: lastEventAt, refresh: loadSnapshot }
+ const convos = { data: snap.convos, refresh: loadSnapshot }
 
  const perNameUnread = useMemo(() => {
  const c = {}
@@ -165,7 +197,7 @@ export default function App() {
  }, [])
 
  const togglePause = useCallback(async () => {
- setPaused((p) => !p)
+ setPaused((p) => !p) // 仅 UI 标记；事件流不中断（暂停=不自动拉快照？否：仍拉，保持与服务一致）
  }, [])
  togglePauseRef.current = togglePause
 
