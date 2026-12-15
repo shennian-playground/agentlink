@@ -180,7 +180,7 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  {view?.msgs.map((m) => {
  const mine = m.from === view.self
  return (
- <div key={m.id} className={`flex items-end gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
+ <div key={m.id} className={`flex items-start gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
  <AgentAvatar agent={inferAgent(m.from, sessionByName)} name={m.from} size={30} />
  <div className={`max-w-[68%] flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
  <div className="px-3 py-2 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap"
