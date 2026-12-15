@@ -22,7 +22,7 @@
 //   AGENTLINK_WAIT     每次挂信箱秒数    (默认 300；到点没信就再挂，循环不退)
 //   AGENTLINK_CWD      agent 干活的工作目录 (默认 process.cwd())
 //   AGENTLINK_MODEL    覆盖模型          (默认跟各驱动/settings)
-//   AGENTLINK_REPLY    是否回信          (默认 1；设 0 则只注入不回)
+//   AGENTLINK_REPLY    是否回信          (默认 1；设 0=never 只注入不回)
 //
 // 「可改」清单 —— 预设行为都从这里拨, 不改代码:
 //   AGENTLINK_INSTRUCTION  预设提示词模板 (默认内置; 设 '' 则不加)
@@ -47,6 +47,12 @@ const DRIVER_NAME = (process.env.AGENTLINK_DRIVER || 'pi').trim();
 const CWD = process.env.AGENTLINK_CWD || process.env.PI_CWD || process.cwd();
 const MODEL = process.env.AGENTLINK_MODEL || undefined;
 const REPLY = (process.env.AGENTLINK_REPLY ?? '1') === '1';
+// 回信模式（防乒乓的关键，见 README/模板契约）：
+//   once（默认）：同一 thread 只回第一轮。之后同 thread 的往来只注入会话（agent 能看到上下文），
+//                 不再自动回信 —— 否则两个 daemon 会对着回信滚成无限循环（实测 20 条 FAKE-REPLY）。
+//   always：每轮都回（旧行为，老演示/需要多轮自动对话时用，需自己防循环）。
+//   never ：等价 AGENTLINK_REPLY=0，只注入不回。
+export const REPLY_MODE = (process.env.AGENTLINK_REPLY_MODE || (REPLY ? 'once' : 'never')).toLowerCase();
 const ACK_APPLY = (process.env.AGENTLINK_ACK_APPLY ?? '1') === '1';
 
 // ---------- 预设提示词模板 ----------
@@ -259,6 +265,8 @@ async function main() {
     }
   }
 
+  // 已回过信的 thread 集合（REPLY_MODE=once 时用，防跨进程无限回信）。
+  const repliedThreads = new Set();
   while (!stopping) {
     let r;
     try {
@@ -292,8 +300,21 @@ async function main() {
       replyText = `(处理出错: ${e.message || e})`;
     }
 
-    // 回信给发件人（同一 thread），发送方不再瞎
-    if (REPLY && replyText.trim()) {
+    // 回信给发件人（同一 thread），发送方不再瞎。
+    // once 模式：同 thread 只回第一轮，后续往来只注入不回，防双 daemon 乒乓死循环。
+    const threadKey = String(r.thread || '');
+    const shouldReply = REPLY && replyText.trim() && (() => {
+      if (REPLY_MODE === 'never') return false;
+      if (REPLY_MODE === 'always') return true;
+      // once（默认）
+      if (threadKey && repliedThreads.has(threadKey)) {
+        log(`thread ${threadKey} 已回过一轮，本轮只注入不回信（REPLY_MODE=once；要多轮自动对话设 AGENTLINK_REPLY_MODE=always）`);
+        return false;
+      }
+      if (threadKey) repliedThreads.add(threadKey);
+      return true;
+    })();
+    if (shouldReply) {
       const to = letters.map((m) => m.from).filter(Boolean);
       if (to.length) {
         try {

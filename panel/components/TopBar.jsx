@@ -1,4 +1,4 @@
-// TopBar.jsx — QQ 风格顶栏:浅蓝底 + 品牌 + 状态 + 刷新 + 设置
+// TopBar.jsx — 顶栏：品牌 + 连接状态 + 会话计数 + 低频入口（搜索/模板/设置）
 import { C } from '../lib/theme'
 
 export default function TopBar({ connected, paused, health, onTogglePause, onOpenSettings, onOpenPalette, onOpenHandoff, canHandoff, onOpenInstruction, nodes = 0, convos = 0, lastUpdated = null }) {
@@ -33,8 +33,8 @@ export default function TopBar({ connected, paused, health, onTogglePause, onOpe
  {/* 统计(只在宽屏显示, 不占注意力) */}
  <div className="hidden md:flex items-center gap-3 text-[12px]" style={{ color: C.sub }}>
  <span>未接 <b style={{ color: (health?.unread || 0) > 0 ? '#e5484d' : C.text }}>{health?.unread ?? 0}</b></span>
- <span><b style={{ color: C.text }}>{nodes}</b> 连接</span>
- <span><b style={{ color: C.text }}>{convos}</b> 对话</span>
+ <span><b style={{ color: C.text }}>{nodes}</b> 会话在线</span>
+ <span><b style={{ color: C.text }}>{convos}</b> 会话</span>
  </div>
 
  {lastUpdated && (

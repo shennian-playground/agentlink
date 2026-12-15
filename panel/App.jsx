@@ -8,6 +8,7 @@ import { createApiClient } from './lib/api'
 import { usePolling } from './hooks/usePolling'
 import TopBar from './components/TopBar'
 import QQPanel from './components/QQPanel'
+import { buildViewModel } from './lib/viewModel'
 import Feed from './components/Feed'
 import Flow from './components/Flow'
 import MessageDetail from './components/MessageDetail'
@@ -127,6 +128,13 @@ export default function App() {
  .sort((a, b) => b.lastTs - a.lastTs)
  }, [convos.data, feed.data])
 
+ // 唯一视图模型：会话（注册名）+ 其下对话。本页只渲染它，不再各组件自己拼。
+ const model = useMemo(() => buildViewModel({
+ sessionsData: sessions.data, namesData: names.data,
+ convosData: convos.data, feedData: feed.data,
+ }), [sessions.data, names.data, convos.data, feed.data])
+ const sessionsByName = model.byName
+
  const shownMessages = useMemo(() => {
  const list = feed.data?.messages ?? []
  if (!filter) return list
@@ -168,6 +176,11 @@ export default function App() {
  try { await api.threadTitle(thread, next.trim()) } catch { /* 忽略 */ }
  convos.refresh?.()
  }, [api, convos])
+
+ // 底部真发送：admin 向指定会话发消息（续聊带 thread，新聊不带由服务端新开）。
+ const sendMsg = useCallback(async ({ from, to, body, thread }) => {
+ return api.send({ from, to, body, thread })
+ }, [api])
 
  useEffect(() => {
  // 高级视图关闭时, 线路/消息流不可见(可能被 ⌘K 切过去), 强制回对话
@@ -212,8 +225,8 @@ export default function App() {
  onOpenHandoff={() => { setHandoffTarget(''); setHandoffOpen(true) }}
  canHandoff={connected && allNames.length >= 2}
  onOpenInstruction={() => setInstrOpen(true)}
- nodes={allNames.length}
- convos={threads.length}
+ nodes={model.onlineCount}
+ convos={sessions.data?.sessions?.length ?? 0}
  lastUpdated={feed.lastUpdatedAt}
  />
 
@@ -248,18 +261,15 @@ export default function App() {
  <MessageDetail msg={detailMsg}
  messages={feed.data?.messages ?? []}
  onBack={closeDetail}
- onJumpToThread={(threadId) => { setJumpThread(threadId); setTab('threads'); setFilter(null); closeDetail() }} />
+ onJumpToThread={(threadId) => { setTab('threads'); closeDetail() }} />
  ) : (
  <>
  {tab === 'feed' && settings.showAdvanced && <Feed messages={shownMessages} loading={feed.loading} />}
  {tab === 'flow' && settings.showAdvanced && <Flow names={allNames} messages={feed.data?.messages ?? []}
  perNameUnread={perNameUnread} filter={filter} onPick={pickName} />}
  {tab === 'threads' && (
- <QQPanel threads={filter ? threads.filter((t) => t.participants?.includes(filter) || t.msgs.some((m) => m.to === filter || m.from === filter)) : threads}
- sessions={sessions} allNames={allNames} descriptions={descriptions}
- filter={filter} onPick={pickName}
- onHandoff={(target) => { setHandoffTarget(target); setHandoffOpen(true) }}
- show={settings.show} />
+ <QQPanel model={model} sessionsByName={sessionsByName}
+ onSend={sendMsg} show={settings.show} />
  )}
  </>
  )}
