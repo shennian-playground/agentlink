@@ -49,14 +49,14 @@ while (true) {
   if (!messages?.length) continue;
   await session.prompt(拼好信件);                          // 直接注入会话
   const reply = session.getLastAssistantText();
-  await client.send({ to: 发件人, body: reply });          // 同步回信
+  // 不代发！回信必须 agent 自己调 send_message（旧同步代发已废除，见 DESIGN I15）
 }
 ```
 
 - **不用钩子**：不寄生 Pi，自己 `createAgentSession` 抱着会话
 - **主动**：有信就 `prompt`，不等 Pi 跑到边界
 - **无限等**：循环不退，真正 24/7
-- **同步回信**：发送方不再瞎（钩子做不到这点——它只管喂进去，不拿回复）
+- **不代发（2026-12-15 纠正）**：旧版「`client.send` 同步回信、发送方不再瞎」已废除——daemon 替 agent 发信违反「系统只传话」。现在 daemon 只注入；回不回由 agent 自己 `send_message` 决定。
 - **纯 JS**：已验证 SDK 不加载任何 `.node` 原生模块
 
 SDK 操作完整recipe见 [`docs/EXPERIENCE-sdk-drive.md`](docs/EXPERIENCE-sdk-drive.md)。
