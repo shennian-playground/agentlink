@@ -34,8 +34,9 @@ export default function AgentAvatar({ agent, name, size = 36, online = null }) {
   const t = agentTemplate(agent)
   const [broken, setBroken] = useState(false)
   const showImg = t.icon && !broken
-  // Vite base='./' → public 资源用相对路径; import.meta.env.BASE_URL 已带 ./, 拼时去掉
-  const src = t.icon ? `${import.meta.env.BASE_URL || ''}${t.icon}`.replace(/^\.\//, '') : ''
+  // Vite base='./' → public 资源用相对路径; 去掉 BASE_URL 的 ./ 前缀
+  // 加 ?v=envelope 破旧缓存(图标文件是 immutable 长缓存, 同名换图浏览器不重拉)
+  const src = t.icon ? `${import.meta.env.BASE_URL || ''}${t.icon}`.replace(/^\.\//, '') + (t.icon.includes('admin') ? '?v=envelope2' : '') : ''
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }} title={`${t.label}${name ? ` · ${name}` : ''}`}>
       <div className="w-full h-full rounded-[8px] bg-white flex items-center justify-center select-none overflow-hidden"
