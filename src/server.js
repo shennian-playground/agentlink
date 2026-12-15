@@ -199,10 +199,16 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         try { msg = JSON.parse(raw); } catch { return json(res, 400, { error: 'not JSON' }); }
 
         const api = {
+          // MCP register(name) is how an agent session introduces itself: name is its
+          // address (human-readable, cross-machine). agent/sessionId/cwd are optional
+          // meta the frontend shows as template icon + hover detail — sessionId alone
+          // is a machine id, never the display identity.
           register: (o) => {
             const want = String(o?.name ?? '').trim();
             try {
-              return store.register(want);
+              return store.register(want, o?.description, {
+                agent: o?.agent, sessionId: o?.sessionId, cwd: o?.cwd, status: o?.status,
+              });
             } catch (e) {
               throw new Error(String(e?.message || e));
             }

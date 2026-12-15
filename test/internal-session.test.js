@@ -78,3 +78,22 @@ describe('store.touch (连接会话刷新)', () => {
     assert.equal(s.sessions.get('box1').sessionId, 'real-internal-2');
   });
 });
+
+describe('MCP register 透传 meta (名字即身份)', () => {
+  test('register(name, agent, description, sessionId, cwd) 落进连接会话', async () => {
+    const { tmpStore: _ } = { tmpStore: null }; // placeholder no-op
+    const { createHandler } = await import('../src/mcp-protocol.js');
+    const s = tmpStore();
+    const api = {
+      register: (o) => s.register(o.name, o.description, { agent: o.agent, sessionId: o.sessionId, cwd: o.cwd }),
+      unregister: () => s.unregister('x'), lookup: () => ({}), send: () => ({}), unread: () => ({ unread: 0 }), inbox: () => ({ messages: [] }), message: () => null,
+    };
+    const h = createHandler(api);
+    const r = await h({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'register', arguments: { name: 'claude-workbench', agent: 'claude', description: '在 workbench 改支付', sessionId: 'frame-9f3a', cwd: '/wt' } } });
+    assert.equal(r.result.structuredContent.name, 'claude-workbench');
+    const saved = s.sessions.get('claude-workbench');
+    assert.equal(saved.agent, 'claude');
+    assert.equal(saved.description, '在 workbench 改支付');
+    assert.equal(saved.sessionId, 'frame-9f3a');
+  });
+});

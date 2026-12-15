@@ -45,8 +45,8 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
 
  // 左侧连接会话列表(模板图标 + 注册名 + 在线状态 + 内部会话id)
  const visibleNodes = useMemo(() => {
- let list = (sessions?.data?.sessions ?? []).map((s) => ({ name: s.name, online: s.online, agent: s.agent, sessionId: s.sessionId, cwd: s.cwd }))
- if (list.length === 0) list = allNames.map((n) => ({ name: n, online: onlineOf(n), agent: sessionByName.get(n)?.agent || '', sessionId: sessionByName.get(n)?.sessionId || '', cwd: sessionByName.get(n)?.cwd || '' }))
+ let list = (sessions?.data?.sessions ?? []).map((s) => ({ name: s.name, online: s.online, agent: s.agent, sessionId: s.sessionId, cwd: s.cwd, description: s.description }))
+ if (list.length === 0) list = allNames.map((n) => ({ name: n, online: onlineOf(n), agent: sessionByName.get(n)?.agent || '', sessionId: sessionByName.get(n)?.sessionId || '', cwd: sessionByName.get(n)?.cwd || '', description: sessionByName.get(n)?.description || descriptions?.[n] || '' }))
  if (q) list = list.filter((n) => n.name.toLowerCase().includes(q.toLowerCase()))
  return list
  }, [sessions?.data, allNames, q])
@@ -136,10 +136,14 @@ export default function QQPanel({ threads, sessions, allNames, descriptions, fil
  style={{ background: active ? C.active : 'transparent' }}>
  <AgentAvatar agent={n.agent || inferAgent(n.name, sessionByName)} name={n.name} size={34} online={n.online} />
  <div className="min-w-0 flex-1">
- <div className="truncate text-[13px] font-medium" style={{ color: C.text }}>{n.name}</div>
- <div className="truncate text-[11px]" style={{ color: C.sub }} title={n.sessionId ? `内部会话 ${n.sessionId}` : ''}>
- {n.online ? '在线' : '离线'}{n.agent ? ` · ${n.agent}` : ''}{n.sessionId && n.sessionId !== n.name ? ` · 会话 ${String(n.sessionId).slice(0, 12)}…` : ''}
+ <div className="flex items-baseline gap-1.5">
+ <span className="truncate text-[13.5px] font-semibold" style={{ color: C.text }}>{n.name}</span>
+ <span className="text-[11px] shrink-0" style={{ color: n.online ? C.online : C.sub }}>{n.online ? '在线' : '离线'}</span>
  </div>
+ <div className="truncate text-[11.5px]" style={{ color: C.sub }} title={[n.description, n.cwd, n.sessionId && n.sessionId !== n.name ? `内部会话 ${n.sessionId}` : ''].filter(Boolean).join(' · ')}>
+ {n.description || (n.agent ? agentTemplate(n.agent).label : '未命名连接')}
+ </div>
+ {n.cwd && <div className="truncate text-[10.5px] font-mono" style={{ color: C.faint }}>{n.cwd}</div>}
  </div>
  </button>
  )

@@ -16,7 +16,11 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        name: { type: 'string', description: 'Your unique name (1-64 chars: letters, digits, . _ -; must start with a letter or digit).' },
+        name: { type: 'string', description: 'Your unique name (1-64 chars: letters, digits, . _ -; must start with a letter or digit). This is how humans find you in the console — pick something recognizable, e.g. "claude-myproj".' },
+        agent: { type: 'string', description: 'Your agent template/programme: pi | claude | codex | dsh | opencode (drives the console icon). Optional.' },
+        description: { type: 'string', description: 'One-line "what this session does" shown next to your name. Optional.' },
+        sessionId: { type: 'string', description: 'Your framework-internal session id (claude resume id etc). Optional; machine id, not your display name.' },
+        cwd: { type: 'string', description: 'Working directory of this session. Optional.' },
       },
       required: ['name'],
       additionalProperties: false,
@@ -111,7 +115,7 @@ export function createHandler(api, _opts = {}) {
         case 'register': {
           if (!args.name) throw Object.assign(new Error('missing required argument: name'), { code: -32602 });
           try {
-            const r = await api.register({ name: args.name });
+            const r = await api.register({ name: args.name, agent: args.agent, description: args.description, sessionId: args.sessionId, cwd: args.cwd });
             return {
               content: [{ type: 'text', text: `Registered. Your name is "${r.name}" — it is your address. Peers reach you by it.` }],
               structuredContent: r,
