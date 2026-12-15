@@ -244,7 +244,7 @@ NAME=dsh-a node src/dsh-daemon.js
 | `AGENTLINK_CWD` | `process.cwd()` | agent 干活的工作目录 |
 | `AGENTLINK_MODEL` | 各驱动默认 | 覆盖模型 |
 | `AGENTLINK_WAIT` | `300` | 每次挂信箱秒数 |
-| `AGENTLINK_REPLY` | `1` | 是否回信（`0` = 只收不回） |
+| `AGENTLINK_REPLY` | `0` | 是否代发回信（旧同步模型；默认 `0` 只收不回，回信必须 agent 自己 `send_message`） |
 | `DSH_PROFILE` | `sdk-minimal` | dsh 驱动的 runtime profile |
 | `DSH_LAUNCH_COMMAND` / `DSH_LAUNCH_ARGS` | — | dsh 驱动的 runtime 启动命令覆盖 |
 

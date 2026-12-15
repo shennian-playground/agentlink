@@ -5,11 +5,11 @@
 //
 //   1. 用本进程的名字（NAME）在 relay 注册 —— 这个名字就是它的收件地址
 //   2. 永远挂在 /hook/next 上等（长轮询，循环不退）
-//   3. 收到信件 => 用所选驱动（AGENTLINK_DRIVER）的 SDK 进程内驱动，同步拿回复
-//   4. 把回复作为信件发回给发件人（同一 thread）
+//   3. 收到信件 => 用所选驱动（AGENTLINK_DRIVER）的 SDK 进程内驱动，把信注入会话
+//   4. 完。不代发、不回信：回不回、怎么回全由 agent 自己调 MCP/CLI send_message 决定
 //
 // 关键性质：
-//   - 发送方不再瞎：驱动是同步 await，注入完当场拿到 agent 回复
+//   - 只传话，不代答：daemon 是邮局不是替身。旧「同步拿回复并代发」模型已废除（默认关）
 //   - 直接注入：不用 resume 磁盘、不会 fork；一个 daemon 守一个会话
 //   - 纯 Node：import 各家 SDK 直驱（见 docs/DECISION-node-sdk-direct-drive.md）
 //
@@ -22,14 +22,14 @@
 //   AGENTLINK_WAIT     每次挂信箱秒数    (默认 300；到点没信就再挂，循环不退)
 //   AGENTLINK_CWD      agent 干活的工作目录 (默认 process.cwd())
 //   AGENTLINK_MODEL    覆盖模型          (默认跟各驱动/settings)
-//   AGENTLINK_REPLY    是否回信          (默认 1；设 0=never 只注入不回)
+//   AGENTLINK_REPLY    是否代发回信      (默认 0=只注入不回；=1 才替身代发，旧错误模型，不推荐)
 //
 // 「可改」清单 —— 预设行为都从这里拨, 不改代码:
 //   AGENTLINK_INSTRUCTION  预设提示词模板 (默认内置; 设 '' 则不加)
 //   AGENTLINK_INSTRUCTION_FILE  用文件内容替换预设模板 (路径)
 //   AGENTLINK_WAIT  挂信箱超时 (默认 300s; 调大 = 反应慢但更省 token)
-//   AGENTLINK_REPLY  收到信后是否回信 (默认 1)
-//   AGENTLINK_ACK_APPLY  做完后是否自动回发 applied 双ACK 标记 (默认 1; 设 0 关闭闭环)
+//   AGENTLINK_REPLY  是否代发回信 (默认 0; =1 恢复旧同步代发模型)
+//   AGENTLINK_ACK_APPLY  做完后是否自动回发 applied 双ACK 标记 (默认 0; =1 才代发)
 //   AGENTLINK_CWD / AGENTLINK_MODEL / AGENTLINK_DRIVER  驱动/模型/工作目录
 import { Client } from './client.js';
 import { getDriver } from './drivers/index.js';
@@ -46,14 +46,13 @@ const WAIT = Math.max(0, Number(process.env.AGENTLINK_WAIT ?? 300));
 const DRIVER_NAME = (process.env.AGENTLINK_DRIVER || 'pi').trim();
 const CWD = process.env.AGENTLINK_CWD || process.env.PI_CWD || process.cwd();
 const MODEL = process.env.AGENTLINK_MODEL || undefined;
-const REPLY = (process.env.AGENTLINK_REPLY ?? '1') === '1';
-// 回信模式（防乒乓的关键，见 README/模板契约）：
-//   once（默认）：同一 thread 只回第一轮。之后同 thread 的往来只注入会话（agent 能看到上下文），
-//                 不再自动回信 —— 否则两个 daemon 会对着回信滚成无限循环（实测 20 条 FAKE-REPLY）。
-//   always：每轮都回（旧行为，老演示/需要多轮自动对话时用，需自己防循环）。
-//   never ：等价 AGENTLINK_REPLY=0，只注入不回。
+const REPLY = (process.env.AGENTLINK_REPLY ?? '0') === '1';
+// 代发回信模式（旧错误同步模型，仅显式 opt-in 时生效）：
+//   never（默认）：只注入不回。回信必须由 agent 自己调 send_message，系统只传话。
+//   once：同 thread 代发第一轮（旧行为，防双 daemon 乒乓）。
+//   always：每轮代发（最旧行为，需自己防循环）。
 export const REPLY_MODE = (process.env.AGENTLINK_REPLY_MODE || (REPLY ? 'once' : 'never')).toLowerCase();
-const ACK_APPLY = (process.env.AGENTLINK_ACK_APPLY ?? '1') === '1';
+const ACK_APPLY = (process.env.AGENTLINK_ACK_APPLY ?? '0') === '1';
 
 // ---------- 预设提示词模板 ----------
 // 默认给接收方 agent 一套「信箱操作契约」: 怎么读信、做完怎么回 applied 标记、
@@ -70,8 +69,8 @@ if (!NAME) {
 //   1. AGENTLINK_INSTRUCTION_FILE  整个模板换成你写的一份 (路径)
 //   2. AGENTLINK_INSTRUCTION       追加/覆盖一段自定义指令 (与默认拼接)
 //   3. AGENTLINK_INSTRUCTION=''    完全关闭预设 (agent 自己决定行为)
-//   4. AGENTLINK_ACK_APPLY=0      关闭自动 applied 回发 (只收不回)
-//   5. AGENTLINK_REPLY=0           收信不回信 (只做不答)
+//   4. AGENTLINK_ACK_APPLY=1      开自动 applied 代发 (默认关: ACK 标记也必须由 agent 自己发)
+//   5. AGENTLINK_REPLY=1           开同步代发回信 (默认关: 旧错误模型)
 //   6. AGENTLINK_WAIT=600          挂信箱更久 (更少空轮, 更省 token, 反应更慢)
 const path = await import('node:path');
 const fs0 = await import('node:fs');
@@ -300,7 +299,7 @@ async function main() {
       replyText = `(处理出错: ${e.message || e})`;
     }
 
-    // 回信给发件人（同一 thread），发送方不再瞎。
+    // 代发回信（旧同步模型）：默认 REPLY_MODE=never 时永不触发。回信只能由 agent 自己调 send_message。
     // once 模式：同 thread 只回第一轮，后续往来只注入不回，防双 daemon 乒乓死循环。
     const threadKey = String(r.thread || '');
     const shouldReply = REPLY && replyText.trim() && (() => {
@@ -308,7 +307,7 @@ async function main() {
       if (REPLY_MODE === 'always') return true;
       // once（默认）
       if (threadKey && repliedThreads.has(threadKey)) {
-        log(`thread ${threadKey} 已回过一轮，本轮只注入不回信（REPLY_MODE=once；要多轮自动对话设 AGENTLINK_REPLY_MODE=always）`);
+        log(`thread ${threadKey} 已代发过一轮，本轮只注入不代发（REPLY_MODE=once 旧模型；当前推荐 REPLY_MODE=never 自己用 send_message 回）`);
         return false;
       }
       if (threadKey) repliedThreads.add(threadKey);
@@ -326,8 +325,7 @@ async function main() {
       }
     }
 
-    // 自动回发 applied 双ACK 标记: 指令消息里会写明本条的 id, 做完+回信后指回它。
-    // 这让面板的「做完 ✓」自动点亮, 交接闭环开箱即用。AGENTLINK_ACK_APPLY=0 可关。
+    // 自动代发 applied ACK（旧模型）：默认关。ACK 标记是一条普通消息，必须由 agent 自己发，daemon 不代发。
     if (ACK_APPLY) {
       for (const m of letters) {
         const idm = /msg_[a-z0-9_]+/.exec(String(m.body || ''));

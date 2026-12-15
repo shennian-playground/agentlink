@@ -25,8 +25,7 @@
 
 > 📮 **邮局直注入（2026-12-09 唤醒架构升级）。** 客户端侧部署一个像邮局的常驻进程 `src/agentlink-daemon.js`：
 > 永远挂在 `/hook/next` 等，收到信（**结构化邮包** `messages[]`，含 from/to/body/thread，不再正则抠）后
-> 用驱动抽象 `driver.drive(session, msg)` **直接注入对应会话**，同步拿回复，回信给发件人。
-> 发送方不再瞎（同步回执）· 不 resume/fork · 纯 Node。
+> 用驱动抽象 `driver.drive(session, msg)` **把信注入会话**。系统只传话，不代发：回不回、怎么回全由 agent 自己调 MCP/CLI `send_message`。（旧「同步回信」已废除，见 I15。）
 > 进程内钩子（`agent_before_settle`）降为**锁死环境基线**：不能起常驻进程时用。
 
 > 🔎 **监工（2026-12-10）。** 定期看某个 agent 的会话进展：**读**历史（旁路、纯读）→ **同渠道**重放前缀 →
@@ -52,6 +51,7 @@
 | I11 | **纯 pairwise**：一切消息 `to` 是单个名字；一对多是语法糖，内部扇出成 N 个独立一对一 | “一对多但不多对多”；扇出共享一个 thread，但每条投递仍是独立 1:1 |
 | I12 | **下游隔离**：收件人之间永远看不到彼此，无共享空间 | 上下文收件人 O(1)；扇出发起者自己扛 O(N)；杜绝 O(N×M) 爆炸 |
 | I13 | **无房间、无成员、无 roster、无权限矩阵** | 房间 = 共享空间 = 多对多温床；这些全是房间模型带来的累赘，扇出模型一个都不需要（见 `docs/DECISION-token-mailbox-fanout.md`） |
+| I15 | **禁同步代发（2026-12-15 纠正）**：daemon 只注入，绝不替 agent 发信；回信与 ACK 标记都必须由 agent 自己调 `send_message` 发出。`AGENTLINK_REPLY=1` / `AGENTLINK_ACK_APPLY=1` 仅旧测试兼容，默认关 | 违反「系统只传话」原则；代发会让没调工具的会话也像聊过（jsonl 审计假象） |
 | I14 | **事件驱动，无轮询** | `Store` 发 `message/session/thread` 事件；`waitFor` 真订阅、面板只订 SSE `/api/events` 一条流。轮询（面板 2~5s 拉、waitFor 200ms 忙等）已删除 |
 
 ---

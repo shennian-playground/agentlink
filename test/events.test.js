@@ -78,3 +78,13 @@ describe('SSE /api/events + hook 即时唤醒', () => {
     }
   });
 });
+
+describe('禁同步代发（I15 回归）', () => {
+  test('daemon 源码默认 REPLY 关、ACK 关', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../src/agentlink-daemon.js', import.meta.url), 'utf8');
+    assert.match(src, /AGENTLINK_REPLY \?\? '0'/, 'REPLY 默认必须关（只注入不代发）');
+    assert.match(src, /AGENTLINK_ACK_APPLY \?\? '0'/, 'ACK 代发默认必须关');
+    assert.doesNotMatch(src, /发送方不再瞎/, '旧同步模型措辞不许回来');
+  });
+});
