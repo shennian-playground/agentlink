@@ -82,16 +82,9 @@ const autoTpl = fs0.existsSync(DATA_TPL) ? DATA_TPL : (fs0.existsSync(REPO_TPL) 
 const INSTRUCTION_FILE = process.env.AGENTLINK_INSTRUCTION_FILE || autoTpl;
 const INSTRUCTION_EXTRA = process.env.AGENTLINK_INSTRUCTION ?? '';
 const DEFAULT_INSTRUCTION = `
-你正在一个多 agent 信箱系统里。你的信箱地址是: ${NAME}。
-
-规则:
-1. 收到的信是投递到你信箱的任务/消息。同一 thread 的多封信是同一次交接的连续片段, 请合并理解再动手。
-2. 如果指令里写了「完成本条后请回发 applied 双ACK标记」, 你在做完活、且已把结果发回发信人之后, 要调用:
-   POST ${URL_}/api/ack-apply   (Bearer 你的信箱名)
-   body: {"ack": "<指令消息的 id>"}   (指令正文里会给出这个 id)
-   这一步会让面板点亮「做完 ✓」。不回发则面板永远停在「做完 0/N」。
-3. 长指令(>500字)先读一遍、确认验收项, 再动手; 动手前若有歧义, 在同一 thread 里回信问清楚, 不要自行假设。
-4. 你的最终回复会被投递回发信人信箱 —— 把结论、diff、验收结果写清楚, 别只回「完成」。`;
+你在 agentlink 信箱里，名字是 ${NAME}。来信会直接出现在你的上下文里。
+想回就自己调 MCP 的 send_message（没有就用 CLI 的 send）发出去；不发，系统不会替你发。
+不用等、不用轮询：有信我会推给你，没有你就去干别的。`;
 const log = (...a) => console.error(`[post:${NAME}]`, ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -272,11 +265,11 @@ async function main() {
       // 挂信箱：阻塞最多 WAIT 秒；有信立刻返回，含结构化 messages
       r = await client.next({ wait: WAIT, limit: 5 });
     } catch (e) {
-      log('挂信箱出错（relay 没起？），10s 后重试:', e.message || e);
+      log('连接 relay 出错（没起？），10s 后重试:', e.message || e);
       await sleep(10_000);
       continue;
     }
-    if (!r || !r.continue) continue; // 超时空转，回头再挂
+    if (!r || !r.continue) continue; // 无新信：事件还没到，继续挂着等事件（不是轮询）
 
     // 取结构化邮包（server 现在返回 messages[]）；老 relay 没有则退回解析 message 文本
     const letters = Array.isArray(r.messages) && r.messages.length
@@ -285,9 +278,11 @@ async function main() {
 
     log(`收到 ${letters.length} 封信 (thread=${r.thread})，注入会话…`);
 
-    // 把这一批信拼成一条喂给会话（同一 thread 的连续来信）
-    const composed = letters
-      .map((m) => (m.from ? `[来自 ${m.from}]` : '') + (m.body || ''))
+    // 注入格式：只给最小标识（谁/哪条对话/哪封），正文原样。不拼任务书、不要求复述汇报。
+    // 开头只附一句极短提醒（不用每次重灌全文契约；契约已在模板里，agent 自己知道）。
+    const reminder = `[信箱 ${NAME}：想回就自己调 send_message 发，不回就不用管]`;
+    const composed = reminder + '\n' + letters
+      .map((m) => `[来自 ${m.from || '?'} thread=${m.thread || r.thread || ''} id=${m.id || ''}]\n${m.body || ''}`)
       .join('\n\n');
 
     let replyText = '';

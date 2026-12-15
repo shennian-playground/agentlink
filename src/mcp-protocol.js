@@ -53,7 +53,7 @@ const TOOLS = [
   },
   {
     name: 'read',
-    description: 'Read MY unread messages and DESTROY them in the same call (read-to-empty). One round-trip instead of preview-then-consume. Returns the messages that were waiting.',
+    description: 'Read MY unread messages now and consume them (read-to-empty). This is a now-check, not a wait: empty means nothing yet — go do other work, events push new mail to you.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -64,7 +64,7 @@ const TOOLS = [
   },
   {
     name: 'listen',
-    description: 'Wait up to `timeout_seconds` (default 60, hard cap 300) for ONE message to arrive, then return it and consume it. Returns empty on timeout. ONE-SHOT: call it at most once when you want to hang around briefly for a reply; do NOT call it in a loop — that keeps you from ever ending. If you want to be woken continuously, use the hook endpoint instead.',
+    description: 'Block briefly for ONE message (default 60s, cap 300s). Prefer not calling this: in daemon mode messages are pushed to you by event. Use read() to check now; use listen only when you deliberately want to hang a short while. Do not loop it.',
     inputSchema: {
       type: 'object',
       properties: {

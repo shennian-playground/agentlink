@@ -30,12 +30,12 @@ function usage() {
   node src/index.js unregister       release MY name; I am no longer reachable by it
   node src/index.js lookup <name>    check whether a name is registered (reachable)
   node src/index.js names            list registered names (the opt-in directory)
-  node src/index.js watch            long-poll and print unread messages as JSON lines
+  node src/index.js watch            设备侧 subscribe：事件到达即打印 JSON lines（调试/管道用，别拿来轮询等信）
   node src/index.js unread           print how many unread messages MY name has
-  node src/index.js next [--wait N]  block until a message lands (hook-wake demo; consumes it)
+  node src/index.js next [--wait N]  设备侧等一封（hook 唤醒演示；消耗该信）。agent 别用它轮询，daemon 用事件推
   node src/index.js send --to <name|name,name,...> --body "..." [--thread <id>]
                                      to many names = fan out into independent 1:1s
-  node src/index.js inbox [--wait N] [--since N]   print unread messages
+  node src/index.js inbox [--since N]   现在查未读（默认不等；--wait 仅调试，agent 不要用它守信）
   node src/index.js mcp <jsonrpc>    POST one JSON-RPC line to /mcp (debug)
   node src/index.js doctor           check all five driver SDKs (installed? API contract ok?)
   node src/index.js agentlink --agents alice:pi,bob:pi [--say "hello"] [--rounds N] [--http PORT]
@@ -48,7 +48,7 @@ server env:
   AGENTLINK_HOST         default 127.0.0.1 (use 0.0.0.0 for LAN)
   AGENTLINK_PORT         default 7777
   AGENTLINK_DATA         default ./data
-  AGENTLINK_MAX_WAIT     default 300 (seconds, listen/inbox cap)
+  AGENTLINK_MAX_WAIT     default 300 (seconds, listen 上限；事件推送不靠它)
   AGENTLINK_ADMIN_TOKEN  optional: pin the console/admin credential
 
 The directory (registered names) is mirrored to disk so names survive a restart.

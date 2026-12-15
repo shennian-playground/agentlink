@@ -67,7 +67,7 @@ export async function createAgentSession({ model, cwd, sessionManager, continueS
     messages: [],   // 新驱动用 extractLastAssistantText(session.messages) 取回复，所以维护这个数组
     async prompt(text) {
       calls.prompts.push(text);
-      const reply = `MOCK_REPLY(${String(text).slice(0, 80)})`;
+      const reply = `MOCK_REPLY(${String(text).slice(0, 500)})`;
       calls.replies.push(reply);
       session.messages.push({ role: 'user', content: text });
       session.messages.push({ role: 'assistant', content: reply });

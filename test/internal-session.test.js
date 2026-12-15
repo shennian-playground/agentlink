@@ -119,3 +119,20 @@ describe('禁止新建 Pi 会话（铁律回归）', () => {
     }
   });
 });
+
+describe('注入提示词收敛（事件驱动，不等不轮询）', () => {
+  test('daemon 注入只含一句提醒 + 最小标识，不含长篇契约/等待话术', async () => {
+    const { readFileSync } = await import('node:fs');
+    const daemon = readFileSync(new URL('../src/agentlink-daemon.js', import.meta.url), 'utf8');
+    const tpl = readFileSync(new URL('../templates/receiver-instruction.md', import.meta.url), 'utf8');
+    // 内置默认与模板文件都必须短：无长规则列表、无“最终回复会被投递”假话
+    assert.doesNotMatch(daemon, /最终回复会被投递/, '内置默认不许再写代发假话（I15 回潮）');
+    assert.doesNotMatch(tpl, /规则:\n1\./, '模板不许再用编号长规则');
+    assert.match(daemon, /想回就自己调 send_message/, '注入提醒必须只有一句');
+    assert.match(tpl, /想回就自己调/, '模板必须只有一句提醒');
+    assert.match(daemon, /thread=\$\{/, '注入必须带 thread 标识供 agent 分清新信');
+    // 不许再把 inbox --wait / 等信话术写进注入与 MCP 文案
+    const mcp = readFileSync(new URL('../src/mcp-protocol.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(mcp, /Do NOT call listen again in a loop/, 'listen 文案不许再用等信话术');
+  });
+});
