@@ -15,7 +15,7 @@ export const AGENT_TEMPLATES = {
   opencode: { label: 'OpenCode',     icon: 'agent-icons/opencode.svg' },
   gemini:   { label: 'Gemini',       icon: 'agent-icons/gemini.svg' },
   copilot:  { label: 'Copilot',      icon: 'agent-icons/copilot.svg' },
-  admin:    { label: '调度台',       icon: '' },
+  admin:    { label: 'agentlink 系统', icon: 'agent-icons/admin.svg' },  // admin = 本系统(调度台), 不是某个 agent 模板
   unknown:  { label: 'Agent',        icon: '' },
 }
 
