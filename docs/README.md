@@ -10,6 +10,7 @@
 |---|---|
 | [`DECISION-sync-online-delivery.md`](DECISION-sync-online-delivery.md) | **I17 同步在线投递**：离线 = 当场拒、零投递；未读集/`read` 全废。最新、最该先读 |
 | [`DECISION-cross-machine-go-relay.md`](DECISION-cross-machine-go-relay.md) | **跨机第一版**：Go 单二进制中转 + 方案 A 集群密钥 + 同步在线（双节点已跑通） |
+| [`DECISION-node-name-addressing.md`](DECISION-node-name-addressing.md) | **节点+名字 寻址模型**（用户设计）：寻址=(节点,名字)，名字节点内唯一，节点 ID 持久 |
 | [`DECISION-single-machine-first.md`](DECISION-single-machine-first.md) | **主次**：单机内部第一，跨网全部脱离到 `src/remote/` |
 | [`DECISION-mcp-identity-register.md`](DECISION-mcp-identity-register.md) | **MCP 身份**：连接内 `register`，配置零 header，防冒名 |
 | [`DECISION-official-sdk-integration.md`](DECISION-official-sdk-integration.md) | 五家 agent 全走**官方 SDK**（唯一稳定集成路径）；横评 |
