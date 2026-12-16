@@ -2,9 +2,12 @@
 //
 // ⚠️ 包名纠正：带 query() 的 SDK 是 @anthropic-ai/claude-agent-sdk，**不是** @anthropic-ai/claude-code。
 //   @anthropic-ai/claude-code 是 CLI 二进制包(bin/claude.exe, spawn 用)，无 query 导出。
-//   （本机装的是 claude-code 2.1.233，纯 CLI；agent-sdk 未装。）
-// query() 是异步生成器：每次调用产出一串 SDKMessage，最后一条 result 带最终文本。
-// session 复用：query 支持 options.resume = sessionId，所以"会话"就是缓存的 sessionId。
+// 常驻流模式(2026-12-16):create() 起一个 query()(prompt=自维护的异步输入流),
+// streamInput 把用户消息持续喂进去;drive() 只是 push 一条并等对应 result 回来。
+// 忙时第二条直接进 CLI 命令队列排成下一 turn——这是 Claude 会话自己的队列,
+// 不 spawn 新进程、不靠 relay 排队(与 Pi followUp / Codex turn/steer 同构)。
+// result 消息是「本 turn 的最终文本」(SDK 文档:exactly one result per turn),
+// 多条在飞时按发送顺序 FIFO 结算。streamInput 的 priority 默认语义=排队成下一 turn。
 import { extractLastAssistantText, normalizeModel } from './index.js';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -84,6 +87,8 @@ async function readSessionModel(sessionId) {
 export default {
   name: 'claude',
 
+  // create 只建会话描述符,不起 query:query 是常驻流,首轮 drive 时才拉起
+  // (与旧行为一致:从没 drive 过的 session 不持有任何子进程)。
   async create({ cwd, model, settingSources, claudeConfigDir, env } = {}) {
     return {
       cwd: cwd || process.cwd(),
@@ -93,10 +98,27 @@ export default {
       claudeConfigDir,
       extraEnv: env,
       __modelSource: model ? 'pin' : 'default',
+      _q: null,            // Query 对象(常驻)
+      _push: null,         // 输入流 push 函数
+      _streamDone: null,   // streamInput 的 Promise(结束时 resolve)
+      _waiters: [],        // FIFO:每条 drive 的 {resolve, reject}
+      _curText: '',        // 当前 turn 累积的 assistant 文本(兜底)
+      _dead: null,         // 流结束错误(供后续 drive 立即 reject)
     };
   },
 
-  async drive(session, text) {
+  // 确保常驻 query 流在跑;已死则抛。流的消费循环在后台跑:
+  // init -> 抓 sessionId;result -> 按 FIFO 结算最早的 waiter;
+  // 流结束/抛错 -> 把全部 waiter reject 并标记 _dead(下次 drive 走冷启动重连)。
+  async _ensureStream(session) {
+    // 并发首调防重:_ensureStream 里的 await import 会让两条 drive 都以为没流而各起一个。
+    if (session._starting) return session._starting;
+    if (session._q && !session._dead) return session._q;
+    session._starting = this._startStream(session);
+    try { return await session._starting; } finally { session._starting = null; }
+  },
+
+  async _startStream(session) {
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
     const options = {
       cwd: session.cwd,
@@ -111,24 +133,58 @@ export default {
           } }
         : {}),
     };
-    let resultText = '';
-    const messages = [];
-    for await (const msg of query({ prompt: text, options })) {
-      messages.push(msg);
-      // init 消息带 session_id,缓存供下轮 resume
-      if (msg && msg.type === 'system' && msg.subtype === 'init' && msg.session_id) {
-        session.sessionId = msg.session_id;
+    // 自维护输入流:drive() push 消息进来,streamInput 喂给 CLI;不关流=常驻多轮。
+    let pushMsg;
+    const inputQueue = [];
+    let inputResolve = null;
+    const inputStream = {
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            if (inputQueue.length) return { value: inputQueue.shift(), done: false };
+            return new Promise((resolve) => { inputResolve = resolve; });
+          },
+          async return() { return { done: true }; },
+        };
+      },
+    };
+    session._push = (msg) => {
+      if (inputResolve) { const r = inputResolve; inputResolve = null; r({ value: msg, done: false }); }
+      else inputQueue.push(msg);
+    };
+    const q = query({ prompt: inputStream, options });
+    session._q = q;
+    session._dead = null;
+    session._streamDone = (async () => {
+      try {
+        for await (const msg of q) {
+          consumeClaudeMessage(session, msg);
+        }
+      } catch (e) {
+        session._dead = e;
+        const ws = session._waiters.splice(0);
+        for (const w of ws) w.reject(e);
       }
-      // init 消息也可能带 model（实际在用的模型）
-      if (msg && msg.model) session.__liveModel = { provider: 'anthropic', id: msg.model };
-      // result 消息带最终文本
-      if (msg && msg.type === 'result' && typeof msg.result === 'string') {
-        resultText = msg.result;
-      }
-    }
-    if (resultText) return resultText;
-    // 兜底:从 assistant 消息抠
-    return extractLastAssistantText(messages);
+    })();
+    // prompt 已传入 inputStream:query() 内部直接消费它喂 CLI(无需再调 streamInput)。
+    return q;
+  },
+
+  // drive:把一条消息推进常驻输入流,等它那一 turn 的 result。
+  // 忙时(上一轮还没 result)第二条 drive 直接入 CLI 命令队列——不阻塞在
+  // 调用方串行上,两条的 drive Promise 按发送序 FIFO 结算。这就是「忙时直接发」。
+  async drive(session, text) {
+    await this._ensureStream(session);
+    if (session._dead) throw session._dead;
+    const reply = new Promise((resolve, reject) => {
+      session._waiters.push({ resolve, reject });
+    });
+    session._push({
+      type: 'user',
+      message: { role: 'user', content: String(text ?? '') },
+      parent_tool_use_id: null,
+    });
+    return reply;
   },
 
   async history(session, n = 20) {
@@ -149,7 +205,31 @@ export default {
   // 取内部会话 id(claude 框架的 sessionId, 首轮 init 后才有)。
   captureSessionId(session) { return session?.sessionId || null; },
 
-  async dispose() {
-    // query() 每轮独立,无持久句柄要释放(sessionId 已缓存在 session 对象)
+  async dispose(session) {
+    // 关常驻 query 子进程(terminate underlying process),sessionId 仍可供将来
+    // 用 resume 冷启动续上(describeModel/history 走磁盘 transcript 不受影响)。
+    try { session?._q?.close?.(); } catch { /* ignore */ }
+    session._q = null;
+    session._push = null;
   },
 };
+// 流消息消费:init 抓 sessionId/model;result 按 FIFO 结算一个 waiter;
+// assistant 消息仅作兜底累积(result 缺失文本时用)。
+function consumeClaudeMessage(session, msg) {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'system' && msg.subtype === 'init' && msg.session_id) {
+    session.sessionId = msg.session_id;
+  }
+  if (msg.model) session.__liveModel = { provider: 'anthropic', id: msg.model };
+  if (msg.type === 'assistant') {
+    const t = extractLastAssistantText([msg]);
+    if (t) session._curText = t;
+  }
+  if (msg.type === 'result') {
+    const w = session._waiters.shift();
+    if (!w) return;
+    const text = typeof msg.result === 'string' && msg.result ? msg.result : (session._curText || '');
+    session._curText = '';
+    w.resolve(text);
+  }
+}

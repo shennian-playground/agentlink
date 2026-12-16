@@ -18,11 +18,39 @@ import { PassThrough } from 'node:stream';
 const claudeCalls = [];
 mock.module('@anthropic-ai/claude-agent-sdk', {
   exports: {
-    async *query({ prompt, options }) {
+    query({ prompt, options }) {
       claudeCalls.push({ prompt, options });
-      yield { type: 'system', subtype: 'init', session_id: 'sess-42' };
-      yield { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'partial' }] } };
-      yield { type: 'result', result: 'CLAUDE_FINAL' };
+      const outbox = [];
+      let outResolve = null;
+      let closed = false;
+      const emit = (msg) => {
+        if (outResolve) { const r = outResolve; outResolve = null; r({ value: msg, done: false }); }
+        else outbox.push(msg);
+      };
+      // 内部消费输入流(prompt 异步迭代器):init 先行,每条用户消息回一条 result。
+      (async () => {
+        emit({ type: 'system', subtype: 'init', session_id: 'sess-42' });
+        let n = 0;
+        try {
+          for await (const m of prompt) {
+            n++;
+            const text = typeof m?.message?.content === 'string' ? m.message.content : JSON.stringify(m?.message?.content ?? '');
+            claudeCalls.push({ fed: text });
+            emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'partial' }] } });
+            emit({ type: 'result', result: n === 1 ? 'CLAUDE_FINAL' : `CLAUDE_FINAL_${n}` });
+          }
+        } catch { /* closed */ }
+      })();
+      return {
+        [Symbol.asyncIterator]() { return this; },
+        async next() {
+          if (outbox.length) return { value: outbox.shift(), done: false };
+          if (closed) return { done: true };
+          return new Promise((res) => { outResolve = res; });
+        },
+        async return() { closed = true; return { done: true }; },
+        close() { closed = true; if (outResolve) { const r = outResolve; outResolve = null; r({ done: true }); } },
+      };
     },
   },
 });
@@ -129,29 +157,40 @@ mock.module('@opencode/sdk', {
 
 const { getDriver } = await import('../src/drivers/index.js');
 
-describe('Claude 驱动（mock SDK）', () => {
-  test('query 参数形状 + init 抓 session_id + result 取文本', async () => {
+describe('Claude 驱动（常驻流队列）', () => {
+  test('query 参数形状 + init 抓 session_id + result 取文本；第二轮同流续发', async () => {
     claudeCalls.length = 0;
     const d = await getDriver('claude');
     const session = await d.create({ cwd: '/tmp/work', model: 'claude-x' });
 
     const reply = await d.drive(session, '你好');
     assert.equal(reply, 'CLAUDE_FINAL');
-    assert.equal(claudeCalls.length, 1);
-    assert.equal(claudeCalls[0].prompt, '你好');
-    assert.equal(claudeCalls[0].options.cwd, '/tmp/work');
-    assert.equal(claudeCalls[0].options.model, 'claude-x');
-    // init 消息里的 session_id 被缓存
     assert.equal(session.sessionId, 'sess-42');
+    const q = claudeCalls.find((c) => c.options);
+    assert.ok(q, '必须调 query()');
+    assert.equal(q.options.cwd, '/tmp/work');
+    assert.equal(q.options.model, 'claude-x');
+    assert.equal(q.options.resume, undefined, '首轮不带 resume');
+    assert.equal(typeof q.prompt?.[Symbol.asyncIterator], 'function', 'prompt 必须是异步输入流');
+    assert.ok(claudeCalls.some((c) => c.fed === '你好'), '用户消息经输入流喂入');
+
+    const reply2 = await d.drive(session, '第二轮');
+    assert.equal(reply2, 'CLAUDE_FINAL_2');
+    assert.equal(claudeCalls.filter((c) => c.options).length, 1, '第二轮同流续发,不另起 query');
+    await d.dispose(session);
   });
 
-  test('第二轮带 resume（上下文连续）', async () => {
+  test('忙时连发:两条在飞按序结算(FIFO),不另起进程', async () => {
     claudeCalls.length = 0;
     const d = await getDriver('claude');
-    const session = await d.create({ cwd: '/tmp' });
-    await d.drive(session, '第一轮');
-    await d.drive(session, '第二轮');
-    assert.equal(claudeCalls[1].options.resume, 'sess-42');
+    const session = await d.create({ cwd: '/tmp/work', model: 'claude-x' });
+    const p1 = d.drive(session, '第一轮');
+    const p2 = d.drive(session, '第二轮');
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1, 'CLAUDE_FINAL');
+    assert.equal(r2, 'CLAUDE_FINAL_2');
+    assert.equal(claudeCalls.filter((c) => c.options).length, 1, '忙时第二条进同一命令队列,不另起 query');
+    await d.dispose(session);
   });
 });
 
