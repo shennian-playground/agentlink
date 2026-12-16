@@ -274,8 +274,16 @@ npm test        # node --test --experimental-test-module-mocks test/*.test.js
 | `dsh-daemon.js` + `dsh-wake-client.js` | dsh 第二套 daemon(`/wake` 范式) |
 | 监工 watch 远程历史 / daemon `/history` 端口 | 跨进程读历史 |
 
-代码一行没删,以后做跨机器时**从这里恢复,当新立项**。跨网规模分析(10 节点局域网 / 全球系统)见
-[`docs/DECISION-single-machine-first.md`](docs/DECISION-single-machine-first.md)。
+代码一行没删,以后做跨机器时**从这里恢复,当新立项**。
+
+**跨机第一版(2026-12-17):Go 单二进制中转**(`go/relay/`)——不替代主链,是与主链并行的一条投递层:
+
+```bash
+AGENTLINK_CLUSTER_SECRET=xxx go run ./go/relay     # 或 go build 单二进制,拷到一台常开机器
+# 每台机器上的 node daemon 加同一个 AGENTLINK_CLUSTER_SECRET + AGENTLINK_URL 指向中转
+```
+
+node daemon 零改动(只加一个 env)就能连;双节点端到端已跑通(`test/go-relay.test.js`)。详见 [`docs/DECISION-cross-machine-go-relay.md`](docs/DECISION-cross-machine-go-relay.md)。
 
 ---
 

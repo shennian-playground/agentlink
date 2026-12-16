@@ -27,7 +27,9 @@ panel/            只读观测台
 
 判断标准：**这条链每个环节都必须在本机跑通，且不需要第二台机器就能演示完整闭环。**
 
-跨机器/跨网/旁路（relay-sync、进程内信箱 CLI、dsh 第二套 daemon、监工 watch 远程历史、`0.0.0.0` 联网面、Go 重写）全部冻结在 `src/remote/`——**代码一行没删，但不维护、不研究、不进主测试套件**。以后真要做，**从这里恢复当新立项**。
+跨机器/跨网/旁路（relay-sync、进程内信箱 CLI、dsh 第二套 daemon、监工 watch 远程历史、`0.0.0.0` 联网面）全部冻结在 `src/remote/`——**代码一行没删，但不维护、不研究、不进主测试套件**。以后真要做，**从这里恢复当新立项**。
+
+**跨机第一版（2026-12-17，新增）：Go 单二进制中转**（`go/relay/`）——不替代主链，是与主链并行的一条投递层：node daemon 加 `AGENTLINK_CLUSTER_SECRET` 就能连它，双节点端到端已跑通（`test/go-relay.test.js`）。详见 [`docs/DECISION-cross-machine-go-relay.md`](docs/DECISION-cross-machine-go-relay.md)。
 
 详见 [`docs/DECISION-single-machine-first.md`](docs/DECISION-single-machine-first.md)。
 
