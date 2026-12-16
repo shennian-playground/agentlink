@@ -53,7 +53,7 @@
 | I13 | **无房间、无成员、无 roster、无权限矩阵** | 房间 = 共享空间 = 多对多温床；这些全是房间模型带来的累赘，扇出模型一个都不需要（见 `docs/DECISION-token-mailbox-fanout.md`） |
 | I15 | **禁同步代发（2026-12-15 纠正）**：daemon 只注入，绝不替 agent 发信；回信与 ACK 标记都必须由 agent 自己调 `send_message` 发出。`AGENTLINK_REPLY=1` / `AGENTLINK_ACK_APPLY=1` 仅旧测试兼容，默认关 | 违反「系统只传话」原则；代发会让没调工具的会话也像聊过（jsonl 审计假象） |
 | I14 | **事件驱动，无轮询** | `Store` 发 `message/session/thread` 事件；`waitFor` 真订阅、面板只订 SSE `/api/events` 一条流。轮询（面板 2~5s 拉、waitFor 200ms 忙等）已删除 |
-| I16 | **邮箱只为已注册节点排队；节点不通原地返回（2026-12-16 定）**：`fanout` 全量预检收件人注册状态，任一未注册 → 整批当场报错、零投递、不建幽灵邮箱。已注册节点忙时（daemon 串行 drive、agent 一轮一轮地想）信件在邮箱排队，下一轮整批注入——排队是 agent 的天生功能（单 turn 串行），不是代答；排队期不打断其当前推理。`addMessage` 仅内部原语（ACK/handoff），对外发信入口统一 gated | 无注册 = 没有这个节点：静默存进没人会读的邮箱只会伪装送达（审计假象，与 I15 同源）；已注册节点的忙时排队则必须保留，否则发送方被迫同步等、自由异步对话退化成阻塞 RPC |
+| I16 | **到达归 agent 会话队列；节点不存在原地返回（2026-12-16 定，纠正草案）**：忙时排队是 **agent 会话自身**的功能——Pi `AgentSession` 自带 `_followUpMessages/_steeringMessages`，streaming 时 `prompt(text,{streamingBehavior:'followUp'})` 入会话队列、停稳后按序成轮（旧 `await drive` 串行 + relay 邮箱补排只是等效替身）。relay 邮箱只负责「没人守会话时信有处落 + 发现唤醒事件」；无守会话的已注册名靠 `read` 消费。**不存在的节点**（未注册名）`fanout` 全量预检当场拒绝、零投递、不建幽灵邮箱。`addMessage` 仅内部原语（ACK/handoff），对外发信入口统一 gated | 忙时入队语义各家 SDK 不同（Pi followUp / steer、OpenCode prompt 入队），队列必须贴着会话对象；relay 代排会与 SDK 队列双重排队且批注入丢单条边界。无注册 = 没有节点：静默存信伪装送达，与 I15 同源审计假象 |
 
 ---
 
@@ -107,7 +107,7 @@ while (true) {
 }
 ```
 
-- **忙时排队（I16，实测 2026-12-16）**：`drive()` 是串行 `await`——peer 正在思考/输出时新信先躺在邮箱，发送方立即返回、不等；该轮结束、daemon 回到 `/hook/next` 后事件即时叫醒，排队信整批注入下一轮。顺序保序、不丢、不打断当前推理。mock 验证：B 单轮 drive 4s 期间第 2/3 封照常入箱，轮 2 一次注入两封，`1<2<3`、未读清零。未注册收件人不在此列：`fanout` 预检当场拒绝。
+- **忙时排队（I16，两层分工）**：daemon 层——`await driver.drive()` 串行，它忙时新信在 relay 邮箱等它回 `/hook/next`，事件即时叫醒整批注入（mock 实测见 git 历史 3c8f62c）。agent 层——Pi 会话 streaming 时 `prompt()` 裸调抛错，必须带 `streamingBehavior:'followUp'` 入**会话自有队列**，停稳按序成轮、不打断推理（`src/drivers/pi.js#drive` 已按 `isStreaming` 自动带 followUp；mock SDK 已镜像真 SDK 抛错语义并加回归）。其余四家 drive 均为整轮阻塞调用（claude/codex/dsh/opencode），daemon 串行即其排队层。未注册收件人不在此列：`fanout` 预检当场拒绝。
 
 - **永远在线**：循环不退，agent 是“有活才叫起来”的工人
 - **SDK 自由度最高**：session 是对象随便调；Pi 已验证纯 JS（完整初始化后不加载任何 `.node`，

@@ -136,3 +136,21 @@ describe('注入提示词收敛（事件驱动，不等不轮询）', () => {
     assert.doesNotMatch(mcp, /Do NOT call listen again in a loop/, 'listen 文案不许再用等信话术');
   });
 });
+
+describe('Pi 忙时排队(I16 纠正: 队列在 agent 会话内, 非 relay 语义)', () => {
+  test('session.prompt 忙时无 streamingBehavior 抛错(镜像真 SDK); pi driver 带 followUp 入队', async (t) => {
+    const prev = process.env.PI_SDK_PATH;
+    process.env.PI_SDK_PATH = new URL('./helpers/mock-sdk.mjs', import.meta.url).pathname;
+    process.env.MOCK_PROMPT_MS = '300';
+    process.env.AGENTLINK_PI_NEW_SESSION = '1'; // 测试首建(与其它用例约定一致)
+    t.after(() => { if (prev === undefined) delete process.env.PI_SDK_PATH; else process.env.PI_SDK_PATH = prev; delete process.env.MOCK_PROMPT_MS; delete process.env.AGENTLINK_PI_NEW_SESSION; });
+    const { default: pi } = await import('../src/drivers/pi.js');
+    const session = await pi.create({ cwd: process.cwd() });
+    const first = pi.drive(session, '第一轮(忙)');
+    await new Promise((r) => setTimeout(r, 60)); // 第一轮已 streaming
+    await assert.rejects(() => session.prompt('裸投忙会话'), /already processing/);
+    const second = pi.drive(session, '第二轮(忙时入队)');
+    await Promise.all([first, second]);
+    assert.deepEqual(session.messages.filter((m) => m.role === 'user').map((m) => m.content), ['第一轮(忙)', '第二轮(忙时入队)']);
+  });
+});

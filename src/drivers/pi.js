@@ -154,7 +154,12 @@ export default {
   },
 
   async drive(session, text) {
-    await session.prompt(text);
+    // 忙时排队(agent 天生功能, 非邮箱功劳): session 正在 streaming 时直接
+    // session.prompt(text) 会抛错(Agent is already processing...), 必须带
+    // streamingBehavior:'followUp' 入队——当前轮全部工具调用跑完、agent 停稳
+    // 后按序投递为下一轮, 不打断推理。闲时 prompt 照常起新轮。
+    const opts = session?.isStreaming ? { streamingBehavior: 'followUp' } : undefined;
+    await session.prompt(text, opts);
     return extractLastAssistantText(session.messages);
   },
 

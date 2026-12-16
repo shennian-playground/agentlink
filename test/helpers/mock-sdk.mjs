@@ -65,18 +65,48 @@ export async function createAgentSession({ model, cwd, sessionManager, continueS
     sessionId: sessionManager?.getSessionId?.() || 'mock-session',
     sessionFile: sessionManager?.getSessionFile?.(),
     messages: [],   // 新驱动用 extractLastAssistantText(session.messages) 取回复，所以维护这个数组
-    async prompt(text) {
+    _isStreaming: false,
+    _queue: [],
+    _pumping: false,
+    get isStreaming() { return this._isStreaming; },
+    async prompt(text, options) {
+      // 镜像真 SDK agent-session.js prompt()/_queuePrompt 语义:
+      // - streaming 且无 streamingBehavior -> 抛错(Agent is already processing...)
+      // - streamingBehavior:'followUp' -> 入会话自有队列(_followUpMessages), 当前轮跑完后按序成轮
+      // - 闲时 -> 立即起一轮; prompt() 的 Promise 在「本条被消费成一轮」时才 resolve
       calls.prompts.push(text);
-      const reply = `MOCK_REPLY(${String(text).slice(0, 500)})`;
-      calls.replies.push(reply);
-      session.messages.push({ role: 'user', content: text });
-      session.messages.push({ role: 'assistant', content: reply });
-      const logPath = process.env.MOCK_SESSION_LOG;
-      if (logPath) {
-        const { appendFileSync } = await import('node:fs');
-        appendFileSync(logPath, JSON.stringify({ prompt: text, reply }) + '\n');
+      if (session._isStreaming && !options?.streamingBehavior) {
+        throw new Error("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
       }
-      return reply;
+      return new Promise((resolve) => {
+        session._queue.push({ text, resolve });
+        session._pump();
+      });
+    },
+    _pump() {
+      if (session._pumping) return;
+      session._pumping = true;
+      (async () => {
+        while (session._queue.length) {
+          const job = session._queue.shift();
+          session._isStreaming = true;
+          try {
+            const holdMs = Number(process.env.MOCK_PROMPT_MS || 0);
+            if (holdMs > 0) await new Promise((r) => setTimeout(r, holdMs));
+            const reply = `MOCK_REPLY(${String(job.text).slice(0, 500)})`;
+            calls.replies.push(reply);
+            session.messages.push({ role: 'user', content: job.text });
+            session.messages.push({ role: 'assistant', content: reply });
+            const logPath = process.env.MOCK_SESSION_LOG;
+            if (logPath) {
+              const { appendFileSync } = await import('node:fs');
+              appendFileSync(logPath, JSON.stringify({ prompt: job.text, reply }) + '\n');
+            }
+            job.resolve(reply);
+          } finally { session._isStreaming = false; }
+        }
+        session._pumping = false;
+      })();
     },
     getLastAssistantText() {
       return calls.replies[calls.replies.length - 1] ?? '';
