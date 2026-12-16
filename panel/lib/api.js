@@ -1,5 +1,5 @@
-// lib/api.js — 统一数据源抽象:真实后端(默认)或单机端点。
-// 默认模式 live+同源:面板与 relay 同端口伺服,token 由 relay 在 index.html 注入
+// lib/api.js — 统一数据源抽象:主链 = 单机 relay(同源)。
+// 同源:面板与 relay 同端口伺服,token 由 relay 在 index.html 注入
 // (window.__PANEL_TOKEN__,仅绑本机时),或用户在设置里手填存 localStorage。
 // 面板不自造假数据 —— 演示数据(mock)已删,只有真实后端一个真相源。
 
@@ -9,10 +9,9 @@ const resolveToken = (token) => (typeof window !== 'undefined' && window.__PANEL
 export function createApiClient({ mode = 'live', baseUrl = '', token = '' } = {}) {
   token = resolveToken(token)
 
-  // live 模式:必须填完整 URL
+  // 主链 = 单机 relay(同源即 base 为空,fetch 走相对路径)。写操作要 token。
   const base = (baseUrl || '').replace(/\/+$/, '')
-  // local 不填 baseUrl 时 base 为空字符串,fetch 走相对路径(同源)
-  const headers = () => (token && mode !== 'local')
+  const headers = () => (token)
     ? { 'content-type': 'application/json', authorization: `Bearer ${token}` }
     : { 'content-type': 'application/json' }
   // 错误带 status:401(缺/坏 token)与 500(服务端)可区分,面板给不同提示

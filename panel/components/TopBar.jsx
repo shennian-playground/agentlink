@@ -1,7 +1,7 @@
 // TopBar.jsx — 顶栏：品牌 + 连接状态 + 会话计数 + 低频入口（搜索/模板/设置）
 import { C } from '../lib/theme'
 
-export default function TopBar({ connected, paused, health, onTogglePause, onOpenSettings, onOpenPalette, onOpenHandoff, canHandoff, onOpenInstruction, nodes = 0, convos = 0, lastUpdated = null }) {
+export default function TopBar({ connected, health, onOpenSettings, onOpenPalette, onOpenHandoff, canHandoff, onOpenInstruction, nodes = 0, convos = 0, lastUpdated = null }) {
  const online = connected
  return (
  <header className="relative z-30 flex items-center gap-2.5 px-3 sm:px-4 h-12 bg-white border-b shrink-0"

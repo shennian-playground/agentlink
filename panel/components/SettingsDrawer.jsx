@@ -1,4 +1,4 @@
-// SettingsDrawer.jsx — 数据源设置:中央 relay(默认,真对接) / 单机端点 + 高级视图开关。
+// SettingsDrawer.jsx — 数据源设置:主链 = 单机 relay(同源)。
 import { useState } from 'react'
 
 // 显示开关清单:标签 + 一句话说明。默认全关(极简),用户自己决定开哪个。
@@ -24,10 +24,8 @@ export default function SettingsDrawer({ open, settings, onSave, onClose }) {
  }
 
  const modes = [
- ['live', '真实后端(默认)', '对接 relay 的 /api/* 真接口;同源打开时 token 由面板自动注入,跨设备需填 token',
+ ['live', 'relay(默认)', '对接 relay 的 /api/* 真接口;同源打开时 token 由面板自动注入,写操作(交接/改名/模板)才需要凭证',
  <svg key="v" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24"><path strokeLinecap="round" d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244" /></svg>],
- ['local', '单机端点', '对接 agentlink --http 的只读端点(本机多 agent 信箱)',
- <svg key="l" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24"><path strokeLinecap="round" d="M5.25 14.25h13.5m-13.5 0a3 3 0 1 0 0 6h13.5a3 3 0 1 0 0-6m-13.5 0V5.625c0-.621.168-1.24.488-1.765A8.452 8.452 0 0 1 13 1.92c.19.25.38.504.56.763A3 3 0 0 0 18.75 5.625v8.625" /></svg>],
  ]
 
  return (
@@ -68,18 +66,7 @@ export default function SettingsDrawer({ open, settings, onSave, onClose }) {
  ))}
  </div>
 
- {draft.mode === 'local' && (
- <div className="flex flex-col gap-3.5 mb-6">
- <label className="block">
- <span className="text-[12px] text-[#8a8f99] font-medium">端点地址</span>
- <input value={draft.baseUrl} onChange={set('baseUrl')} placeholder="(留空 = 同源嵌入,默认)"
- className="mt-1.5 w-full bg-[#f5f6f7] border border-[#e3e5e8] rounded-[4px] px-3 py-2.5 text-[13px] text-[#1f2329]
- focus:outline-none focus:border-[#12b7f5] focus:ring-2 focus:ring-[#12b7f5]/20 transition-all placeholder:text-[#b6bbc2]" />
- </label>
- </div>
- )}
-
- {draft.mode === 'live' && (
+{draft.mode === 'live' && (
  <div className="flex flex-col gap-3.5 mb-6">
  <label className="block">
  <span className="text-[12px] text-[#8a8f99] font-medium">relay 地址</span>

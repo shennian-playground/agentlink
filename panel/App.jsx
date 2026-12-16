@@ -1,6 +1,6 @@
 // App.jsx — agentlink 控制台(React)
 // 定位:事件驱动观测台。面板只订 /api/events(SSE)一条流 + 首屏/重连快照，不轮询。
-// 数据源:live(默认,中央 relay,同源)/ local(单机 agentlink --http)。
+// 数据源:主链 = 单机 relay(同源)。面板由 relay 伺服,同源即 baseUrl 为空。
 // 演示数据(mock)已删 —— 面板不自造假数据,只有真实后端一个真相源。
 
 import { useMemo, useState, useCallback, useRef, useEffect } from 'react'
@@ -17,7 +17,7 @@ import SettingsDrawer from './components/SettingsDrawer'
 import CommandPalette from './components/CommandPalette'
 
 // 默认真对接:live 同源(同端口 relay 伺服面板+API),token 优先页面注入
-// (relay 绑本机时 index.html 里的 window.__PANEL_TOKEN__),其次 localStorage 手填值。
+// relay 绑本机时 index.html 注入 window.__PANEL_TOKEN__;否则 localStorage 手填。
 const loadSettings = () => ({
  mode: localStorage.getItem('panel.mode') || 'live',
  baseUrl: localStorage.getItem('panel.baseUrl') || '',
@@ -45,7 +45,6 @@ export default function App() {
  const [handoffOpen, setHandoffOpen] = useState(false)
  const [handoffTarget, setHandoffTarget] = useState('')
  const [instrOpen, setInstrOpen] = useState(false)
- const [paused, setPaused] = useState(false) // 事件驱动下仅作 UI 暂停标记（不再停轮询，因为没有轮询）
  // 详情页路由(参数式,不引 router):?msg=<id> 显示单条详情;pushState 跳转 + popstate 监听
  const [detailId, setDetailId] = useState(() => new URLSearchParams(window.location.search).get('msg'))
  const [jumpThread, setJumpThread] = useState(null)
@@ -63,7 +62,6 @@ export default function App() {
 
  // api 实例按数据源缓存
  const apiRef = useRef(null)
- const togglePauseRef = useRef(null)
  const apiKey = `${settings.mode}|${settings.baseUrl}|${settings.token}`
  const lastKey = useRef(null)
  if (!apiRef.current || lastKey.current !== apiKey) {
@@ -95,7 +93,7 @@ export default function App() {
  useEffect(() => { loadSnapshot() }, [loadSnapshot])
  useEffect(() => {
    // SSE：一条流。收到任何事件 → 标脏拉快照（合并爆发流量，每次事件只触发一次在飞请求）。
-   const base = settings.mode === 'local' ? '' : (settings.baseUrl || '').replace(/\/+$/, '')
+   const base = (settings.baseUrl || '').replace(/\/+$/, '')
    const es = new EventSource(`${base}/api/events`)
    let inFlight = false; let queued = false
    const onEvent = () => {
@@ -190,11 +188,6 @@ export default function App() {
  setSettingsOpen(false)
  }, [])
 
- const togglePause = useCallback(async () => {
- setPaused((p) => !p) // 仅 UI 标记；事件流不中断（暂停=不自动拉快照？否：仍拉，保持与服务一致）
- }, [])
- togglePauseRef.current = togglePause
-
  // 给对话命名: 改 thread 标题并刷新对话列表
  const renameThread = useCallback(async (thread, currentTitle) => {
  const next = window.prompt('给这条对话起个名字(留空=清除命名):', currentTitle || '')
@@ -213,7 +206,7 @@ export default function App() {
  if (!settings.showAdvanced && (tab === 'feed' || tab === 'flow')) setTab('threads')
  }, [settings.showAdvanced, tab])
 
- // ⌘K / Ctrl+K 打开命令面板;Esc 关闭;1/2 切 tab;p 暂停
+ // ⌘K / Ctrl+K 打开命令面板;Esc 关闭;1/2/4 切 tab
  useEffect(() => {
  const onKey = (e) => {
  const tag = (e.target?.tagName || '').toLowerCase()
@@ -229,7 +222,6 @@ export default function App() {
  else if (e.key === '2') setTab('threads')
  else if (e.key === '3') setTab('feed')
  else if (e.key === '4') setTab('flow')
- else if (e.key === 'p' || e.key === 'P') togglePauseRef.current?.()
  }
  window.addEventListener('keydown', onKey)
  return () => window.removeEventListener('keydown', onKey)
@@ -243,9 +235,7 @@ export default function App() {
  <TopBar
  connected={connected}
  mode={settings.mode}
- paused={paused}
  health={health.data}
- onTogglePause={togglePause}
  onOpenSettings={() => setSettingsOpen(true)}
  onOpenPalette={() => setPaletteOpen(true)}
  onOpenHandoff={() => { setHandoffTarget(''); setHandoffOpen(true) }}
@@ -311,7 +301,6 @@ export default function App() {
  names={allNames} filter={filter}
  onPickAgent={pickName}
  onSwitchTab={setTab}
- onTogglePause={togglePause}
  onOpenSettings={() => setSettingsOpen(true)}
  tab={tab} />
  </div>
