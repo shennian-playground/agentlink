@@ -19,6 +19,8 @@ import { SupervisorChannel } from '../src/supervisor-channel.js';
 
 const ROOT = resolve(join(fileURLToPath(import.meta.url), '..', '..'));
 const MOCK_SDK = join(ROOT, 'test', 'helpers', 'mock-sdk.mjs');
+// 🧊 冻结区: 引用 src/agentlink-daemon.js 已删(2026-12-17 单进程化)。
+// 此冻结用例不再运行(不进主套件 glob), 保留仅作历史参照。
 const DAEMON = join(ROOT, 'src', 'agentlink-daemon.js');
 
 let server, port, base, store, dir, logFile;

@@ -36,6 +36,8 @@
 - `index.js serve`: 设 `AGENTLINK_AGENTS`(JSON)时走单进程; 未设 = 纯 relay(兼容旧用法)
 - agent 配置: `AGENTLINK_AGENTS='[{"name":"pi-a","driver":"pi"},...]'` 或 `AGENTLINK_AGENT_<i>_NAME/DRIVER/CWD/MODEL`
 - daemon 文件保留(独立进程模式仍可用, 测试兼容), serve 主推单进程
+- **daemon 独立进程模式已彻底删除**(2026-12-17): src/agentlink-daemon.js 已删,
+  其收信注入/代发回信/监工/touch 能力全部并入 runAgentSession。单进程是唯一形态。
 
 ## 跨机时
 
@@ -46,6 +48,10 @@
 - Go 中转纯投递, 不存历史(见 DECISION-cross-machine-go-relay)
 - 历史各本机进程记(用户: "go肯定纯投递啊 历史是本机 跑那个记")
 - 收信任务角色固定(挂信收信注入), 不因单机/跨机变
+- **单进程桥接**(src/agentlink.js attachRemoteBridge): 本机 store <-> Go 中转。
+  出: 本地发信给非本地名字 -> 经中转 send(nodeId/name); 入: 挂中转 hook ->
+  收到远程信 -> store.addMessage(注入本地收信任务)。历史本机记, 中转纯投递。
+  server /api/send 与 MCP send 已支持 await fanout(桥接异步投递)。
 
 ## 验证
 

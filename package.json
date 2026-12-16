@@ -13,7 +13,6 @@
   "scripts": {
     "serve": "node src/index.js serve",
     "mcp": "node src/index.js mcp",
-    "daemon": "node src/agentlink-daemon.js",
     "test": "node --test --experimental-test-module-mocks test/*.test.js",
     "test:watch": "node --test --watch --experimental-test-module-mocks test/*.test.js",
     "doctor": "node src/index.js doctor",

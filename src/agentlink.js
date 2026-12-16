@@ -20,6 +20,9 @@ import { Store } from './store.js';
 import { startServer } from './server.js';
 import { getDriver } from './drivers/index.js';
 import { loadAndProbe } from './driver-contracts.js';
+import { Supervisor } from './supervisor.js';
+import { SupervisorChannel } from './supervisor-channel.js';
+import { Client } from './client.js';
 
 // ---------- 收信任务(进程内, 直接订阅 store 事件, 不走 HTTP) ----------
 //
@@ -27,8 +30,44 @@ import { loadAndProbe } from './driver-contracts.js';
 //   1. store.register(name)         — 名字就是地址(进程内目录)
 //   2. driver.create({cwd,model})   — 建 agent 框架会话(SDK)
 //   3. 订阅 store 'message' 事件, 过滤 to===name — 收到就 drive 注入
-//   4. 循环不退。不发信、不回信: agent 自己调 store.fanout(或 MCP send_message)
-export async function runAgentSession({ store, name, driverName = 'pi', cwd, model, log = console.error }) {
+//   4. 循环不退。默认不回信(agent 自己调 send_message); 显式 REPLY_MODE 才代发。
+//
+// 完整能力继承自 daemon 主循环: 收信注入 + touch(内部会话感知) + 代发回信
+// (REPLY_MODE=never|once|always) + 指令模板。daemon 独立进程模式由此取代。
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+// 预设提示词模板(与 daemon 相同的优先级: 显式 > data/ 面板版 > 仓内默认)
+function loadInstruction(name, env = process.env) {
+  const dataDir = env.AGENTLINK_DATA_DIR || join(process.cwd(), 'data');
+  const dataTpl = join(dataDir, 'instruction-template.json');
+  const repoTpl = join(new URL('..', import.meta.url).pathname, 'templates', 'receiver-instruction.md');
+  const autoTpl = existsSync(dataTpl) ? dataTpl : (existsSync(repoTpl) ? repoTpl : '');
+  const file = env.AGENTLINK_INSTRUCTION_FILE || autoTpl;
+  const extra = env.AGENTLINK_INSTRUCTION ?? '';
+  let instruction = `你在 agentlink 信箱里，名字是 ${name}。来信会直接出现在你的上下文里。
+想回就自己调 MCP 的 send_message（没有就用 CLI 的 send）发出去；不发，系统不会替你发。
+不用等、不用轮询：有信我会推给你，没有你就去干别的。`;
+  if (file) {
+    try { instruction = readFileSync(file, 'utf8'); } catch { /* 用内置 */ }
+  }
+  if (extra) instruction += '\n\n' + extra;
+  return instruction;
+}
+
+// 取驱动内部会话 id(与 daemon 相同)
+function internalSessionId(driver, session) {
+  try {
+    if (typeof driver?.captureSessionId === 'function') {
+      const v = driver.captureSessionId(session);
+      if (v) return String(v);
+    }
+  } catch { /* 兜底走字段猜 */ }
+  const cand = session?.sessionId || session?.sessionID || session?.threadId || session?.id || session?.__sessionId;
+  return cand ? String(cand) : null;
+}
+
+export async function runAgentSession({ store, name, driverName = 'pi', cwd, model, log = console.error, env = process.env }) {
   if (!name) throw new Error('[agent] 需要 name');
   const logName = (...a) => log(`[agent:${name}]`, ...a);
   const driver = await getDriver(driverName);
@@ -41,17 +80,101 @@ export async function runAgentSession({ store, name, driverName = 'pi', cwd, mod
   const session = await driver.create({ cwd: cwd || process.cwd(), model });
   logName(`会话就绪, 订阅 store 消息(进程内, 零 HTTP 轮询)`);
 
+  // 感知同步(与 daemon syncConnectionSession 同): 建会话后刷内部会话 id
+  const touch = () => {
+    const sid = internalSessionId(driver, session);
+    store.touch(name, { agent: driver.name, sessionId: sid || undefined, cwd: cwd || process.cwd(), status: 'active' });
+  };
+  touch();
+
+  // ---- 监工(可选): 定期旁路读本会话历史, 同渠道判读, 零留痕(self 模式) ----
+  // 配置了同渠道变量才启用。不 drive 被监工会话, 只回传判读结果或注入监管者会话。
+  let stopSupervisor = null;
+  const supBase = env.SUPERVISOR_BASE_URL || env.OPENAI_BASE_URL || env.AGENTLINK_BASE_URL;
+  const supModel = env.SUPERVISOR_MODEL || env.OPENAI_MODEL || env.AGENTLINK_MODEL;
+  if (supBase && supModel) {
+    try {
+      const channel = new SupervisorChannel({
+        baseUrl: supBase,
+        apiKey: env.SUPERVISOR_API_KEY || env.OPENAI_API_KEY || env.AGENTLINK_API_KEY,
+        model: supModel,
+      });
+      const supOpts = {
+        driver, session, channel,
+        historySize: Number(env.SUPERVISOR_HISTORY_SIZE ?? 20),
+        strictModel: env.SUPERVISOR_STRICT_MODEL === '1',
+      };
+      if (env.SUPERVISOR_QUESTION) supOpts.question = env.SUPERVISOR_QUESTION;
+      const sup = new Supervisor(supOpts);
+      const supTo = (env.AGENTLINK_SUPERVISOR_TO || '').trim();
+      const supEvery = Math.max(30, Number(env.SUPERVISOR_INTERVAL ?? 300)) * 1000;
+      const supFeed = (env.AGENTLINK_SUPERVISOR_FEED || '').trim();
+      const supTargetName = (env.AGENTLINK_SUPERVISOR_TARGET_NAME || '').trim();
+      stopSupervisor = sup.start(supEvery, async (result, err) => {
+        if (err) { logName('监工出错:', err.message || err); return; }
+        if (result.modelWarning) logName('⚠️', result.modelWarning);
+        logName(`监工判读: ${String(result.text).slice(0, 200)}`);
+        if (supTo) {
+          try {
+            store.fanout({ from: name, to: [supTo], body: `[监工] ${result.text}` });
+          } catch (e) { logName('监工结果回传失败:', e.message || e); }
+        }
+        if (supFeed) {
+          try {
+            const prompt = supFeed.replace('{verdict}', result.text).replace('{target}', supTargetName || '(未知)');
+            await driver.drive(session, prompt);
+            logName('监工结论已注入监管者会话');
+          } catch (e) { logName('监工结论注入失败:', e.message || e); }
+        }
+      });
+      logName(`监工已启用(self 模式, 每 ${supEvery / 1000}s, 同渠道 ${supModel})`);
+    } catch (e) {
+      logName('监工启动失败:', e.message || e);
+    }
+  }
+
+  // 代发回信模式(默认 never = 不代发, agent 自己回)
+  const reply = (env.AGENTLINK_REPLY ?? '0') === '1';
+  const replyMode = (env.AGENTLINK_REPLY_MODE || (reply ? 'once' : 'never')).toLowerCase();
+  const repliedThreads = new Set();
+
+  // 指令模板(预设提示词, 与 daemon 同)
+  const instruction = loadInstruction(name, env);
+  if (env.AGENTLINK_INSTRUCTION_FILE || env.AGENTLINK_INSTRUCTION || env.AGENTLINK_DATA_DIR) {
+    logName(`指令模板: ${env.AGENTLINK_INSTRUCTION_FILE ? '文件' : '默认'}`);
+  }
+
   // 订阅发给本名字的消息
   const onMessage = async ({ message }) => {
     if (!message || message.to !== name) return;
     const reminder = `[信箱 ${name}: 想回就自己调 send_message 发, 不回就不用管]`;
     const composed = reminder + '\n' +
       `[来自 ${message.from || '?'} thread=${message.thread || ''} id=${message.id || ''}]\n${message.body || ''}`;
+    let replyText = '';
     try {
-      await driver.drive(session, composed);
+      replyText = (await driver.drive(session, composed)) || '';
       logName(`已注入来信 (from=${message.from})`);
+      touch();
     } catch (e) {
       logName(`注入会话出错:`, e.message || e);
+      replyText = `(处理出错: ${e.message || e})`;
+    }
+    // 代发回信(旧同步模型): 默认 never 永不触发。回信只能由 agent 自己调 send_message。
+    const threadKey = String(message.thread || '');
+    const shouldReply = replyText.trim() && (() => {
+      if (replyMode === 'never') return false;
+      if (replyMode === 'always') return true;
+      if (threadKey && repliedThreads.has(threadKey)) return false;
+      if (threadKey) repliedThreads.add(threadKey);
+      return true;
+    })();
+    if (shouldReply && message.from) {
+      try {
+        store.fanout({ from: name, to: [message.from], body: replyText, thread: message.thread });
+        logName(`已代发回信给 ${message.from} (REPLY_MODE=${replyMode})`);
+      } catch (e) {
+        logName(`代发回信失败:`, e.message || e);
+      }
     }
   };
   store.on('message', onMessage);
@@ -62,10 +185,80 @@ export async function runAgentSession({ store, name, driverName = 'pi', cwd, mod
     driver,
     session,
     store,
+    instruction,
     async dispose() {
+      if (stopSupervisor) { try { stopSupervisor(); } catch { /* 忽略 */ } }
       store.off('message', onMessage);
       try { await driver.dispose?.(session); } catch { /* 忽略 */ }
     },
+  };
+}
+
+// ---------- 跨机桥(store <-> Go 中转) ----------
+//
+// 单进程连 Go 中转(纯投递)。两个方向:
+//   出: 本地 agent 发信给「非本地」名字 -> 经 Go 中转 send(nodeId/name)
+//   入: 挂 Go 中转 hook/next -> 收到远程消息 -> store.addMessage(注入本地收信任务)
+// 本地名字注册到 Go 中转(register node/name, 集群密钥)。
+// 历史: 各本机 store 记(Go 中转纯投递不存)。
+export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', clusterSecret, log = console.error }) {
+  let stopping = false;
+  const clients = new Map(); // name -> Client(nodeId/name), 每本地名一个 hook 循环
+
+  // 出: 包装 store.fanout, 目标非本地则经中转
+  const origFanout = store.fanout.bind(store);
+  store.fanout = ({ from, to, body, thread }) => {
+    const targets = Array.isArray(to) ? to : [to];
+    const localTargets = targets.filter((t) => store.registered.has(String(t)));
+    const remoteTargets = targets.filter((t) => !store.registered.has(String(t)));
+    if (remoteTargets.length === 0) return origFanout({ from, to: localTargets, body, thread });
+    // 远程: 目标已含 '/' (nodeId/name) 直接用, 否则拼本机 nodeId
+    const th = thread;
+    const promises = remoteTargets.map(async (t) => {
+      const target = String(t).includes('/') ? String(t) : `${nodeId}/${t}`;
+      const sender = clients.get(String(t)) || clients.values().next().value;
+      return sender.send({ to: target, body, thread: th });
+    });
+    return Promise.all(promises).then((rs) => {
+      const all = [...rs];
+      if (localTargets.length) all.push(...origFanout({ from, to: localTargets, body, thread: th }));
+      return all;
+    });
+  };
+
+  // 入: 每本地名一个中转 hook 循环, 收远程信 -> 本地 store
+  const loop = async (c, name) => {
+    while (!stopping) {
+      try {
+        const r = await c.next({ wait: 60, limit: 20 });
+        if (!r || !r.continue || !r.messages) continue;
+        for (const m of r.messages) {
+          const localTo = String(m.to || '').includes('/') ? String(m.to).split('/').slice(1).join('/') : String(m.to);
+          if (store.registered.has(localTo)) {
+            store.addMessage({ from: m.from, to: localTo, body: m.body, thread: m.thread, id: m.id });
+          }
+        }
+      } catch (e) {
+        log('[bridge] 中转收信出错, 10s 后重试:', e.message || e);
+        await new Promise((r) => setTimeout(r, 10_000));
+      }
+    }
+  };
+
+  return {
+    clients,
+    async registerLocal(name) {
+      const c = new Client({ url: remoteUrl, clusterSecret, node: nodeId, name });
+      clients.set(name, c);
+      try {
+        await c.register(name);
+        log(`[bridge] ${nodeId}/${name} 已注册到中转`);
+      } catch (e) {
+        log('[bridge] 注册到中转失败:', e.message || e);
+      }
+      loop(c, name);
+    },
+    async dispose() { stopping = true; },
   };
 }
 
@@ -81,10 +274,19 @@ export async function startSingle({
   logFile = false,
   maxWait = 300,
   logger = console.error,
+  remoteUrl = '',
+  nodeId = '',
+  clusterSecret = '',
 } = {}) {
   const store = new Store(dataDir, { persist, logFile });
   store.ensureAdmin();
   const { server } = await startServer({ store, host, port, maxWait, logger });
+
+  // 跨机桥: 配了 remoteUrl(Go 中转)才启。纯投递, 历史本机记。
+  let bridge = null;
+  if (remoteUrl) {
+    bridge = attachRemoteBridge({ store, remoteUrl, nodeId, clusterSecret, log: logger });
+  }
 
   const handles = [];
   for (const a of agents) {
@@ -96,14 +298,17 @@ export async function startSingle({
         cwd: a.cwd,
         model: a.model,
         log: logger,
+        env: a.env || process.env,
       });
       handles.push(h);
+      // 把本地名字也注册到 Go 中转(跨机寻址 nodeId/name)
+      if (bridge) await bridge.registerLocal(a.name);
     } catch (e) {
       logger(`[agent:${a?.name}] 启动失败:`, e.message || e);
     }
   }
 
-  return { store, server, agents: handles };
+  return { store, server, agents: handles, bridge };
 }
 
 // 从 env 解析 agent 配置列表。

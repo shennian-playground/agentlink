@@ -63,7 +63,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       const timer = setTimeout(() => finish([]), timeoutMs);
       store.on('message', onMsg);
       // 在线即心跳:等待期间每次事件触达本节点也刷新——daemon 的 /hook/next 长挂
-      // 本身即保活,不再需要额外定时心跳(见 agentlink-daemon)。
+      // 本身即保活,不再需要额外定时心跳(单进程收信任务订阅 store 事件即在线)。
     });
   }
 
@@ -288,11 +288,11 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
             return { name: q, registered: store.isRegistered(q) };
           },
           names: () => ({ names: store.listNames() }),
-          send: (o) => {
+          send: async (o) => {
             if (!effectiveName) throw Object.assign(new Error('missing name (call register first)'), { code: -32000 });
             if (!o.to) throw new Error('missing "to" (a peer name, or an array of peer names to fan out)');
             const from = isSessionAdmin ? String(o.from || 'admin') : effectiveName;
-            const msgs = store.fanout({ from, to: o.to, body: o.body, thread: o.thread });
+            const msgs = await store.fanout({ from, to: o.to, body: o.body, thread: o.thread });
             const first = msgs[0];
             return { seq: first.seq, id: first.id, thread: first.thread, to: msgs.map((m) => m.to), count: msgs.length };
           },
@@ -357,7 +357,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const from = isAdmin ? String(body.from || 'admin') : name;
         let msgs;
         try {
-          msgs = store.fanout({ from, to: targets, body: text, thread: body.thread ? String(body.thread) : undefined });
+          msgs = await store.fanout({ from, to: targets, body: text, thread: body.thread ? String(body.thread) : undefined });
         } catch (e) {
           return json(res, 404, { error: e.message });
         }
