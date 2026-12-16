@@ -85,7 +85,12 @@ async function main() {
     // 未配置 agents = 纯 relay(兼容旧用法, 面板/观测照常)。
     const agents = agentsFromEnv(process.env);
     if (agents.length > 0) {
-      const { server } = await startSingle({ agents, host, port, dataDir: DATA, persist, logFile, maxWait });
+      const { server } = await startSingle({
+        agents, host, port, dataDir: DATA, persist, logFile, maxWait,
+        remoteUrl: process.env.AGENTLINK_REMOTE_URL || '',
+        nodeId: process.env.AGENTLINK_NODE || '',
+        clusterSecret: process.env.AGENTLINK_CLUSTER_SECRET || '',
+      });
       console.error('[agentlink] 单进程模式: relay + ' + agents.length + ' 个 agent 收信任务(一个进程全管)');
       for (const a of agents) console.error(`  - ${a.name} (driver=${a.driver || 'pi'})`);
       process.on('SIGINT', () => server.close(() => process.exit(0)));

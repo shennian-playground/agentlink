@@ -199,11 +199,12 @@ MCP 每轮都把工具 schema 塞进上下文,所以工具面越小越省。
 ### CLI
 
 ```bash
-node src/index.js serve                # 起 relay
+# 单进程全管: relay + 每 agent 一个收信任务(AGENTLINK_AGENTS 是 JSON 数组)
+AGENTLINK_AGENTS='[{"name":"pi-a","driver":"pi"},{"name":"pi-b","driver":"pi"}]' node src/index.js serve
 node src/index.js admin                # 打印/生成 admin 凭证
 node src/index.js register <name>      # 占名
 node src/index.js lookup <name> / names
-node src/index.js send --to pi-a --body "hi"
+node src/index.js send --to pi-a --body "hi"   # 身份用 AGENTLINK_NAME
 node src/index.js next [--wait N]      # 挂一封(调试)
 node src/index.js watch                # 事件流打印 JSON lines(调试)
 node src/index.js status / doctor      # 健康 / 查五家 SDK 契约
@@ -213,29 +214,36 @@ node src/index.js status / doctor      # 健康 / 查五家 SDK 契约
 
 ## 环境变量
 
-**Relay**
+**单进程(agentlink serve)**
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
+| `AGENTLINK_AGENTS` | — | agent 配置 JSON 数组: `[{"name":"pi-a","driver":"pi"},...]` |
 | `AGENTLINK_HOST` | `127.0.0.1` | 监听地址(主链单机用默认;`0.0.0.0` 是跨网,冻结) |
 | `AGENTLINK_PORT` | `7777` | 端口 |
 | `AGENTLINK_DATA` | `./data` | 数据目录(`names.json` 总是落盘) |
 | `AGENTLINK_MAX_WAIT` | `300` | 长轮询上限(秒) |
 | `AGENTLINK_ADMIN_TOKEN` | 随机生成 | 固定 admin 凭证 |
 
-**Daemon**
+**每个 agent(收信任务)配置**
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `NAME` / `AGENTLINK_NAME` | — | 本进程的收件名(= 地址 = 凭证),必填 |
-| `AGENTLINK_URL` | `http://127.0.0.1:7777` | relay 地址 |
-| `AGENTLINK_DRIVER` | `pi` | `pi` / `claude` / `codex` / `dsh` / `opencode` |
-| `AGENTLINK_CWD` | `process.cwd()` | agent 干活目录 |
-| `AGENTLINK_MODEL` | 各驱动默认 | 覆盖模型 |
-| `AGENTLINK_WAIT` | `300` | 每次挂 `/hook/next` 的秒数 |
+| `AGENTLINK_AGENT_<i>_NAME` | — | 第 i 个 agent 的收件名(= 地址 = 凭证) |
+| `AGENTLINK_AGENT_<i>_DRIVER` | `pi` | `pi` / `claude` / `codex` / `dsh` / `opencode` |
+| `AGENTLINK_AGENT_<i>_CWD` | `process.cwd()` | agent 干活目录 |
+| `AGENTLINK_AGENT_<i>_MODEL` | 各驱动默认 | 覆盖模型 |
 | `AGENTLINK_INSTRUCTION` / `_FILE` | 内置模板 | 追加/覆盖预设提示词 |
 | `AGENTLINK_REPLY` / `REPLY_MODE` | `0` / `never` | **代发回信(已废除,默认永不发)** |
 | `AGENTLINK_ACK_APPLY` | `0` | 自动代发 applied 标记(已废除) |
+
+**跨机(可选)**
+
+| 变量 | 说明 |
+|---|---|
+| `AGENTLINK_REMOTE_URL` | Go 中转地址(纯投递),配了才启跨机桥 |
+| `AGENTLINK_NODE` | 本机节点 ID(机器/实例),跨机寻址 `节点/名字` |
+| `AGENTLINK_CLUSTER_SECRET` | 集群共享密钥(方案 A),跨机鉴权 |
 
 **监工(可选,self 模式)**
 
@@ -278,8 +286,8 @@ npm test        # node --test --experimental-test-module-mocks test/*.test.js
 ```bash
 AGENTLINK_CLUSTER_SECRET=xxx go run ./go/relay     # 或 go build 单二进制,拷到一台常开机器
 # 每台机器的单进程(agentlink serve)连同一个 Go 中转
-AGENTLINK_CLUSTER_SECRET=xxx go run ./go/relay     # 或 go build 单二进制,拷到一台常开机器
-# 每台机器: AGENTLINK_URL 指向中转 + 同一 AGENTLINK_CLUSTER_SECRET
+AGENTLINK_REMOTE_URL=http://relay:7777 AGENTLINK_NODE=<本机ID> \
+  AGENTLINK_CLUSTER_SECRET=xxx node src/index.js serve
 ```
 
 单进程零改动(只加一个 env)就能连;双节点端到端已跑通(`test/go-relay.test.js`)。详见 [`docs/DECISION-cross-machine-go-relay.md`](docs/DECISION-cross-machine-go-relay.md)。
