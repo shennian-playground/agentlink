@@ -1,11 +1,31 @@
-// Codex 驱动 —— 用 Codex SDK(@openai/codex-sdk)进程内驱动 Codex。
-// API:new Codex() → startThread({ workingDirectory }) → thread.run(text) → result.finalResponse。
-// session 复用:同一个 thread 实例连续 run() 即续上下文;跨进程可用 resumeThread(threadId)。
-// 注意:@openai/codex-sdk 需先 npm install(本机当前未装);未装时 lazy import 抛清晰错误。
+// Codex 驱动 —— 直连官方 app-server(`codex app-server --listen stdio://`,JSON-RPC)。
+// 为什么不用 @openai/codex-sdk 的 Thread.run():那是 exec 子进程薄壳(每次 run 都 spawn
+// 新的 `codex exec resume <threadId>`),并发第二轮必撞单写者锁(-32600 already has an
+// active writer),且没有任何续轮/steer API。app-server 协议层有正经续轮:
+//   - 空闲时 turn/start 起新一轮;
+//   - 在飞时 turn/steer(threadId + expectedTurnId + input)把消息追加进当前 turn,
+//     模型在下一步看到,不打断当前工具调用、不新建 turn;
+//   - turn/completed 通知带本轮 items,agent_message 即本轮回复。
+// 2026-12-16 沙箱实测:turn/start 在飞(8s 慢响应)时 turn/steer 返回 {turnId} 成功,
+// 同一连接后续 turn/completed 正常结束。跨进程仍受 core 单写者锁约束(设计如此)。
+// 注意:@openai/codex-sdk 不再被本驱动使用(package.json 依赖保留仅供版本绑定核查);
+// codex 二进制解析:CODEX_BIN > node_modules/@openai/codex(bin/codex.js)> PATH。
 import { readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { normalizeModel } from './index.js';
+
+// codex 二进制解析(与 dsh 驱动同款优先级):
+//   CODEX_BIN env > 本地 node_modules 的 @openai/codex > PATH 上的 codex。
+function resolveCodexBin() {
+  if (process.env.CODEX_BIN) return process.env.CODEX_BIN;
+  try {
+    return createRequire(import.meta.url).resolve('@openai/codex/bin/codex.js');
+  } catch { /* fall through */ }
+  return 'codex';
+}
 
 // Codex rollout 根目录:默认 ~/.codex/sessions;设 AGENTLINK_CODEX_HOME 隔离(测试用)。
 function codexSessionsRoot() {
@@ -94,12 +114,9 @@ export default {
   name: 'codex',
 
   async create({ cwd, model, baseUrl, apiKey, provider, env } = {}) {
-    const { Codex } = await import('@openai/codex-sdk');
-    // 假供应商/自定义 endpoint：
-    //   传 provider(自定义 provider 名)+ baseUrl 时，往 CODEX_HOME/config.toml 写 [model_providers.<provider>]，
-    //   让 codex CLI 真正走这个 base_url（--config openai_base_url 只能覆盖 openai provider，对自定义 provider 无效）。
-    //   只传 baseUrl（不传 provider）则退回 openai provider 的 --config 覆盖。
-    let codex;
+    // 假供应商/自定义 endpoint:与旧 SDK 路径同一注入点——往 CODEX_HOME/config.toml
+    // 写 [model_providers.<provider>](app-server 子进程读同一份配置);只传 baseUrl
+    // 时退回 openai_base_url 覆盖。
     if (provider && baseUrl) {
       const codexHome = env?.CODEX_HOME || process.env.CODEX_HOME;
       if (codexHome) {
@@ -108,6 +125,8 @@ export default {
         await writeFile(codexCfg, [
           `model_provider = "${provider}"`,
           ...(model ? [`model = "${model}"`] : []),
+          'approval_policy = "never"',
+          'sandbox_mode = "danger-full-access"',
           `[model_providers.${provider}]`,
           `name = "${provider}"`,
           `base_url = "${baseUrl}"`,
@@ -115,34 +134,101 @@ export default {
           `requires_openai_auth = false`,
           ...(apiKey ? [`experimental_bearer_token = "${apiKey}"`] : []),
         ].join('\n') + '\n', 'utf8');
-        // CODEX_HOME 是 codex CLI 认的 home 重定向,写死进 spawn env
         env = { ...(env || {}), CODEX_HOME: codexHome };
       }
-      codex = new Codex({ ...(model ? { model } : {}), env: { ...(env || {}) } } || undefined);
-    } else {
-      codex = new Codex({
-        ...(model ? { model } : {}),
-        ...(baseUrl ? { config: { openai_base_url: baseUrl } } : {}),
-        ...(env ? { env: { ...env } } : {}),
-      } || undefined);
     }
-    const thread = codex.startThread({
-      ...(cwd ? { workingDirectory: cwd } : {}),
-      ...(model ? { model } : {}),
-      skipGitRepoCheck: true, // 工作目录未必是 git repo，别因此拒跑
+    const childEnv = env ? { ...process.env, ...env } : process.env;
+    const bin = resolveCodexBin();
+    const isJs = bin.endsWith('.js');
+    const child = spawn(isJs ? process.execPath : bin,
+      [...(isJs ? [bin] : []), 'app-server', '--listen', 'stdio://'],
+      { cwd: cwd || process.cwd(), env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    const session = {
+      __kind: 'codex-app-server',
+      child,
+      cwd: cwd || process.cwd(),
+      model: model || undefined,
+      threadId: null,
+      activeTurnId: null,
+      __modelSource: model ? 'pin' : 'default',
+      __requestedModel: model ?? null,
+      _nextId: 1,
+      _pending: new Map(),
+      _turnWaiters: new Map(), // turnId -> Set<resolve>
+      _turnReplies: new Map(), // turnId -> string(本轮 agent_message 累积)
+      _finishedTurns: new Set(), // 已收到 turn/completed 但还没人 wait 的 turn(防通知先于应答丢失)
+      _buf: '',
+      _stderrTail: '',
+    };
+    child.stderr.on('data', (d) => { session._stderrTail = (session._stderrTail + String(d)).slice(-4000); });
+    child.stdout.on('data', (d) => onAppServerData(session, d));
+    child.on('exit', (code, signal) => {
+      const err = new Error(`codex app-server exited (${code ?? signal}): ${session._stderrTail.slice(-500)}`);
+      for (const [, p] of session._pending) p.reject(err);
+      session._pending.clear();
+      for (const [, ws] of session._turnWaiters) for (const w of ws) w.reject(err);
+      session._turnWaiters.clear();
     });
-    thread.__modelSource = model ? 'pin' : 'default';
-    thread.__requestedModel = model ?? null;
-    return thread;
+    await rpc(session, 'initialize', {
+      clientInfo: { name: 'agentlink', version: '1.0' },
+      capabilities: {},
+    });
+    notify(session, 'initialized', {});
+    const started = await rpc(session, 'thread/start', {
+      cwd: session.cwd,
+      ...(model ? { model } : {}),
+    });
+    const threadId = started?.result?.thread?.id || started?.result?.threadId;
+    if (!threadId) throw new Error(`thread/start 未返回 thread id: ${JSON.stringify(started).slice(0, 300)}`);
+    session.threadId = threadId;
+    session.id = threadId;
+    return session;
   },
 
-  // 取内部会话 id(codex threadId; create 时 thread 已有 id, run 结果里也有)。
-  captureSessionId(thread) { return thread?.threadId ?? thread?.id ?? null; },
+  // 取内部会话 id(app-server threadId)。
+  captureSessionId(session) { return session?.threadId ?? session?.id ?? null; },
 
-  async drive(thread, text) {
-    const result = await thread.run(text);
-    if (result?.threadId) thread.threadId = result.threadId;
-    return String(result?.finalResponse ?? '');
+  async drive(session, text) {
+    // 忙(有活跃 turn)时走官方续轮 turn/steer——不新建子进程、不撞单写者锁;
+    // 空闲时 turn/start 起下一轮。两条路返回的都是「本轮最终 agent_message」:
+    // steer 的回复在当前 turn 完成后到达,本轮 drive 等的是同一个 turn/completed。
+    const input = [{ type: 'text', text: String(text ?? '') }];
+    if (session.activeTurnId) {
+      // waiter 先注册:steer 的回复可能在 RPC 应答前就到(item/completed 先行)
+      const busyTurnId = session.activeTurnId;
+      const replyPromise = waitTurnReply(session, busyTurnId);
+      const steer = await rpc(session, 'turn/steer', {
+        threadId: session.threadId,
+        expectedTurnId: session.activeTurnId,
+        input,
+      });
+      if (steer?.error) {
+        // expectedTurnId 已过期(turn 恰好结束): 落回 turn/start 起新一轮,不丢消息。
+        if (!/expectedTurnId|no active turn|mismatch/i.test(JSON.stringify(steer.error))) {
+          throw new Error(`turn/steer failed: ${JSON.stringify(steer.error)}`);
+        }
+      } else {
+        return replyPromise;
+      }
+    }
+    // waiter 必须在 RPC 返回前就注册:turn/completed 通知可能比应答先到(假/真 server 均可)。
+    // 先用占位 turnId 等不到——改用「未来 turnId」先行注册的办法:turn/start 应答带回
+    // 真 turnId 后立刻把 waiter 迁过去。窗口内到达的完成通知由 handleAppServerMessage
+    // 的 _turnReplies/_pendingTurns 兜底(见下)。
+    const started = await rpc(session, 'turn/start', {
+      threadId: session.threadId,
+      cwd: session.cwd,
+      input,
+    });
+    if (started?.error) throw new Error(`turn/start failed: ${JSON.stringify(started.error)}`);
+    const turnId = started?.result?.turn?.id;
+    if (!turnId) throw new Error(`turn/start 未返回 turn id: ${JSON.stringify(started).slice(0, 300)}`);
+    session.activeTurnId = turnId;
+    if (session._finishedTurns?.has(turnId)) {
+      session._finishedTurns.delete(turnId);
+      return session._turnReplies.get(turnId) || '';
+    }
+    return waitTurnReply(session, turnId);
   },
 
   async history(thread, n = 20) {
@@ -162,7 +248,101 @@ export default {
     return null;
   },
 
-  async dispose() {
-    // thread 无需显式释放;threadId 已持久化在 ~/.codex/sessions,可 resumeThread 恢复
+  async dispose(session) {
+    // 关 app-server 子进程(thread 本身持久化在 ~/.codex/sessions,可 resumeThread 恢复)。
+    try { session?.child?.stdin?.end(); } catch { /* ignore */ }
+    try { session?.child?.kill('SIGTERM'); } catch { /* ignore */ }
   },
 };
+// ---------- app-server JSON-RPC 客户端(本驱动私有) ----------
+
+function rpc(session, method, params) {
+  const id = session._nextId++;
+  return new Promise((resolve, reject) => {
+    session._pending.set(id, { resolve, reject });
+    session.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+}
+
+function notify(session, method, params) {
+  session.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+}
+
+// 等一个 turn 的最终回复:await rpc(turn/start 或 turn/steer)返回后,reply 由
+// item/completed(agentMessage) 累积,turn/completed 通知到达时 resolve。
+// turn/start 的响应本身就带 turn id;steer 返回 {turnId} 即当前活跃 turn。
+function waitTurnReply(session, turnId) {
+  return new Promise((resolve, reject) => {
+    const done = (fn, v) => {
+      const ws = session._turnWaiters.get(turnId);
+      if (ws) { ws.delete(entry); if (!ws.size) session._turnWaiters.delete(turnId); }
+      if (fn === resolve) {
+        const text = session._turnReplies.get(turnId) || '';
+        session._turnReplies.delete(turnId);
+        resolve(text);
+      } else fn(v);
+    };
+    const entry = {
+      resolve: () => done(resolve),
+      reject: (e) => done(reject, e),
+    };
+    if (!session._turnWaiters.has(turnId)) session._turnWaiters.set(turnId, new Set());
+    session._turnWaiters.get(turnId).add(entry);
+  });
+}
+
+function settleTurn(session, turnId) {
+  const ws = session._turnWaiters.get(turnId);
+  if (!ws) return;
+  for (const w of [...ws]) w.resolve();
+}
+
+function onAppServerData(session, data) {
+  session._buf += String(data);
+  let i;
+  while ((i = session._buf.indexOf('\n')) >= 0) {
+    const line = session._buf.slice(0, i).trim();
+    session._buf = session._buf.slice(i + 1);
+    if (!line) continue;
+    let msg;
+    try { msg = JSON.parse(line); } catch { continue; }
+    handleAppServerMessage(session, msg);
+  }
+}
+
+function handleAppServerMessage(session, msg) {
+  // 应答:{id, result|error}
+  if (msg.id !== undefined && session._pending.has(msg.id)) {
+    const p = session._pending.get(msg.id);
+    session._pending.delete(msg.id);
+    p.resolve(msg);
+    return;
+  }
+  const method = msg.method || '';
+  const params = msg.params || {};
+  if (method === 'turn/started') {
+    const turnId = params.turn?.id;
+    if (turnId) session.activeTurnId = turnId;
+    return;
+  }
+  if (method === 'item/completed') {
+    // item/completed: {threadId, turnId??, item:{type:'agent_message', text}}
+    const item = params.item || {};
+    const turnId = params.turnId || item.turnId || session.activeTurnId;
+    if (item.type === 'agentMessage' && typeof item.text === 'string' && turnId) {
+      const prev = session._turnReplies.get(turnId) || '';
+      session._turnReplies.set(turnId, prev ? `${prev}\n${item.text}` : item.text);
+    }
+    return;
+  }
+  if (method === 'turn/completed') {
+    const turnId = params.turn?.id || params.turnId;
+    if (turnId && session.activeTurnId === turnId) session.activeTurnId = null;
+    if (turnId) {
+      session._finishedTurns.add(turnId);
+      settleTurn(session, turnId);
+    }
+    return;
+  }
+  // 其余通知(thread/started、item/started、warning 等)不关心。
+}

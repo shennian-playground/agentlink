@@ -11,6 +11,8 @@
 // 运行需要 --experimental-test-module-mocks（见 package.json 的 test 脚本）。
 import { test, describe, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 
 // ---------- claude-agent-sdk 假实现 ----------
 const claudeCalls = [];
@@ -25,24 +27,44 @@ mock.module('@anthropic-ai/claude-agent-sdk', {
   },
 });
 
-// ---------- codex-sdk 假实现 ----------
-const codexCalls = [];
-mock.module('@openai/codex-sdk', {
+// ---------- codex app-server 假实现(直连 codex app-server --listen stdio://) ----------
+// 驱动不再用 @openai/codex-sdk 的 exec 薄壳(并发 resume 撞单写者锁),改直连 app-server:
+// initialize -> thread/start -> turn/start(空闲)/turn/steer(在飞) -> item/completed 取回复。
+// 这里 mock 的是 child_process.spawn 给出的假 app-server 进程(行 JSON-RPC)。
+const codexServerCalls = [];
+mock.module('node:child_process', {
   exports: {
-    Codex: class {
-      constructor(opts) { codexCalls.push({ ctor: opts }); }
-      startThread(opts) {
-        codexCalls.push({ startThread: opts });
-        const self = this;
-        return {
-          async run(text) {
-            codexCalls.push({ run: text });
-            return { finalResponse: 'CODEX_FINAL', threadId: 'th-1' };
-          },
-          threadId: 'th-1',
-          _self: self,
-        };
-      }
+    spawn: (..._args) => {
+      const child = new EventEmitter();
+      child.stdin = new PassThrough();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.kill = () => true;
+      let buf = '';
+      const send = (obj) => child.stdout.write(JSON.stringify(obj) + '\n');
+      child.stdin.on('data', (d) => {
+        buf += String(d);
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+          if (!line) continue;
+          let msg; try { msg = JSON.parse(line); } catch { continue; }
+          if (msg.method === undefined) continue; // 纯应答不回
+          codexServerCalls.push({ method: msg.method, params: msg.params });
+          if (msg.method === 'initialize') send({ id: msg.id, result: { userAgent: 'fake' } });
+          else if (msg.method === 'thread/start') send({ id: msg.id, result: { thread: { id: 'th-1' } } });
+          else if (msg.method === 'turn/start') {
+            send({ id: msg.id, result: { turn: { id: 'turn-1', status: 'inProgress' } } });
+            send({ method: 'item/completed', params: { threadId: 'th-1', turnId: 'turn-1', item: { type: 'agentMessage', text: 'CODEX_FINAL' } } });
+            send({ method: 'turn/completed', params: { threadId: 'th-1', turn: { id: 'turn-1', status: 'completed' } } });
+          } else if (msg.method === 'turn/steer') {
+            send({ id: msg.id, result: { turnId: msg.params.expectedTurnId } });
+            send({ method: 'item/completed', params: { threadId: 'th-1', turnId: msg.params.expectedTurnId, item: { type: 'agentMessage', text: 'STEERED' } } });
+            send({ method: 'turn/completed', params: { threadId: 'th-1', turn: { id: msg.params.expectedTurnId, status: 'completed' } } });
+          }
+        }
+      });
+      return child;
     },
   },
 });
@@ -133,19 +155,38 @@ describe('Claude 驱动（mock SDK）', () => {
   });
 });
 
-describe('Codex 驱动（mock SDK）', () => {
-  test('startThread 参数 + run 取 finalResponse', async () => {
-    codexCalls.length = 0;
+describe('Codex 驱动（app-server 直连）', () => {
+  test('initialize/thread/start/turn/start 形状 + item/completed 取回复', async () => {
+    codexServerCalls.length = 0;
     const d = await getDriver('codex');
     const thread = await d.create({ cwd: '/tmp/work', model: 'gpt-x' });
 
     const reply = await d.drive(thread, '干活');
     assert.equal(reply, 'CODEX_FINAL');
-    assert.ok(codexCalls.some((c) => c.ctor && 'model' in c.ctor));
-    const st = codexCalls.find((c) => c.startThread);
-    assert.equal(st.startThread.workingDirectory, '/tmp/work');
-    assert.equal(st.startThread.skipGitRepoCheck, true);
-    assert.ok(codexCalls.some((c) => c.run === '干活'));
+    const methods = codexServerCalls.map((c) => c.method);
+    assert.deepEqual(methods.slice(0, 3), ['initialize', 'initialized', 'thread/start']);
+    assert.equal(codexServerCalls[2].params.cwd, '/tmp/work');
+    assert.equal(codexServerCalls[2].params.model, 'gpt-x');
+    const ts = codexServerCalls.find((c) => c.method === 'turn/start');
+    assert.equal(ts.params.threadId, 'th-1');
+    assert.equal(ts.params.input[0].text, '干活');
+    await d.dispose(thread);
+  });
+
+  test('在飞时第二轮 drive 走 turn/steer(不 spawn 新 exec、不撞单写者)', async () => {
+    codexServerCalls.length = 0;
+    const d = await getDriver('codex');
+    const thread = await d.create({ cwd: '/tmp/work', model: 'gpt-x' });
+    // 第一轮在飞:turn/start 已发、activeTurnId 已置(假 server 立刻 completed,
+    // 这里手动续上活跃态模拟「第一轮还没完成」)
+    thread.activeTurnId = 'turn-busy';
+    const reply = await d.drive(thread, '第二条');
+    assert.equal(reply, 'STEERED');
+    const steer = codexServerCalls.find((c) => c.method === 'turn/steer');
+    assert.ok(steer, `第二轮必须走 turn/steer, 实际方法: ${codexServerCalls.map((c) => c.method).join(',')}`);
+    assert.equal(steer.params.expectedTurnId, 'turn-busy');
+    assert.equal(steer.params.input[0].text, '第二条');
+    await d.dispose(thread).catch(() => {});
   });
 });
 
