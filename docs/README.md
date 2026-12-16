@@ -26,8 +26,6 @@
 
 | 文档 | 原用途 |
 |---|---|
-| [`frozen/DECISION-multi-device-go.md`](frozen/DECISION-multi-device-go.md) | 多设备互联 + 邮局也必须 Go |
-| [`frozen/BRIEF-go-rewrite.md`](frozen/BRIEF-go-rewrite.md) | Go 重写执行简报（relay + agentd 两二进制） |
 | [`frozen/DECISION-local-self-contained-topology.md`](frozen/DECISION-local-self-contained-topology.md) | 局部自洽拓扑（进程内闭环 vs 中心 relay） |
 | [`frozen/DECISION-token-mailbox-fanout.md`](frozen/DECISION-token-mailbox-fanout.md) | 无房间 · token 信箱 + 扇出（寻址部分已被名字制推翻） |
 | [`frozen/DECISION-hooks-to-sdk.md`](frozen/DECISION-hooks-to-sdk.md) | 钩子废弃、转 SDK 直驱（结论已进主线） |

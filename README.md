@@ -273,7 +273,7 @@ agentlink/
   test/                          全部测试（node --test，假 provider 零真 token）
   test/remote/                   🧊 冻结区测试（不进主套件）
   data/                          运行时数据（gitignore）
-  archive/                       历史区：旧面板、Go 重写、experiments
+  archive/                       历史区：旧面板、experiments(Go 重写已删)
 ```
 
 ### 三个名词别混
