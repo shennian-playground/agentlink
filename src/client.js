@@ -3,17 +3,23 @@
 // src/mcp-protocol.js for the JSON-RPC handler.
 // Addressing: a name IS the address and the credential. No tokens, no boxes.
 export class Client {
-  constructor({ url, name, admin, clusterSecret }) {
+  constructor({ url, name, admin, clusterSecret, node }) {
     this.url = String(url || 'http://127.0.0.1:7777').replace(/\/+$/, '');
     this.name = name || '';
     this.admin = admin || '';
     this.clusterSecret = clusterSecret || process.env.AGENTLINK_CLUSTER_SECRET || '';
+    // 节点 ID(机器/实例)。跨机(设了 node)时身份 = "nodeID/name"; 单机不设 = 纯名字(兼容)。
+    this.node = node || process.env.AGENTLINK_NODE || '';
+  }
+
+  _cred() {
+    // 跨机身份 = nodeID/name(服务器按 (node,name) 解析); 单机 = 纯名字。
+    return this.node ? `${this.node}/${this.name}` : this.name;
   }
 
   _headers() {
     const h = { 'content-type': 'application/json', accept: 'application/json' };
-    // Admin operations use the admin token; normal operations use the name.
-    const cred = this.admin || this.name;
+    const cred = this.admin || this._cred();
     if (cred) h.authorization = 'Bearer ' + cred;
     // 跨机模式: 集群共享密钥(方案 A)。单机不设 = 不鉴权, 向后兼容。
     if (this.clusterSecret) h['x-agentlink-secret'] = this.clusterSecret;
@@ -25,7 +31,7 @@ export class Client {
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     try {
       const h = { 'content-type': 'application/json', accept: 'application/json' };
-      const cred = admin ? (this.admin || this.name) : (this.name || this.admin);
+      const cred = admin ? (this.admin || this.name) : this._cred();
       if (cred) h.authorization = 'Bearer ' + cred;
       if (this.clusterSecret) h['x-agentlink-secret'] = this.clusterSecret;
       const res = await fetch(this.url + pathname, {
@@ -51,7 +57,12 @@ export class Client {
 
   health() { return this._req('GET', '/health'); }
   // Claim a unique name; it becomes this session's address.
-  register(name, description, meta = {}) { return this._req('POST', '/api/register', { body: { name, ...(description ? { description } : {}), ...meta } }); }
+  // node: 跨机时带节点 ID(机器/实例), 服务器按 (node,name) 唯一; 单机不带 = 单节点。
+  register(name, description, meta = {}) {
+    const body = { name, ...(description ? { description } : {}), ...meta };
+    if (this.node) body.node = this.node;
+    return this._req('POST', '/api/register', { body });
+  }
   // Refresh connection-session meta (agent template / internal sessionId / cwd) for an
   // already-registered name. Used by the daemon after driver.create() and after each
   // drive() round, when the framework's internal session id becomes known/changes.

@@ -51,8 +51,16 @@
 - node daemon: `AGENTLINK_NODE` env(节点 ID, 默认 hostname); register 带 node
 - 单机 node relay: 零改动(单节点, 名字唯一, 显示只名字)
 
-## 待实现
+## 待实现(2026-12-17 已实现)
 
-- [ ] Go 中转加节点维度(register {node,name}, 目录 node→names)
-- [ ] node daemon 加 AGENTLINK_NODE
-- [ ] 双节点测试: 两台机器同名 agent 共存(靠节点区分)
+- [x] Go 中转加节点维度(目录 machines[nodeID][name], register {node,name}, 寻址 nodeID/name)
+- [x] node daemon 加 AGENTLINK_NODE(默认空 = 单机纯名字)
+- [x] 双节点测试: 两台机器同名 agent 共存(靠节点区分) —— test/go-relay.test.js
+
+## 实现注记
+
+- Go 中转目录: `machines map[nodeID]map[name]*node`; 名字节点内唯一, 不要求全局唯一
+- 寻址: to = "nodeID/name"(跨节点) 或 纯名字(同节点, sender 的 nodeID, 单机兼容)
+- Bearer: 跨机 "nodeID/name", 单机 纯名字(identity 解析, 无/ 时 node=local)
+- 单机 node relay(store.js)零改动: 它天然是单节点, 名字唯一
+- 验证: 220/220, 同名共存测试(macM/pi-a vs macN/pi-a)精确投递不串

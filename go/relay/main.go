@@ -33,6 +33,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -59,34 +60,47 @@ type Message struct {
 
 // ---------- 节点 ----------
 
+// 名字格式(与单机 store.js validName 一致): 字母数字开头, 允许 . _ -, ≤64。
+var nameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
+func validName(s string) bool {
+	return nameRE.MatchString(s)
+}
+
 type node struct {
-	name       string
-	desc       string
-	agent      string
-	sessionID  string
-	cwd        string
-	status     string
-	lastSeen   time.Time
-	hooking    bool // 正挂 /hook/next = 在线(长轮询期间也算在线)
+	nodeID    string // 节点(机器/实例)标识, 全局唯一(服务器登记, 机器持久)
+	name      string // 节点内唯一
+	desc      string
+	agent     string
+	sessionID string
+	cwd       string
+	status    string
+	lastSeen  time.Time
+	hooking   bool // 正挂 /hook/next = 在线(长轮询期间也算在线)
 
 	mu      sync.Mutex
 	pending []Message
 	signal  chan struct{} // 有信唤醒等待者(容量 1, 非阻塞发)
 }
 
+// addr 返回完整地址 "nodeID/name"(多机显示/寻址用)。
+func (n *node) addr() string {
+	return n.nodeID + "/" + n.name
+}
+
 // ---------- 服务器 ----------
 
 type Server struct {
-	mu        sync.Mutex
-	nodes     map[string]*node
-	secret    []byte // 集群共享密钥; nil = 不鉴权(单机兼容)
-	started   time.Time
-	adminTok  string
+	mu       sync.Mutex
+	machines map[string]map[string]*node // nodeID -> {name -> node}; 名字节点内唯一
+	secret   []byte                      // 集群共享密钥; nil = 不鉴权(单机兼容)
+	started  time.Time
+	adminTok string
 }
 
 func NewServer(secret string) *Server {
 	s := &Server{
-		nodes:    make(map[string]*node),
+		machines: make(map[string]map[string]*node),
 		started:  time.Now(),
 	}
 	if secret != "" {
@@ -126,17 +140,33 @@ func (n *node) online(now time.Time) bool {
 
 // ---------- 注册/注销 ----------
 
-func (s *Server) register(name, desc, agent, sessionID, cwd, status string) (*node, error) {
+func (s *Server) register(nodeID, name, desc, agent, sessionID, cwd, status string) (*node, error) {
 	name = strings.TrimSpace(name)
+	nodeID = strings.TrimSpace(nodeID)
 	if name == "" {
 		return nil, errors.New("missing name")
 	}
+	if nodeID == "" {
+		nodeID = "local" // 单机退化: 未显式给节点, 用 "local"
+	}
+	if !validName(name) {
+		return nil, fmt.Errorf("invalid name %q (must match [a-zA-Z0-9][a-zA-Z0-9._-]{0,63})", name)
+	}
+	if !validName(nodeID) {
+		return nil, fmt.Errorf("invalid node id %q (must match [a-zA-Z0-9][a-zA-Z0-9._-]{0,63})", nodeID)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.nodes[name]; ok {
-		return nil, fmt.Errorf("name %q already taken", name)
+	m := s.machines[nodeID]
+	if m == nil {
+		m = make(map[string]*node)
+		s.machines[nodeID] = m
+	}
+	if _, ok := m[name]; ok {
+		return nil, fmt.Errorf("name %q already taken on node %q", name, nodeID)
 	}
 	n := &node{
+		nodeID:    nodeID,
 		name:      name,
 		desc:      desc,
 		agent:     agent,
@@ -146,42 +176,73 @@ func (s *Server) register(name, desc, agent, sessionID, cwd, status string) (*no
 		lastSeen:  time.Now(),
 		signal:    make(chan struct{}, 1),
 	}
-	s.nodes[name] = n
+	m[name] = n
 	return n, nil
 }
 
-func (s *Server) unregister(name string) bool {
+func (s *Server) unregister(nodeID, name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.nodes[name]; !ok {
+	m := s.machines[nodeID]
+	if m == nil {
 		return false
 	}
-	delete(s.nodes, name)
+	if _, ok := m[name]; !ok {
+		return false
+	}
+	delete(m, name)
+	if len(m) == 0 {
+		delete(s.machines, nodeID)
+	}
 	return true
 }
 
-func (s *Server) get(name string) *node {
+// get 按 (nodeID,name) 取节点。
+func (s *Server) get(nodeID, name string) *node {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.nodes[name]
+	m := s.machines[nodeID]
+	if m == nil {
+		return nil
+	}
+	return m[name]
 }
 
-func (s *Server) listNames() ([]string, map[string]string) {
+// parseAddr 把寻址字符串解析成 (nodeID, name)。
+// 含 "/" -> nodeID/name; 不含 -> (senderNode, name)(同节点寻址, 单机兼容)。
+func (s *Server) parseAddr(addr, senderNode string) (string, string) {
+	if i := strings.Index(addr, "/"); i >= 0 {
+		return addr[:i], addr[i+1:]
+	}
+	return senderNode, addr
+}
+
+// listNodes 返回全部节点(带 nodeID 字段), 供多机目录展示。
+func (s *Server) listNodes() []map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	names := make([]string, 0, len(s.nodes))
-	descs := make(map[string]string, len(s.nodes))
-	for n := range s.nodes {
-		names = append(names, n)
-		descs[n] = s.nodes[n].desc
+	out := make([]map[string]any, 0)
+	for nid, m := range s.machines {
+		for _, n := range m {
+			out = append(out, map[string]any{
+				"node":        nid,
+				"name":        n.name,
+				"addr":        n.addr(),
+				"description": n.desc,
+				"agent":       n.agent,
+				"sessionId":   n.sessionID,
+				"cwd":         n.cwd,
+				"status":      n.status,
+			})
+		}
 	}
-	return names, descs
+	return out
 }
 
 // ---------- 心跳 ----------
 
-func (s *Server) touch(name, agent, sessionID, cwd, status, desc string) *node {
-	n := s.get(name)
+func (s *Server) touch(nodeID, name, agent, sessionID, cwd, status, desc string) *node {
+	n := s.get(nodeID, name)
 	if n == nil {
 		return nil
 	}
@@ -210,18 +271,23 @@ func (s *Server) touch(name, agent, sessionID, cwd, status, desc string) *node {
 
 var ErrOffline = errors.New("recipient is not online (node unreachable); message not delivered")
 
-func (s *Server) fanout(from string, to []string, body, thread string) ([]Message, error) {
+// fanout 按 (nodeID,name) 寻址投递。to 数组每一项是 "nodeID/name" 或纯名字(同 senderNode)。
+func (s *Server) fanout(senderNode, senderName string, to []string, body, thread string) ([]Message, error) {
 	now := time.Now()
 	msgs := make([]Message, 0, len(to))
 	for _, target := range to {
-		n := s.get(target)
-		if n == nil || !n.online(now) {
+		tNode, tName := s.parseAddr(target, senderNode)
+		n := s.get(tNode, tName)
+		if n == nil {
 			return nil, fmt.Errorf("recipient %q is not online (node unreachable); message not delivered", target)
+		}
+		if !n.online(now) {
+			return nil, fmt.Errorf("recipient %q is not online (node unreachable); message not delivered", n.addr())
 		}
 		m := Message{
 			ID:     newID(),
-			From:   from,
-			To:     target,
+			From:   senderName,
+			To:     n.addr(),
 			Thread: thread,
 			Body:   body,
 			TS:     now.UnixMilli(),
@@ -306,6 +372,7 @@ func (s *Server) handler() http.Handler {
 		}
 		var b struct {
 			Name        string `json:"name"`
+			Node        string `json:"node"`
 			Description string `json:"description"`
 			Agent       string `json:"agent"`
 			SessionID   string `json:"sessionId"`
@@ -315,27 +382,26 @@ func (s *Server) handler() http.Handler {
 		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 			writeJSON(w, 400, map[string]any{"error": "bad json"}); return
 		}
-		_, err := s.register(b.Name, b.Description, b.Agent, b.SessionID, b.Cwd, b.Status)
+		_, err := s.register(b.Node, b.Name, b.Description, b.Agent, b.SessionID, b.Cwd, b.Status)
 		if err != nil {
 			writeJSON(w, 409, map[string]any{"error": err.Error()}); return
 		}
-		writeJSON(w, 200, map[string]any{"name": b.Name})
+		writeJSON(w, 200, map[string]any{"name": b.Name, "node": b.Node})
 	})
 
 	mux.HandleFunc("/api/unregister", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkSecret(r) {
 			writeJSON(w, 401, map[string]any{"error": "cluster secret required"}); return
 		}
-		name := bearer(r)
+		nid, name := identity(r)
 		if name == "" {
 			writeJSON(w, 400, map[string]any{"error": "missing name"}); return
 		}
-		writeJSON(w, 200, map[string]any{"name": name, "ok": s.unregister(name)})
+		writeJSON(w, 200, map[string]any{"name": name, "node": nid, "ok": s.unregister(nid, name)})
 	})
 
 	mux.HandleFunc("/api/names", func(w http.ResponseWriter, r *http.Request) {
-		names, descs := s.listNames()
-		writeJSON(w, 200, map[string]any{"names": names, "descriptions": descs})
+		writeJSON(w, 200, map[string]any{"nodes": s.listNodes()})
 	})
 
 	mux.HandleFunc("/api/lookup", func(w http.ResponseWriter, r *http.Request) {
@@ -343,14 +409,17 @@ func (s *Server) handler() http.Handler {
 		if q == "" {
 			writeJSON(w, 400, map[string]any{"error": "missing name"}); return
 		}
-		writeJSON(w, 200, map[string]any{"name": q, "registered": s.get(q) != nil})
+		// q 是 "nodeID/name" 或纯名字(单机, node=local)
+		nid, name := s.parseAddr(q, "local")
+		n := s.get(nid, name)
+		writeJSON(w, 200, map[string]any{"name": q, "registered": n != nil})
 	})
 
 	mux.HandleFunc("/api/heartbeat", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkSecret(r) {
 			writeJSON(w, 401, map[string]any{"error": "cluster secret required"}); return
 		}
-		name := bearer(r)
+		nid, name := identity(r)
 		if name == "" {
 			writeJSON(w, 400, map[string]any{"error": "missing name"}); return
 		}
@@ -362,11 +431,11 @@ func (s *Server) handler() http.Handler {
 			Description string `json:"description"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&b)
-		n := s.touch(name, b.Agent, b.SessionID, b.Cwd, b.Status, b.Description)
+		n := s.touch(nid, name, b.Agent, b.SessionID, b.Cwd, b.Status, b.Description)
 		if n == nil {
-			writeJSON(w, 200, map[string]any{"name": name, "online": false}); return
+			writeJSON(w, 200, map[string]any{"name": name, "node": nid, "online": false}); return
 		}
-		writeJSON(w, 200, map[string]any{"name": name, "online": true})
+		writeJSON(w, 200, map[string]any{"name": name, "node": nid, "online": true})
 	})
 
 	mux.HandleFunc("/hook/next", func(w http.ResponseWriter, r *http.Request) {
@@ -376,11 +445,11 @@ func (s *Server) handler() http.Handler {
 		if !s.checkSecret(r) {
 			writeJSON(w, 401, map[string]any{"error": "cluster secret required"}); return
 		}
-		name := bearer(r)
+		nid, name := identity(r)
 		if name == "" {
 			writeJSON(w, 400, map[string]any{"error": "missing name"}); return
 		}
-		n := s.get(name)
+		n := s.get(nid, name)
 		if n == nil {
 			writeJSON(w, 404, map[string]any{"error": "not registered"}); return
 		}
@@ -444,7 +513,15 @@ func (s *Server) handler() http.Handler {
 		if from == "" {
 			from = b.From
 		}
-		msgs, err := s.fanout(from, targets, b.Body, b.Thread)
+		senderNode := "local"
+		if nid, _ := identity(r); nid != "" {
+			senderNode = nid
+		}
+		// from 可能是 "nodeID/name", 剥离成纯名字(消息里只存名字)
+		if i := strings.Index(from, "/"); i >= 0 {
+			from = from[i+1:]
+		}
+		msgs, err := s.fanout(senderNode, from, targets, b.Body, b.Thread)
 		if err != nil {
 			writeJSON(w, 404, map[string]any{"error": err.Error()}); return
 		}
@@ -460,6 +537,19 @@ func bearer(r *http.Request) string {
 		return strings.TrimSpace(a[7:])
 	}
 	return ""
+}
+
+// identity 解析 Bearer 头为 (nodeID, name)。
+// 跨机 Bearer = "nodeID/name"; 单机 Bearer = "name"(node 默认 "local")。
+func identity(r *http.Request) (string, string) {
+	b := bearer(r)
+	if b == "" {
+		return "", ""
+	}
+	if i := strings.Index(b, "/"); i >= 0 {
+		return b[:i], b[i+1:]
+	}
+	return "local", b
 }
 
 func parseTargets(to any) []string {

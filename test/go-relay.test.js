@@ -39,13 +39,14 @@ const startGo = () => {
   return goProc;
 };
 
-const startDaemon = (name, logFile) => {
+const startDaemon = (name, logFile, node) => {
   const log = [];
   const p = spawn(process.execPath, [DAEMON], {
     env: {
       ...process.env,
       AGENTLINK_URL: base,
       AGENTLINK_CLUSTER_SECRET: SECRET, // 跨机: daemon 也要带密钥
+      ...(node ? { AGENTLINK_NODE: node } : {}),
       NAME: name,
       PI_SDK_PATH: MOCK_SDK,
       PI_CWD: dir,
@@ -161,5 +162,33 @@ describe('Go 中转跨机: 双节点互发(方案 A 集群密钥)', () => {
   test('重名注册 -> 409', async () => {
     const dup = await post('/api/register', { name: 'node-a' }, 'node-c');
     assert.equal(dup.status, 409);
+  });
+
+  test('节点+名字: 两台机器同名 agent 共存(靠节点区分)', async () => {
+    // 机器A 和 机器B 都有 pi-a(同名), 不同节点
+    const logM = join(dir, 'log-m.jsonl');
+    const m = startDaemon('pi-a', logM, 'macM');
+    const logN = join(dir, 'log-n.jsonl');
+    const n = startDaemon('pi-a', logN, 'macN');
+
+    assert.ok(await waitRegistered('macN/pi-a'), 'macN/pi-a 应注册');
+    assert.ok(await waitRegistered('macM/pi-a'), 'macM/pi-a 应注册');
+
+    // 机器M 发给 机器N 的 pi-a(显式寻址 macN/pi-a)
+    const send = await post('/api/send', { to: 'macN/pi-a', body: '同名共存测试' }, 'macM/pi-a');
+    assert.equal(send.status, 200);
+
+    // 只有 macN 的 pi-a 被注入, macM 的 pi-a 不注入
+    const injectedN = await waitInjected(logN, /同名共存测试/);
+    assert.ok(injectedN, 'macN/pi-a 应收到');
+    await new Promise((r) => setTimeout(r, 500));
+    const injectedM = await waitInjected(logM, /同名共存测试/, 1000);
+    assert.equal(injectedM, null, 'macM/pi-a 不应收到(寻址精确到节点)');
+
+    // 目录应显示两个带节点的条目
+    const names = await get('/api/names');
+    const addrs = (names.json.nodes || []).map((x) => x.addr);
+    assert.ok(addrs.includes('macM/pi-a'));
+    assert.ok(addrs.includes('macN/pi-a'));
   });
 });

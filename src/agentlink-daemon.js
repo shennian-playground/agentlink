@@ -40,6 +40,8 @@ import { loadAndProbe } from './driver-contracts.js';
 // ---------- 配置 ----------
 const URL_ = (process.env.AGENTLINK_URL || 'http://127.0.0.1:7777').replace(/\/+$/, '');
 const NAME = (process.env.NAME || process.env.AGENTLINK_NAME || '').trim();
+// 跨机节点 ID(机器/实例)。单机不设 = 单节点, 兼容现有 relay。
+const NODE = (process.env.AGENTLINK_NODE || '').trim();
 const WAIT = Math.max(0, Number(process.env.AGENTLINK_WAIT ?? 300));
 const DRIVER_NAME = (process.env.AGENTLINK_DRIVER || 'pi').trim();
 const CWD = process.env.AGENTLINK_CWD || process.env.PI_CWD || process.cwd();
@@ -97,7 +99,7 @@ if (INSTRUCTION_FILE) {
 if (INSTRUCTION_EXTRA) instruction += '\n\n' + INSTRUCTION_EXTRA;
 
 // ---------- 信箱客户端 ----------
-const client = new Client({ url: URL_, name: NAME });
+const client = new Client({ url: URL_, name: NAME, node: NODE || undefined });
 
 // 取驱动内部会话 id(claude sessionId / pi sessionFile / codex threadId / dsh __sessionId /
 // opencode sessionID)。优先 driver.captureSessionId(session)(五家已实现), 缺时兜底常见字段。
