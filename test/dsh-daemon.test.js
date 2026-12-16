@@ -48,7 +48,8 @@ test('dsh daemon（/wake 范式）e2e：mail → wake 投到 dsh-wake-relay', { 
     daemon = createDshDaemon({ name: 'main', relayUrl: base, dsh, pollMs: 50, log: () => {} });
     timer = setInterval(() => daemon.run().catch(() => {}), 50);
 
-    // 派一封信（from=alice 经 Bearer 鉴权）
+    // 派一封信（from=alice 经 Bearer 鉴权）; 先等 daemon enroll 完(I16 收件人必须已注册)
+    await waitFor(() => store.isRegistered('dsh-main'));
     const send = await post(base, '/api/send', {
       to: 'dsh-main', body: '开会提醒',
     }, 'alice');
@@ -85,6 +86,7 @@ test('dsh daemon：503（session 不存在）→ 同 event_id 重试，session �
     daemon = createDshDaemon({ name: 'main', relayUrl: base, dsh, pollMs: 50, log: () => {} });
     timer = setInterval(() => daemon.run().catch(() => {}), 50);
 
+    await waitFor(() => store.isRegistered('dsh-main'));
     const send = await post(base, '/api/send', { to: 'dsh-main', body: '重试我' }, 'alice');
     assert.equal(send.status, 200);
 

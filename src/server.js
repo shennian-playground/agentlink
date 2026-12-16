@@ -364,7 +364,12 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         if (!targets.length) return json(res, 400, { error: 'missing "to" (a peer name or an array)' });
         if (!text) return json(res, 400, { error: 'missing "body"' });
         const from = isAdmin ? String(body.from || 'admin') : name;
-        const msgs = store.fanout({ from, to: targets, body: text, thread: body.thread ? String(body.thread) : undefined });
+        let msgs;
+        try {
+          msgs = store.fanout({ from, to: targets, body: text, thread: body.thread ? String(body.thread) : undefined });
+        } catch (e) {
+          return json(res, 404, { error: e.message });
+        }
         return json(res, 200, { thread: msgs[0].thread, to: msgs.map((m) => m.to), count: msgs.length });
       }
 
@@ -459,6 +464,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const instruction = String(body.instruction ?? '').trim();
         if (!to) return json(res, 400, { error: 'missing "to"' });
         if (!instruction) return json(res, 400, { error: 'missing "instruction"' });
+        if (!store.isRegistered(to)) return json(res, 404, { error: `recipient "${to}" is not registered (node unreachable); handoff not queued` });
         const title = body.title ? String(body.title).trim().slice(0, 120) : '';
         // 会话: 复用已有 thread(同线交接), 或新开一条(默认给个可读 thread 键)
         const threadId = String(body.thread || '').trim() || `ch_${to}_${Date.now().toString(36)}`;

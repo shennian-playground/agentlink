@@ -49,11 +49,14 @@ describe('Store:注册/信箱/fanout(沙箱目录)', () => {
     assert.equal(s.unreadCount('x'), 0, 'ACK 后应空');
   });
 
-  test('发信给未注册名也能投递(盲发),只是不可被发现', () => {
+  test('I16: 未注册收件人 fanout 原地拒绝; addMessage 仅内部原语', () => {
     const s = new Store(join(dir, 'f3'), { persist: false });
-    s.addMessage({ from: 'a', to: 'ghost', body: 'to-ghost' });
-    assert.equal(s.unreadCount('ghost'), 1, '未注册名也能收信');
-    assert.ok(!s.isRegistered('ghost'), '但未注册,lookup 不可见');
+    s.register('a');
+    assert.throws(() => s.fanout({ from: 'a', to: 'ghost', body: 'to-ghost' }), /not registered/);
+    assert.equal(s.unreadCount('ghost'), 0, '不建幽灵邮箱');
+    // addMessage 是内部原语(ACK/handoff 用), 不做注册门禁——门禁在 fanout 与 handoff
+    s.addMessage({ from: 'a', to: 'ghost', body: 'internal' });
+    assert.equal(s.unreadCount('ghost'), 1);
   });
 
   test('目录 = 当前注册名', () => {

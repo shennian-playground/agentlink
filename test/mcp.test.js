@@ -84,17 +84,23 @@ describe('MCP 工具调用链', () => {
     assert.match(toolText(r), /Nothing arrived|one-shot/i);
   });
 
-  test('未注册名能盲投发信（email 式）；read 未注册 -> 空信箱（不报错）', async () => {
+  test('I16: 发往未注册收件人原地报错(节点不通); read 未注册 -> 空信箱（不报错）', async () => {
     await rpc('tools/call', { name: 'register', arguments: { name: 'bob2' } }, 'bob2');
-    // 发：ghost 未注册，用 bearer 当 from 照样能盲投
+    // 给已注册的 bob2 发信正常(发送方 ghost 未注册不是门禁对象, 门禁只查收件人)
     const sent = await rpc('tools/call', { name: 'send_message', arguments: { to: 'bob2', body: 'blind' } }, 'ghost');
     assert.match(toolText(sent), /Sent/i);
-    // 读：ghost 未注册，read 返回空信箱（无信可读，不算错）
+    // 给不存在的名字发: 原地返回错误, 不建幽灵邮箱
+    const bad = await rpc('tools/call', { name: 'send_message', arguments: { to: 'nobody-xyz', body: 'x' } }, 'ghost');
+    assert.ok(bad.result === undefined || bad.error, '未注册收件人应报错: ' + JSON.stringify(bad));
+    assert.match(JSON.stringify(bad), /not registered/i);
+    // read：ghost 未注册，read 返回空信箱（无信可读，不算错）
     const read = await rpc('tools/call', { name: 'read', arguments: {} }, 'ghost');
     assert.match(toolText(read), /No unread|empty/i);
-    // 而 bob2 能读到 ghost 盲投来的那封
+    // 而 bob2 能读到 ghost 发来的那封; nobody-xyz 无邮箱
     const bobRead = await rpc('tools/call', { name: 'read', arguments: {} }, 'bob2');
     assert.match(toolText(bobRead), /blind/);
+    const nobodyRead = await rpc('tools/call', { name: 'read', arguments: {} }, 'nobody-xyz');
+    assert.match(toolText(nobodyRead), /No unread|empty/i);
   });
 });
 describe('无头连接 + 会话内 register（名字不写死）', () => {

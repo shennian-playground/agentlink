@@ -38,6 +38,14 @@ export const validName = (n) => typeof n === 'string' && NAME_RE.test(n);
  * This bounds the directory to "names currently registered" — it cannot grow
  * without someone explicitly registering.
  *
+ * Mailbox scope (I16): the mailbox queues ONLY for registered names. A
+ * registered peer that is busy (daemon serially driving) or momentarily
+ * between turns still gets queued delivery — that queueing is intrinsic to
+ * agents (one turn at a time). An UNREGISTERED name is a dead node: fanout
+ * refuses it in place and creates no ghost mailbox. `addMessage` stays the
+ * internal primitive (ACKs/handoff); the registered-recipient gate lives
+ * in `fanout` (pre-validated, all-or-nothing) plus the handoff handler.
+ *
  * Persistence: the directory (registered names) is small and always mirrored to
  * disk so a session keeps its identity across a relay restart. The unread message
  * set is persisted only when `persist=true`; by default messages live in memory
@@ -328,8 +336,8 @@ export class Store extends EventEmitter {
 
   /**
    * Add one message to a single recipient name. Pairwise only — fanout lives in
-   * the caller. The recipient need not be registered to receive (typos are the
-   * sender's problem), but only registered names are discoverable via lookup.
+   * the caller. Internal primitive (ACK markers, handoff): callers that accept
+   * user/agent addressing must gate on registration themselves (fanout does).
    */
   addMessage({ from, to, body, thread, ack, received, id: presetId }) {
     // id 可预设(交接指令需要把「本条 id」写进 body, 接收方 ack-apply 时指向它);
@@ -358,9 +366,19 @@ export class Store extends EventEmitter {
     return msg;
   }
 
-  /** Fan out one body to N recipient names; returns the N created messages. */
+  /**
+   * Fan out one body to N recipient names; returns the N created messages.
+   * I16: every target must be REGISTERED (an existing node). An unregistered
+   * target fails the whole fanout in place — nothing is delivered and no
+   * ghost mailbox is created. Registered-but-busy peers queue normally.
+   */
   fanout({ from, to, body, thread }) {
     const targets = Array.isArray(to) ? to : [to];
+    for (const t of targets) {
+      if (!this.isRegistered(String(t))) {
+        throw Object.assign(new Error(`recipient "${t}" is not registered (node unreachable); message not queued`), { code: -32000 });
+      }
+    }
     const th = thread || rid('th');
     return targets.map((t) => {
       const m = this.addMessage({ from, to: t, body, thread: th });

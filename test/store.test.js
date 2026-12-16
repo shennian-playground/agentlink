@@ -68,6 +68,7 @@ describe('send / inbox / read-to-empty', () => {
     assert.equal(s.unreadCount('a'), 0);
   });
   test('扇出：N 个独立一对一，每个收件人各一份', () => {
+    s.register('c'); s.register('d');
     const msgs = s.fanout({ from: 'a', to: ['b', 'c', 'd'], body: 'fan' });
     assert.equal(msgs.length, 3);
     assert.equal(s.unreadCount('b'), 1);
@@ -75,6 +76,7 @@ describe('send / inbox / read-to-empty', () => {
     assert.equal(s.unreadCount('d'), 1);
   });
   test('扇出同 thread：N 份共享同一 thread id', () => {
+    s.register('c');
     const msgs = s.fanout({ from: 'a', to: ['b', 'c'], body: 'fan' });
     assert.equal(msgs[0].thread, msgs[1].thread);
   });
@@ -87,6 +89,7 @@ describe('send / inbox / read-to-empty', () => {
     assert.equal(s.unreadCount('b'), 0);
   });
   test('inbox 只看自己的线', () => {
+    s.register('c');
     s.fanout({ from: 'a', to: ['b', 'c'], body: 'x' });
     const b = s.inbox('b');
     assert.equal(b.length, 1);
@@ -102,10 +105,12 @@ describe('send / inbox / read-to-empty', () => {
     assert.equal(t.length, 3);
     assert.ok(t.every((m) => m.thread === th));
   });
-  test('未注册名也能收信（信箱盲投，email 式）', () => {
-    const msgs = s.fanout({ from: 'a', to: 'zzz', body: 'blind' });
-    assert.equal(msgs.length, 1);
-    assert.equal(s.unreadCount('zzz'), 1);
+  test('未注册收件人(I16): 节点不通原地拒绝, 不建幽灵邮箱', () => {
+    assert.throws(() => s.fanout({ from: 'a', to: 'zzz', body: 'blind' }), /not registered/);
+    assert.equal(s.unreadCount('zzz'), 0, '不建幽灵邮箱');
+    // 扇出一批里混入未注册: 整批拒绝, 已注册的也零投递
+    assert.throws(() => s.fanout({ from: 'a', to: ['b', 'zzz'], body: 'x' }), /not registered/);
+    assert.equal(s.unreadCount('b'), 0, '全量预检, 零投递');
   });
 });
 

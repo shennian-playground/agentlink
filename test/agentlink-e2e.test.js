@@ -283,6 +283,8 @@ describe('跨设备 relay-sync(本地信箱 ↔ 中央 relay)', () => {
   after(() => relaySrv?.close());
 
   test('本地发 → relay 收:tick 推出去', async () => {
+    // I16: 收件人必须先在 relay 注册(bob)
+    await fetch(`${relayBase}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'bob' }) });
     const sync = makeRelaySync({ url: relayBase, names: ['alice'], pollMs: 50 });
     const local = sync.local;
     // 模拟:alice 发信给 bob(本机),tick 推出去
@@ -297,6 +299,8 @@ describe('跨设备 relay-sync(本地信箱 ↔ 中央 relay)', () => {
   });
 
   test('relay 发 → 本地收:tick 拉进来', async () => {
+    // I16: carol 先在 relay 注册, 否则发往未注册名被拒
+    await fetch(`${relayBase}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'carol' }) });
     const sync = makeRelaySync({ url: relayBase, names: ['carol'], pollMs: 50 });
     // 直接往 relay 发信给 carol(模拟另一台机器)
     await fetch(`${relayBase}/api/send`, {
