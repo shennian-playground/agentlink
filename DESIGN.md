@@ -10,26 +10,25 @@
 
 ## 0. 主次（2026-12-16 定）：单机内部第一，其余冻结
 
-**主链 = 单机内部闭环**，也是本项目现在唯一在做的事：
+**主链 = 单机一个进程全管**，也是本项目现在唯一在做的事：
 
 ```
-relay(store/server/mcp-protocol)
-   ├─ /mcp         agent 侧：register + send_message
-   ├─ /hook/next   daemon 侧：事件推送收信
-   └─ /api/events  面板侧：SSE 观测
-        │
-agentlink-daemon  守一个会话：注册 → 挂 /hook/next → 收到就 driver.drive 注入
+一个进程(agentlink)  src/index.js serve
+   ├─ HTTP relay: /mcp /api/* + 面板静态伺服
+   ├─ 收信任务×N   每 agent 一个: 注册名字 → 订阅 store 消息 → 收到就 driver.drive 注入
+   ├─ store        名字目录 + 历史 + 事件总线(全在这一个进程)
+   └─ 面板         只读观测台
         │
 drivers/          pi / claude / codex / dsh / opencode（各家官方 SDK）
-        │
-panel/            只读观测台
 ```
 
-判断标准：**这条链每个环节都必须在本机跑通，且不需要第二台机器就能演示完整闭环。**
+判断标准：**一个进程把 relay + 所有 agent 收信任务全管起来，本机闭环，不需要第二台机器。**
+
+（daemon 独立进程模式保留为兼容层，serve 主推单进程。详见 [`docs/DECISION-single-process.md`](docs/DECISION-single-process.md)。）
 
 跨机器/跨网/旁路（relay-sync、进程内信箱 CLI、dsh 第二套 daemon、监工 watch 远程历史、`0.0.0.0` 联网面）全部冻结在 `src/remote/`——**代码一行没删，但不维护、不研究、不进主测试套件**。以后真要做，**从这里恢复当新立项**。
 
-**跨机第一版（2026-12-17，新增）：Go 单二进制中转**（`go/relay/`）——不替代主链，是与主链并行的一条投递层：node daemon 加 `AGENTLINK_CLUSTER_SECRET` 就能连它，双节点端到端已跑通（`test/go-relay.test.js`）。详见 [`docs/DECISION-cross-machine-go-relay.md`](docs/DECISION-cross-machine-go-relay.md)。
+**跨机第一版（2026-12-17，新增）：Go 单二进制中转**（`go/relay/`）——不替代主链，是与主链并行的一条投递层：单进程(agentlink serve)加 `AGENTLINK_CLUSTER_SECRET` 就能连它，双节点端到端已跑通（`test/go-relay.test.js`）。详见 [`docs/DECISION-cross-machine-go-relay.md`](docs/DECISION-cross-machine-go-relay.md)。
 
 详见 [`docs/DECISION-single-machine-first.md`](docs/DECISION-single-machine-first.md)。
 

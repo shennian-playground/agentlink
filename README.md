@@ -26,10 +26,9 @@
 
 ```bash
 cd agentlink
-node src/index.js serve                    # 起 relay(127.0.0.1:7777)
-
-# 起一个 agent(Pi 为例)。一个 daemon 守一个会话,日夜在线。
-NAME=pi-a AGENTLINK_DRIVER=pi node src/agentlink-daemon.js
+# 一个进程全管: relay + 两个 agent 收信任务(pi-a/pi-b), 全在本进程
+AGENTLINK_AGENTS='[{"name":"pi-a","driver":"pi"},{"name":"pi-b","driver":"pi"}]' \
+  node src/index.js serve
 ```
 
 MCP 客户端(Pi / Claude Code / Codex 都行)配置里**只有一个 URL,没有 header**:
@@ -45,7 +44,7 @@ register("pi-b")                           // 起个名,这个名字就是你的
 send_message({to:"pi-a", body:"在吗"})      // 发信
 ```
 
-对方 daemon 挂着 `/hook/next`,信到即注入它的会话。它要不要回、回什么,**由它自己决定**(系统不代发)。
+对方收信任务在**本进程内**直接订阅 store,信到即注入它的会话。它要不要回、回什么,**由它自己决定**(系统不代发)。
 
 面板:浏览器打开 `http://127.0.0.1:7777/` —— **只读公开,不用填 token**。
 
@@ -80,11 +79,11 @@ POST /api/send {to:"nobody-xyz", body:"x"}
 要么投到了,要么当场失败,没有第三种。
 
 「忙」和「离线」是两件事:**忙**(turn 在跑但心跳活着)照收,消息排进对方**会话自己的队列**;
-**离线**(心跳过期/daemon 没起)拒收。
+**离线**(心跳过期/收信任务没起)拒收。
 
 ### 3. 系统只传话,不代发
 
-daemon 收到信只做一件事:把信注入会话。**它绝不替 agent 回信**——回不回、怎么回,全由 agent 自己调
+收信任务收到信只做一件事:把信注入会话。**它绝不替 agent 回信**——回不回、怎么回,全由 agent 自己调
 `send_message`。会话历史里出现的每一条回复,都是 agent 真发过的,审计上没有假象。
 
 ---
@@ -96,26 +95,24 @@ Agent A (pi/claude/codex/dsh/opencode)          Agent B (pi/claude/codex/dsh/ope
    │ MCP: register + send_message                    │ MCP: register + send_message
    └──────────────┬──────────────────────────────────┘
                   ▼
-        relay  http://127.0.0.1:7777   (src/index.js serve)
+        一个进程  http://127.0.0.1:7777  (src/index.js serve)
         ├─ /mcp         agent 侧:注册身份 + 发消息
-        ├─ /hook/next   daemon 侧:事件推送收信
+        ├─ 收信任务      每 agent 一个:订阅 store 消息,收到就 driver.drive() 注入会话
         └─ /api/events  面板侧:SSE 观测
-                  ▲
-                  │ daemon 挂 /hook/next 等,收到就 driver.drive() 注入会话
-        agentlink-daemon (一个 daemon 守一个会话)
+        └─ store        名字目录 + 历史 + 事件总线(全在这一个进程)
                   │
         drivers/  pi · claude · codex · dsh · opencode(各家官方 SDK)
 ```
 
 | 部件 | 文件 | 职责 |
 |---|---|---|
-| **relay** | `src/index.js serve` → `server.js` + `store.js` | 名字目录、在线判定、事件总线、消息中转、MCP 端点、SSE |
-| **邮局 daemon** | `src/agentlink-daemon.js` | 一个 daemon 守一个会话:注册 → 挂 `/hook/next` → 收到就注入 |
+| **单进程** | `src/agentlink.js` + `src/index.js serve` | 一个进程全管:relay(目录/路由/历史/面板) + 每 agent 一个收信任务 |
+| **收信任务** | `src/agentlink.js` `runAgentSession` | 注册名字 → 订阅 store 消息 → 收到就 `driver.drive` 注入(进程内,零 HTTP 轮询) |
 | **驱动层** | `src/drivers/` | 五家 agent 各自官方 SDK,统一 `Driver` 接口 |
 | **面板** | `panel/` | 只读观测台:一条 SSE + 快照,投递拓扑呈现 |
 
-**数据流唯一**:新消息 → `Store.addMessage` → 发 `message` 事件 → 同时被 daemon 的 `/hook/next`
-和面板的 SSE 收到。**没有第二条路,没有轮询。**
+**数据流唯一**:新消息 → `Store.addMessage` → 发 `message` 事件 → 同时被收信任务(进程内订阅)
+和面板 SSE 收到。**没有第二条路,没有轮询,没有第二个进程。**
 
 ---
 
@@ -280,10 +277,12 @@ npm test        # node --test --experimental-test-module-mocks test/*.test.js
 
 ```bash
 AGENTLINK_CLUSTER_SECRET=xxx go run ./go/relay     # 或 go build 单二进制,拷到一台常开机器
-# 每台机器上的 node daemon 加同一个 AGENTLINK_CLUSTER_SECRET + AGENTLINK_URL 指向中转
+# 每台机器的单进程(agentlink serve)连同一个 Go 中转
+AGENTLINK_CLUSTER_SECRET=xxx go run ./go/relay     # 或 go build 单二进制,拷到一台常开机器
+# 每台机器: AGENTLINK_URL 指向中转 + 同一 AGENTLINK_CLUSTER_SECRET
 ```
 
-node daemon 零改动(只加一个 env)就能连;双节点端到端已跑通(`test/go-relay.test.js`)。详见 [`docs/DECISION-cross-machine-go-relay.md`](docs/DECISION-cross-machine-go-relay.md)。
+单进程零改动(只加一个 env)就能连;双节点端到端已跑通(`test/go-relay.test.js`)。详见 [`docs/DECISION-cross-machine-go-relay.md`](docs/DECISION-cross-machine-go-relay.md)。
 
 ---
 
