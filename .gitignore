@@ -3,3 +3,8 @@ data/
 *.log
 .env
 .DS_Store
+
+# Go 构建产物
+*.exe
+agentlink-go-relay
+go/relay/agentlink-go-relay

@@ -3,10 +3,11 @@
 // src/mcp-protocol.js for the JSON-RPC handler.
 // Addressing: a name IS the address and the credential. No tokens, no boxes.
 export class Client {
-  constructor({ url, name, admin }) {
+  constructor({ url, name, admin, clusterSecret }) {
     this.url = String(url || 'http://127.0.0.1:7777').replace(/\/+$/, '');
     this.name = name || '';
     this.admin = admin || '';
+    this.clusterSecret = clusterSecret || process.env.AGENTLINK_CLUSTER_SECRET || '';
   }
 
   _headers() {
@@ -14,6 +15,8 @@ export class Client {
     // Admin operations use the admin token; normal operations use the name.
     const cred = this.admin || this.name;
     if (cred) h.authorization = 'Bearer ' + cred;
+    // 跨机模式: 集群共享密钥(方案 A)。单机不设 = 不鉴权, 向后兼容。
+    if (this.clusterSecret) h['x-agentlink-secret'] = this.clusterSecret;
     return h;
   }
 
@@ -24,6 +27,7 @@ export class Client {
       const h = { 'content-type': 'application/json', accept: 'application/json' };
       const cred = admin ? (this.admin || this.name) : (this.name || this.admin);
       if (cred) h.authorization = 'Bearer ' + cred;
+      if (this.clusterSecret) h['x-agentlink-secret'] = this.clusterSecret;
       const res = await fetch(this.url + pathname, {
         method,
         headers: h,
