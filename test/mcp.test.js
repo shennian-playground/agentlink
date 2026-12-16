@@ -1,5 +1,5 @@
 // mcp.test.js — MCP 端点测试。模拟外部 MCP 客户端 POST JSON-RPC 到 /mcp，测工具调用链。
-// 覆盖：initialize 握手、tools/list（5 个工具）、register/send_message/unread_count/read/listen。
+// 覆盖：initialize 握手、tools/list（2 个工具）、register/send_message(I17 同步在线)。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -45,15 +45,15 @@ describe('MCP 握手与工具目录', () => {
     const r = await rpc('initialize', {});
     assert.equal(r.result.serverInfo.name, 'agentlink');
   });
-  test('tools/list -> 3 个工具（register/send_message/read；unread_count/listen 已瘦身删除）', async () => {
+  test('tools/list -> 2 个工具（register/send_message；邮箱工具已瘦身删除）', async () => {
     const r = await rpc('tools/list', {});
     const names = r.result.tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ['read', 'register', 'send_message']);
+    assert.deepEqual(names, ['register', 'send_message']);
   });
 });
 
 describe('MCP 工具调用链', () => {
-  test('register + send_message + read 全链路（无 unread_count 探活）', async () => {
+  test('register + send_message 全链路（在线投递，无邮箱工具）', async () => {
     const reg = await rpc('tools/call', { name: 'register', arguments: { name: 'bob' } }, 'bob');
     assert.match(toolText(reg), /bob/);
 
@@ -61,38 +61,25 @@ describe('MCP 工具调用链', () => {
     const sent = await rpc('tools/call', { name: 'send_message', arguments: { to: 'bob', body: 'mcp hi' } }, 'alice');
     assert.match(toolText(sent), /bob|sent|ok/i);
 
-    // bob 直接 read 取走即焚（没有 unread_count 探活工具了）
-    const read = await rpc('tools/call', { name: 'read', arguments: {} }, 'bob');
-    assert.match(toolText(read), /mcp hi/);
-
-    const read2 = await rpc('tools/call', { name: 'read', arguments: {} }, 'bob');
-    assert.match(toolText(read2), /No unread|empty/i);
+    // 投递已落地历史窗（面板可见）；收信靠事件通道（/hook/next），不在 MCP 工具里
+    const all = await (await fetch(base + '/api/all')).json();
+    assert.ok(all.messages.some((m) => m.to === 'bob' && m.body === 'mcp hi'));
   });
 
-  test('已删工具(unread_count/listen)调用返回 unknown tool，不再是邮箱功能', async () => {
-    for (const gone of ['unread_count', 'listen']) {
+  test('已删工具(unread_count/listen/read)调用返回 unknown tool', async () => {
+    for (const gone of ['unread_count', 'listen', 'read']) {
       const r = await rpc('tools/call', { name: gone, arguments: {} }, 'bob');
       assert.match(JSON.stringify(r), /unknown tool/i, `${gone} 应已不存在: ${JSON.stringify(r)}`);
     }
   });
 
-  test('I16: 发往未注册收件人原地报错(节点不通); read 未注册 -> 空信箱（不报错）', async () => {
+  test('I17: 发往离线/未注册收件人原地报错', async () => {
     await rpc('tools/call', { name: 'register', arguments: { name: 'bob2' } }, 'bob2');
-    // 给已注册的 bob2 发信正常(发送方 ghost 未注册不是门禁对象, 门禁只查收件人)
     const sent = await rpc('tools/call', { name: 'send_message', arguments: { to: 'bob2', body: 'blind' } }, 'ghost');
     assert.match(toolText(sent), /Sent/i);
-    // 给不存在的名字发: 原地返回错误, 不建幽灵邮箱
     const bad = await rpc('tools/call', { name: 'send_message', arguments: { to: 'nobody-xyz', body: 'x' } }, 'ghost');
-    assert.ok(bad.result === undefined || bad.error, '未注册收件人应报错: ' + JSON.stringify(bad));
-    assert.match(JSON.stringify(bad), /not registered/i);
-    // read：ghost 未注册，read 返回空信箱（无信可读，不算错）
-    const read = await rpc('tools/call', { name: 'read', arguments: {} }, 'ghost');
-    assert.match(toolText(read), /No unread|empty/i);
-    // 而 bob2 能读到 ghost 发来的那封; nobody-xyz 无邮箱
-    const bobRead = await rpc('tools/call', { name: 'read', arguments: {} }, 'bob2');
-    assert.match(toolText(bobRead), /blind/);
-    const nobodyRead = await rpc('tools/call', { name: 'read', arguments: {} }, 'nobody-xyz');
-    assert.match(toolText(nobodyRead), /No unread|empty/i);
+    assert.ok(bad.result === undefined || bad.error, '离线收件人应报错: ' + JSON.stringify(bad));
+    assert.match(JSON.stringify(bad), /not online/i);
   });
 });
 describe('无头连接 + 会话内 register（名字不写死）', () => {
@@ -120,9 +107,9 @@ describe('无头连接 + 会话内 register（名字不写死）', () => {
     // A 发信（不带任何名字头），应自动以 headless-a 为发件人
     const sent = await call('tools/call', { name: 'send_message', arguments: { to: 'headless-b', body: 'hi from A no-header', thread: 'headless-1' } }, sidA);
     assert.equal(sent.json.result.structuredContent.id.startsWith('msg_'), true);
-    // B 读信，from 应为 headless-a
-    const readB = await call('tools/call', { name: 'read', arguments: {} }, sidB);
-    const msgs = readB.json.result.structuredContent.messages;
+    // B 的信已投递落地（历史窗可见，from 应为 headless-a）
+    const allB = await (await fetch(base + '/api/all')).json();
+    const msgs = allB.messages.filter((m) => m.to === 'headless-b');
     assert.equal(msgs.length, 1);
     assert.equal(msgs[0].from, 'headless-a');
     assert.equal(msgs[0].body, 'hi from A no-header');

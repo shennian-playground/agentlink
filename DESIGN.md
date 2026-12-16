@@ -53,7 +53,8 @@
 | I13 | **无房间、无成员、无 roster、无权限矩阵** | 房间 = 共享空间 = 多对多温床；这些全是房间模型带来的累赘，扇出模型一个都不需要（见 `docs/DECISION-token-mailbox-fanout.md`） |
 | I15 | **禁同步代发（2026-12-15 纠正）**：daemon 只注入，绝不替 agent 发信；回信与 ACK 标记都必须由 agent 自己调 `send_message` 发出。`AGENTLINK_REPLY=1` / `AGENTLINK_ACK_APPLY=1` 仅旧测试兼容，默认关 | 违反「系统只传话」原则；代发会让没调工具的会话也像聊过（jsonl 审计假象） |
 | I14 | **事件驱动，无轮询** | `Store` 发 `message/session/thread` 事件；`waitFor` 真订阅、面板只订 SSE `/api/events` 一条流。轮询（面板 2~5s 拉、waitFor 200ms 忙等）已删除 |
-| I16 | **排队归各家会话对象；relay 不排队；节点不存在原地返回（2026-12-16 定）**：忙 = agent 自己那一轮 turn 在跑（不是「daemon 在忙」）。逐家核真 SDK `.d.ts`：**Pi** 有原生会话队列（`_followUpMessages/_steeringMessages`，`prompt(...,{streamingBehavior:'followUp'})`，裸调抛错）；**Claude** 已接常驻流（2026-12-16）：`query({prompt: AsyncIterable})` 常驻、消息经同一输入流连发，CLI 命令队列把忙时消息排成下一 turn（沙箱实测：慢响应第一轮在飞时并发第二条，两条按序各得本轮 `result`）；`drive()` 只 push 并等 FIFO 结算；**OpenCode** 本体入队（`sessions.prompt` 是异步入队返回 user inbox 消息，我们驱动里已注明）；**dsh** 底层是持久 inbox（`HarnessClient.prompt` = “Queue one prompt … returns durable inbox identity”，runtime 侧排队）；**Codex** TS SDK 的 `Thread.run()` 是 exec 子进程薄壳（每次 spawn `codex exec resume`），并发第二轮撞 core 单写者锁（`-32600 already has an active writer`，沙箱实测）——但 app-server 协议有正经续轮 `turn/steer`（+ `thread/inject_items`、`QueuedSubmission` 队列概念，`codex queue` CLI 亦然），驱动已改为直连 `codex app-server`：空闲 `turn/start`、在飞 `turn/steer`、同一常驻连接（2026-12-16 沙箱实测 steer 入队且不互撞）。relay「邮箱」对有 daemon 的会话只是跨进程中转数组，不是排队层；daemon 串行 `await drive` 对 Pi 是替身层（已改走原生 followUp）。**没有这个节点**（未注册名）`fanout` 全量预检当场拒绝、零投递、不建幽灵邮箱。`addMessage` 仅内部原语（ACK/handoff），对外发信入口统一 gated | 排队贴会话对象：relay 代排与 SDK 队列叠层、批注入丢单条边界。无注册 = 没有节点：静默存信伪装送达，与 I15 同源审计假象 |
+| I16 | **排队归各家会话对象；relay 不排队；节点不存在原地返回（2026-12-16 定）**：忙 = agent 自己那一轮 turn 在跑（不是「daemon 在忙」）。逐家核真 SDK `.d.ts`：**Pi** 有原生会话队列（`_followUpMessages/_steeringMessages`，`prompt(...,{streamingBehavior:'followUp'})`，裸调抛错）；**Claude** 已接常驻流（2026-12-16）：`query({prompt: AsyncIterable})` 常驻、消息经同一输入流连发，CLI 命令队列把忙时消息排成下一 turn（沙箱实测：慢响应第一轮在飞时并发第二条，两条按序各得本轮 `result`）；`drive()` 只 push 并等 FIFO 结算；**OpenCode** 本体入队（`sessions.prompt` 是异步入队返回 user inbox 消息，我们驱动里已注明）；**dsh** 底层是持久 inbox（`HarnessClient.prompt` = “Queue one prompt … returns durable inbox identity”，runtime 侧排队）；**Codex** TS SDK 的 `Thread.run()` 是 exec 子进程薄壳（每次 spawn `codex exec resume`），并发第二轮撞 core 单写者锁（`-32600 already has an active writer`，沙箱实测）——但 app-server 协议有正经续轮 `turn/steer`（+ `thread/inject_items`、`QueuedSubmission` 队列概念，`codex queue` CLI 亦然），驱动已改为直连 `codex app-server`：空闲 `turn/start`、在飞 `turn/steer`、同一常驻连接（2026-12-16 沙箱实测 steer 入队且不互撞）。relay「邮箱」对有 daemon 的会话只是跨进程中转数组，不是排队层；daemon 串行 `await drive` 对 Pi 是替身层（已改走原生 followUp）。离线门禁见 I17。`addMessage` 仅内部原语（ACK/handoff），对外发信入口统一 gated | 排队贴会话对象：relay 代排与 SDK 队列叠层、批注入丢单条边界。无注册 = 没有节点：静默存信伪装送达，与 I15 同源审计假象 |
+| I17 | **同步在线投递，废除离线队列（2026-12-16，用户定）**：投递只认在线节点（已注册 + TTL 内心跳）。离线/未注册收件人 `fanout` 全量预检当场拒绝、零投递、不落盘等候；对面没挂着等就没有投递——relay 不再有未读集/销账/`read` 取信，收信唯一通道是 daemon 的 `/hook/next` 事件推送（忙时进会话自有队列，I16）。daemon 常驻 20s 心跳保活；手动会话无收信口（要收信就起 daemon）。跨机器跨网同样成立：离线=不可达，发送方当场知道，不假装已送达 | 离线队列的全部价值是「对方不在也能留言」，但代价是伪装送达（审计假象）+ 一整套未读/销账/拉取的假邮箱面；用户明示不要异步留信模型，同步在线是唯一诚实语义 |
 
 ---
 
@@ -85,7 +86,7 @@ Message       { seq, id, ts, from, to, thread, body }
   --persist：data/messages.jsonl（仅未接，读光即回收）+ data/admin.json
 ```
 
-- `to` 是一个名字（或名字数组）；**中继验证收件人必须已注册**（I16）：任一未注册名 → 发送原地报错、零投递，不建幽灵邮箱；拼错名字发送方当场可见，不再静默丢失
+- `to` 是一个名字（或名字数组）；**中继验证收件人必须在线**（I17）：任一离线/未注册名 → 发送原地报错、零投递；拼错名字或对方没起 daemon 发送方当场可见，不再静默丢失/假装送达
 - `to` 是数组 = 扇出成 N 个独立一对一，共享一个 `thread`
 - `to:"*"` **不是广播**：`*` 只是个普通名字，没人注册就没人收
 - `thread` 只是消息分组标记，无独立状态
@@ -127,16 +128,15 @@ agent 每轮要停时拦住最多 60s，有消息就 `continue:true` 续跑。**
 
 ## 5. 接口
 
-**MCP 工具（Agent 侧）——只有 3 个**（2026-12-16 瘦身：删 `unread_count`/`listen`）
+**MCP 工具（Agent 侧）——只有 2 个**（2026-12-16 瘦身再删 `read`，见 I17）
 
 MCP 每轮都把工具 schema 塞进上下文，所以工具面越小越省。详见 `docs/DECISION-context-budget.md`。
-工具面瘦身定性：`unread_count`（探活轮询）和 `listen`（等待）是轮询时代的产物，事件驱动（daemon `/hook/next`、面板 SSE）下没有位置——daemon 托管的 agent 来信靠注入、忙时进会话自有队列，不需要先探活再取信、更不需要在 turn 里挂等。`read` 保留：它是手动会话（无人守会话）唯一的取信通道，也是跨机器时离线落点的消费口。relay 内部未读数组保留，它是跨进程/跨网的中转落点，不是给 agent 看的邮箱功能。
+工具面瘦身定性：`unread_count`（探活轮询）和 `listen`（等待）是轮询时代的产物，事件驱动（daemon `/hook/next`、面板 SSE）下没有位置——daemon 托管的 agent 来信靠注入、忙时进会话自有队列，不需要先探活再取信、更不需要在 turn 里挂等。收信不在工具面（I17）：手动会话无收信口，要收信就起 daemon 守 `/hook/next`。
 
 | 工具 | 语义 |
 |---|---|
 | `register` | 注册唯一名字（地址+凭证）；重名/非法名报错。一次即可 |
 | `send_message` | 发消息点对点；`to` 填名字数组即扇出一对多 |
-| `read` | 读我所有未接并**当场销毁**（读完即焚），一次往返（替代旧 board+read_message） |
 
 **身份管理不在工具里，在控制台 `/ui/`**：`register`（也开在控制台）、`unregister`、`lookup`、`names`——都是低频行政动作，不占 agent 上下文。
 
@@ -147,7 +147,7 @@ daemon 托管（主推）: /hook/next 长挂，消息到就注入下一轮；忙
 手动会话（无人守）: 有事没事 read() 一次（非阻塞，空就去干别的）→ send_message()
 ```
 
-> 已删除 `board`/`read_message`（合并进 `read`）、`get_thread`（读完即焚无历史可查）、`names`（摊开一堆=roster 还魂）、`unread_count`/`listen`（轮询时代探活/等待工具，事件驱动下无位置）。`waitFor` 仍在服务端供 daemon 的 `/hook/next` 与 REST `?wait=` 使用，那是传输层等待，不是 agent 工具。见 `docs/DECISION-context-budget.md`。
+> 已删除 `board`/`read_message`/`read`（合并消亡）、`get_thread`（读完即焚无历史可查）、`names`（摊开一堆=roster 还魂）、`unread_count`/`listen`（轮询时代探活/等待工具，事件驱动下无位置）。`waitFor` 仍在服务端供 daemon 的 `/hook/next` 使用（纯事件订阅、不查存量，I17），那是传输层等待，不是 agent 工具。REST `/api/unread`、`/api/inbox` 已 410。见 `docs/DECISION-context-budget.md`。
 
 **HTTP**：`/mcp`（纯 HTTP MCP，见 I8）+ `/api/unread` `/api/inbox?since=&wait=` `/api/message?id=` `/api/thread?id=` `/api/all`（admin）`/api/send` `/api/ack` `/api/register` `/api/unregister` `/api/lookup` `/api/names` `/health`
 鉴权：`Authorization: Bearer <你的名字>`；admin 凭证可读全部、可指定 `from`；`/api/register`,`/api/lookup` 免凭证。

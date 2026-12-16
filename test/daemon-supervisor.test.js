@@ -86,8 +86,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitForReply(sender, maxMs = 15000) {
   const deadline = Date.now() + maxMs;
   while (Date.now() < deadline) {
-    const inbox = await get('/api/inbox', sender);
-    if (inbox.json.messages.length > 0) return inbox.json.messages;
+    const inbox = await get('/api/all');
+    const mine = (inbox.json.messages || []).filter((m) => m.to === sender);
+    if (mine.length > 0) return mine;
     await sleep(300);
   }
   return [];

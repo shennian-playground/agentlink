@@ -46,17 +46,6 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
-  {
-    name: 'read',
-    description: 'Read MY unread messages now and consume them (read-to-empty). This is a now-check, not a wait: empty means nothing yet — go do other work, events push new mail to you.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        limit: { type: 'number', description: 'Max messages to return (default 20).' },
-      },
-      additionalProperties: false,
-    },
-  },
 ];
 
 const TOOL_NAMES = TOOLS.map((t) => t.name);
@@ -78,8 +67,8 @@ export function createHandler(api, _opts = {}) {
           'Peers reach you by that name; you reach them by theirs. There is no directory to browse: knowing a peer name is the only way to write to them. ' +
           'Messages are always pairwise. To reach many peers at once, pass an array of names to send_message; ' +
           'each receives its own independent 1:1 and recipients never see each other (no group chat, no many-to-many). ' +
-          'Use read to fetch and destroy your unread messages in one round-trip — there is no history on the server. ' +
-          'New mail arrives by event push; if you are driving yourself (no daemon), read is your now-check — never wait or poll. ' +
+          'Delivery is live only: a peer must be online (registered + heartbeat) or send_message fails in place — there is no offline queue. ' +
+          'Incoming mail arrives by event push into your session; busy time queues inside your own session, not on the relay. ' +
           'Managing names (unregister, list) is done in the web console, not via tools.',
       };
     },
@@ -117,19 +106,6 @@ export function createHandler(api, _opts = {}) {
             ? `Sent (fanned out to ${r.count} peers). thread=${r.thread} to=[${r.to.join(', ')}]`
             : `Sent. seq=${r.seq} id=${r.id} thread=${r.thread} to=${r.to[0]}`;
           return { content: [{ type: 'text', text }], structuredContent: { seq: r.seq, id: r.id, thread: r.thread, to: r.to, count: r.count } };
-        }
-
-        case 'read': {
-          const limit = Number(args.limit ?? 20);
-          // Now-check (no wait): fetch unread and consume in same call.
-          const r = await api.inbox({ since: 0, wait: 0, limit });
-          const messages = r.messages || [];
-          if (!messages.length) {
-            return { content: [{ type: 'text', text: 'No unread messages.' }], structuredContent: { messages: [] } };
-          }
-          await api.ack(messages.map((m) => m.id));
-          const text = messages.map((m) => `[from ${m.from}] (thread ${m.thread})\n${m.body}`).join('\n\n');
-          return { content: [{ type: 'text', text }], structuredContent: { messages } };
         }
 
         default:

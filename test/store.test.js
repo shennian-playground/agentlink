@@ -58,43 +58,43 @@ describe('register / unregister', () => {
   });
 });
 
-describe('send / inbox / read-to-empty', () => {
+const delivered = (st, name) => st.all({ limit: 1000 }).filter((m) => m.to === name);
+const deliveredCount = (st, name) => delivered(st, name).length;
+
+describe('send / 同步在线投递(I17)', () => {
   let s;
   beforeEach(() => { s = tmp(); s.register('a'); s.register('b'); });
 
   test('一对一：只有收件人收到', () => {
     s.fanout({ from: 'a', to: 'b', body: 'hi' });
-    assert.equal(s.unreadCount('b'), 1);
-    assert.equal(s.unreadCount('a'), 0);
+    assert.equal(deliveredCount(s, 'b'), 1);
+    assert.equal(deliveredCount(s, 'a'), 0);
   });
   test('扇出：N 个独立一对一，每个收件人各一份', () => {
     s.register('c'); s.register('d');
     const msgs = s.fanout({ from: 'a', to: ['b', 'c', 'd'], body: 'fan' });
     assert.equal(msgs.length, 3);
-    assert.equal(s.unreadCount('b'), 1);
-    assert.equal(s.unreadCount('c'), 1);
-    assert.equal(s.unreadCount('d'), 1);
+    assert.equal(deliveredCount(s, 'b'), 1);
+    assert.equal(deliveredCount(s, 'c'), 1);
+    assert.equal(deliveredCount(s, 'd'), 1);
   });
   test('扇出同 thread：N 份共享同一 thread id', () => {
     s.register('c');
     const msgs = s.fanout({ from: 'a', to: ['b', 'c'], body: 'fan' });
     assert.equal(msgs[0].thread, msgs[1].thread);
   });
-  test('read-to-empty：ack 后即焚', () => {
-    s.fanout({ from: 'a', to: 'b', body: 'once' });
-    const got = s.inbox('b');
-    assert.equal(got.length, 1);
-    s.ack('b', got.map((m) => m.id));
-    assert.equal(s.inbox('b').length, 0);
-    assert.equal(s.unreadCount('b'), 0);
+  test('无 ack 回收(I17):投递即落地 transcript,ack 是 no-op', () => {
+    const m = s.fanout({ from: 'a', to: 'b', body: 'once' })[0];
+    assert.equal(s.ack('b', [m.id]), 0, 'I17 无销账');
+    assert.equal(deliveredCount(s, 'b'), 1, '历史窗里仍在(面板可见)');
   });
-  test('inbox 只看自己的线', () => {
+  test('投递只看自己的线', () => {
     s.register('c');
     s.fanout({ from: 'a', to: ['b', 'c'], body: 'x' });
-    const b = s.inbox('b');
+    const b = delivered(s, 'b');
     assert.equal(b.length, 1);
     assert.equal(b[0].to, 'b');
-    assert.ok(!s.inbox('b').some((m) => m.to === 'c'));
+    assert.ok(!b.some((m) => m.to === 'c'));
   });
   test('thread 归组：同 thread 的往来串起来', () => {
     const first = s.fanout({ from: 'a', to: 'b', body: 'q' });
@@ -105,22 +105,33 @@ describe('send / inbox / read-to-empty', () => {
     assert.equal(t.length, 3);
     assert.ok(t.every((m) => m.thread === th));
   });
-  test('未注册收件人(I16): 节点不通原地拒绝, 不建幽灵邮箱', () => {
-    assert.throws(() => s.fanout({ from: 'a', to: 'zzz', body: 'blind' }), /not registered/);
-    assert.equal(s.unreadCount('zzz'), 0, '不建幽灵邮箱');
-    // 扇出一批里混入未注册: 整批拒绝, 已注册的也零投递
-    assert.throws(() => s.fanout({ from: 'a', to: ['b', 'zzz'], body: 'x' }), /not registered/);
-    assert.equal(s.unreadCount('b'), 0, '全量预检, 零投递');
+  test('离线/未注册收件人(I17): 节点不通原地拒绝, 零投递', () => {
+    assert.throws(() => s.fanout({ from: 'a', to: 'zzz', body: 'blind' }), /not online/);
+    assert.equal(deliveredCount(s, 'zzz'), 0, '不投递不留痕');
+    // 扇出一批里混入离线: 整批拒绝, 已注册在线的也零投递
+    assert.throws(() => s.fanout({ from: 'a', to: ['b', 'zzz'], body: 'x' }), /not online/);
+    assert.equal(deliveredCount(s, 'b'), 0, '全量预检, 零投递');
+  });
+  test('已注册但心跳过期(I17): 视为离线,原地拒', () => {
+    const sess = s.sessions.get('b');
+    sess.lastSeen = Date.now() - 200_000; // TTL 120s 之外
+    assert.equal(s.isOnline('b'), false);
+    assert.throws(() => s.fanout({ from: 'a', to: 'b', body: 'x' }), /not online/);
+    sess.lastSeen = Date.now();
+    assert.equal(s.isOnline('b'), true);
+    s.fanout({ from: 'a', to: 'b', body: 'back online' });
+    assert.equal(deliveredCount(s, 'b'), 1);
   });
 });
 
-describe('unregister 丢弃绑定邮件', () => {
-  test('注销后其未读邮件被清', () => {
+describe('unregister(I17)', () => {
+  test('注销后节点离线不可达(不影响历史窗)', () => {
     const s = tmp(); s.register('a'); s.register('b');
     s.fanout({ from: 'a', to: 'b', body: 'for b' });
-    assert.equal(s.unreadCount('b'), 1);
+    assert.equal(deliveredCount(s, 'b'), 1);
     s.unregister('b');
-    assert.equal(s.unreadCount('b'), 0);
+    assert.equal(s.isOnline('b'), false);
+    assert.throws(() => s.fanout({ from: 'a', to: 'b', body: 'x' }), /not online/);
   });
 });
 
@@ -128,9 +139,8 @@ describe('append-only transcript(观察层)', () => {
   test('all() 读历史窗:ack 销账后仍能查全历史(默认内存)', () => {
     const s = tmp(); s.register('a'); s.register('b');
     const m = s.fanout({ from: 'a', to: 'b', body: 'hi' })[0];
-    s.ack('b', [m.id]);            // 信箱读后即焚
-    assert.equal(s.unreadCount('b'), 0);
-    assert.equal(s.inbox('b').length, 0);
+    s.ack('b', [m.id]);            // I17 no-op
+    assert.equal(deliveredCount(s, 'b'), 1);
     // 但内存历史窗里还在,面板全量可见
     assert.equal(s.all().length, 1);
     assert.equal(s.all()[0].id, m.id);
@@ -154,6 +164,7 @@ describe('append-only transcript(观察层)', () => {
     s1.ack('b', [m1.id, m2.id]);   // 销账后未读集清空
     const s2 = new Store(dir, { logFile: true });   // 模拟重启(开日志)
     assert.equal(s2.all().length, 2);
+    s2.touch('b'); s2.touch('a'); // I17: 重启后需心跳才算在线
     const m3 = s2.fanout({ from: 'a', to: 'b', body: 'third' })[0];
     assert.equal(m3.seq, 3, '落盘重启: seq 接着旧最大值, 不撞号');
   });

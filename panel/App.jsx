@@ -116,12 +116,6 @@ export default function App() {
  const feed = { data: snap.feed, error: feedError, loading, lastUpdatedAt: lastEventAt, refresh: loadSnapshot }
  const convos = { data: snap.convos, refresh: loadSnapshot }
 
- const perNameUnread = useMemo(() => {
- const c = {}
- for (const m of feed.data?.messages ?? []) c[m.to] = (c[m.to] || 0) + 1
- return c
- }, [feed.data])
-
  const allNames = useMemo(() => {
  const set = new Set(names.data?.names ?? [])
  for (const m of feed.data?.messages ?? []) { set.add(m.from); set.add(m.to) }
@@ -298,7 +292,7 @@ export default function App() {
  <>
  {tab === 'feed' && settings.showAdvanced && <Feed messages={shownMessages} loading={feed.loading} />}
  {tab === 'flow' && settings.showAdvanced && <Flow names={allNames} messages={feed.data?.messages ?? []}
- perNameUnread={perNameUnread} filter={filter} onPick={pickName} />}
+ filter={filter} onPick={pickName} />}
  {tab === 'threads' && (
  <QQPanel model={model} sessionsByName={sessionsByName}
  onSend={sendMsg} show={settings.show} />

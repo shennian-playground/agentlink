@@ -39,39 +39,31 @@ function readBody(req, limitBytes = 4 * 1024 * 1024) {
 }
 
 export async function startServer({ store, host = '127.0.0.1', port = 7777, maxWait = 300, logger = console.error } = {}) {
-  // 事件驱动等待：先查一次存量，空就订阅 store 的 'message' 事件。
-  // 零忙轮询；wait 只作超时上限（到点返回空，由调用方决定是否续挂）。
-  async function waitFor(name, { since = 0, wait = 0, limit = 10, consume = false }) {
+  // 事件驱动等待(I17):纯订阅 store 的 'message' 事件,不查任何存量。
+  // 消息到达的同一瞬间就被截取返回(limit 截断,超出部分直接丢弃——同步在线模型
+  // 下没有 backlog:daemon 必须在等待期间就挂着,来信才接得到;没挂着=没收到,
+  // 发送方当时已因在线门禁拿到回执或被拒)。wait 只作超时上限。
+  async function waitFor(name, { wait = 0, limit = 10 } = {}) {
     const started = Date.now();
-    const deadline = started + Math.min(Math.max(0, wait), maxWait) * 1000;
-    const check = () => {
-      const messages = store.inbox(name, { since, limit });
-      if (!messages.length) return null;
-      if (consume) store.ack(name, messages.map((m) => m.id));
-      return { messages, waited: Math.round((Date.now() - started) / 1000) };
-    };
-    const first = check();
-    if (first) return first;
-    const leftMs = deadline - Date.now();
-    if (leftMs <= 0) return { messages: [], waited: Math.round((Date.now() - started) / 1000) };
+    const timeoutMs = Math.min(Math.max(0, wait), maxWait) * 1000;
+    if (timeoutMs <= 0) return { messages: [], waited: 0 };
     return new Promise((resolve) => {
       let done = false;
-      const finish = () => {
+      const finish = (messages) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
         store.off('message', onMsg);
-        const r = check();
-        resolve(r ?? { messages: [], waited: Math.round((Date.now() - started) / 1000) });
+        resolve({ messages, waited: Math.round((Date.now() - started) / 1000) });
       };
       const onMsg = ({ message }) => {
         if (!message || message.to !== name) return;
-        finish();
+        finish([message].slice(0, Math.max(1, limit)));
       };
-      const timer = setTimeout(finish, leftMs);
+      const timer = setTimeout(() => finish([]), timeoutMs);
       store.on('message', onMsg);
-      // 订阅后立刻再查一次，堵「查完到订阅之间刚落地」的竞态
-      queueMicrotask(() => { if (!done) { const r = check(); if (r) finish(); } });
+      // 在线即心跳:等待期间每次事件触达本节点也刷新——daemon 的 /hook/next 长挂
+      // 本身即保活,不再需要额外定时心跳(见 agentlink-daemon)。
     });
   }
 
@@ -103,7 +95,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       }
 
       if (req.method === 'GET' && pathname === '/health') {
-        return json(res, 200, { ok: true, uptime: process.uptime(), unread: store.messages.length });
+        return json(res, 200, { ok: true, uptime: process.uptime() });
       }
 
       // The caller's name: its mailbox address and its credential, one and the same.
@@ -197,13 +189,12 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { names, descriptions: names.reduce((a, n) => { a[n] = store.description(n); return a }, {}) });
       }
 
-      // ---- hook wake: block until a peer message lands in this name's mailbox ----
+      // ---- hook wake: block until a peer message lands for this name (I17: no backlog) ----
       if (req.method === 'POST' && pathname === '/hook/next') {
         const body = JSON.parse(await readBody(req) || '{}');
         const wait = Number(body.wait ?? url.searchParams.get('wait') ?? 60);
-        const since = Number(body.since ?? 0);
         const limit = Math.min(Number(body.limit ?? 1), 50);
-        const { messages, waited } = await waitFor(name, { since, wait, limit, consume: true });
+        const { messages, waited } = await waitFor(name, { wait, limit });
         if (!messages.length) {
           // continue:false lets the hook let the agent truly stop.
           return json(res, 200, { continue: false, waited });
@@ -231,7 +222,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       if (req.method === 'POST' && pathname === '/hook/claude/stop') {
         const body = JSON.parse(await readBody(req) || '{}');
         const wait = Number(body.wait ?? 60);
-        const { messages } = await waitFor(name, { wait, limit: 5, consume: true });
+        const { messages } = await waitFor(name, { wait, limit: 5 });
         if (!messages.length) return json(res, 200, {});
         const reason = 'You have new agentlink message(s). Address them, then you may stop.\n' +
           messages.map((m) => `[from ${m.from}] ${m.body}`).join('\n');
@@ -305,11 +296,11 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
             const first = msgs[0];
             return { seq: first.seq, id: first.id, thread: first.thread, to: msgs.map((m) => m.to), count: msgs.length };
           },
-          unread: () => ({ unread: isSessionAdmin ? store.messages.length : store.unreadCount(effectiveName) }),
+          unread: () => ({ unread: 0 }), // I17: 无未读集,保留字段兼容
           inbox: ({ since = 0, wait = 0, limit = 20 }) => (
             isSessionAdmin
               ? { messages: store.all({ limit: Math.min(limit, 1000) }) }
-              : waitFor(effectiveName, { since, wait, limit })
+              : waitFor(effectiveName, { wait, limit })
           ),
           message: (id) => {
             const m = store.getMessage(id);
@@ -320,11 +311,11 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
           thread: (id) => ({
             messages: store.thread(id).filter((m) => isSessionAdmin || m.to === effectiveName),
           }),
-          ack: (ids) => ({ acked: store.ack(effectiveName, ids) }),
+          ack: (ids) => ({ acked: store.ack(effectiveName, ids) }), // I17 无操作兼容
           wait: async ({ timeout_seconds = 50, limit = 10 }) => {
             if (isSessionAdmin) return { messages: [], waited: Number(timeout_seconds) };
             if (!effectiveName) throw Object.assign(new Error('missing name (call register first)'), { code: -32000 });
-            const { messages, waited } = await waitFor(effectiveName, { wait: timeout_seconds, limit, consume: true });
+            const { messages, waited } = await waitFor(effectiveName, { wait: timeout_seconds, limit });
             return { messages, waited };
           },
         };
@@ -373,18 +364,10 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { thread: msgs[0].thread, to: msgs.map((m) => m.to), count: msgs.length });
       }
 
-      if (req.method === 'GET' && pathname === '/api/unread') {
-        if (isAdmin) return json(res, 403, { error: 'admin has no mailbox; use /api/all' });
-        return json(res, 200, { unread: store.unreadCount(name) });
-      }
-
-      if (req.method === 'GET' && pathname === '/api/inbox') {
-        if (isAdmin) return json(res, 403, { error: 'admin has no mailbox; use /api/all' });
-        const since = Number(url.searchParams.get('since') || 0);
-        const wait = Number(url.searchParams.get('wait') || 0);
-        const limit = Math.min(Number(url.searchParams.get('limit') || 100), 500);
-        const { messages } = await waitFor(name, { since, wait, limit });
-        return json(res, 200, { messages });
+      // I17: /api/unread 与 /api/inbox 已废除(无未读集,同步在线:来信只经事件到达
+      // 正在等待的 /hook/next)。保留 410 明确拒绝,避免旧客户端静默误判。
+      if (req.method === 'GET' && (pathname === '/api/unread' || pathname === '/api/inbox')) {
+        return json(res, 410, { error: 'gone: offline queueing abolished (I17); messages are delivered live to online nodes via /hook/next' });
       }
 
       if (req.method === 'GET' && pathname === '/api/all') {
@@ -464,7 +447,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const instruction = String(body.instruction ?? '').trim();
         if (!to) return json(res, 400, { error: 'missing "to"' });
         if (!instruction) return json(res, 400, { error: 'missing "instruction"' });
-        if (!store.isRegistered(to)) return json(res, 404, { error: `recipient "${to}" is not registered (node unreachable); handoff not queued` });
+        if (!store.isOnline(to)) return json(res, 404, { error: `recipient "${to}" is not online (node unreachable); handoff not delivered` });
         const title = body.title ? String(body.title).trim().slice(0, 120) : '';
         // 会话: 复用已有 thread(同线交接), 或新开一条(默认给个可读 thread 键)
         const threadId = String(body.thread || '').trim() || `ch_${to}_${Date.now().toString(36)}`;

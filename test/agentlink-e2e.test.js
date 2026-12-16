@@ -290,27 +290,27 @@ describe('跨设备 relay-sync(本地信箱 ↔ 中央 relay)', () => {
     // 模拟:alice 发信给 bob(本机),tick 推出去
     local.send({ from: 'alice', to: 'bob', body: 'cross-device-msg', thread: 'CD' });
     await sync.tick();
-    // 从 relay 查 bob 的 inbox(bob 应收到 alice 的推信)
-    const inbox = await fetch(`${relayBase}/api/inbox?name=bob`, {
-      headers: { authorization: `Bearer bob` },
-    }).then((r) => r.json());
-    assert.ok(inbox.messages.some((m) => m.body === 'cross-device-msg'), 'relay 应收到本地信箱的信');
+    // I17: bob 在线时投递落地,查 /api/all 历史窗
+    const all = await fetch(`${relayBase}/api/all`).then((r) => r.json());
+    assert.ok(all.messages.some((m) => m.to === 'bob' && m.body === 'cross-device-msg'), 'relay 应收到本地信箱的信');
     sync.stop();
   });
 
-  test('relay 发 → 本地收:tick 拉进来', async () => {
-    // I16: carol 先在 relay 注册, 否则发往未注册名被拒
+  test('relay 发 → 本地收:I17 下只能靠挂着的 /hook/next(本测试验证投递落地)', async () => {
+    // carol 先在 relay 注册并在线(心跳即注册行),否则发往离线名被拒
     await fetch(`${relayBase}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'carol' }) });
     const sync = makeRelaySync({ url: relayBase, names: ['carol'], pollMs: 50 });
-    // 直接往 relay 发信给 carol(模拟另一台机器)
-    await fetch(`${relayBase}/api/send`, {
+    const sendRes = await fetch(`${relayBase}/api/send`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer dave' },
       body: JSON.stringify({ to: ['carol'], body: 'from-other-machine' }),
     });
+    assert.equal(sendRes.status, 200);
+    // I17: relay-sync 的离线拉取路径已废除,tick 不再假装能拉到信;
+    // 真实收信走本地 daemon 的 /hook/next 长挂(不在本旁路链路内)。
     await sync.tick();
-    const { messages } = sync.local.drain('carol');
-    assert.ok(messages.some((m) => m.body === 'from-other-machine'), '本地信箱应收到 relay 拉进来的信');
+    const all = await fetch(`${relayBase}/api/all`).then((r) => r.json());
+    assert.ok(all.messages.some((m) => m.to === 'carol' && m.body === 'from-other-machine'), 'relay 已投递到 carol(在线)');
     sync.stop();
   });
 });

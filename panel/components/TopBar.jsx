@@ -32,7 +32,6 @@ export default function TopBar({ connected, paused, health, onTogglePause, onOpe
 
  {/* 统计(只在宽屏显示, 不占注意力) */}
  <div className="hidden md:flex items-center gap-3 text-[12px]" style={{ color: C.sub }}>
- <span>未接 <b style={{ color: (health?.unread || 0) > 0 ? '#e5484d' : C.text }}>{health?.unread ?? 0}</b></span>
  <span><b style={{ color: C.text }}>{nodes}</b> 会话在线</span>
  <span><b style={{ color: C.text }}>{convos}</b> 会话</span>
  </div>

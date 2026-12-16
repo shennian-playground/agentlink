@@ -32,10 +32,11 @@ export function createDshDaemon(opts = {}) {
   let loop = null;
 
   // 一次性登记 NAME 到 RELAY（幂等：已注册会 409，忽略）。
+  // I17: 注册即心跳（register 落 lastSeen=now)，守循环里每轮 tick 前再 touch 保活。
   async function enroll() {
     try {
       const look = await client.lookup(key).catch(() => null);
-      if (look && look.registered) { log(`地址 ${key} 已注册`); return; }
+      if (look && look.registered) { await client.touch({}).catch(() => {}); log(`地址 ${key} 已注册`); return; }
       await client.register(key);
       log(`已登记 ${key}`);
     } catch (e) {
@@ -81,6 +82,7 @@ export function createDshDaemon(opts = {}) {
   }
 
   async function tick() {
+    await client.touch({}).catch(() => {}); // I17 保活:守着就得在线
     const mails = await nextMail();
     for (const m of mails) {
       log(`收到信 from=${m.from} → 唤醒 dsh`);

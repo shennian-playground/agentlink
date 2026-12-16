@@ -74,44 +74,40 @@ describe('register / lookup / names', () => {
   })
 })
 
-describe('send / unread / inbox / read-to-empty', () => {
+describe('send / 同步在线投递(I17)', () => {
   test('缺凭证 -> 401', async () => {
     const r = await post('/api/send', { to: 'pi-b', body: 'x' });
     assert.equal(r.status, 401);
   });
-  test('一对一发送 -> 未读计数', async () => {
+  test('在线节点投递成功;/api/unread 与 /api/inbox 已废除(410)', async () => {
     const r = await post('/api/send', { to: 'pi-b', body: 'hello' }, 'pi-a');
     assert.equal(r.status, 200);
     const u = await get('/api/unread', 'pi-b');
-    assert.equal(u.json.unread, 1);
+    assert.equal(u.status, 410);
+    const inbox = await get('/api/inbox', 'pi-b');
+    assert.equal(inbox.status, 410);
   });
-  test('扇出 -> 每人 unread=1', async () => {
+  test('扇出 -> 在线收件人各一份;离线混入整批拒(404)', async () => {
     await post('/api/register', { name: 'c1' });
     await post('/api/register', { name: 'c2' });
-    await post('/api/send', { to: ['c1', 'c2'], body: 'fan' }, 'pi-a');
-    for (const n of ['c1', 'c2']) {
-      const u = await get('/api/unread', n);
-      assert.equal(u.json.unread, 1, n);
-    }
-  });
-  test('inbox -> {messages}，ack 后 read-to-empty', async () => {
-    await post('/api/register', { name: 'c3' });
-    await post('/api/send', { to: 'c3', body: 'consume-me' }, 'pi-a');
-    const inbox = await get('/api/inbox', 'c3');
-    assert.equal(inbox.json.messages.length, 1);
-    const ids = inbox.json.messages.map((m) => m.id);
-    const ack = await post('/api/ack', { ids }, 'c3');
-    assert.ok(ack.json.acked >= 1);
-    const after = await get('/api/inbox', 'c3');
-    assert.equal(after.json.messages.length, 0);
+    const ok = await post('/api/send', { to: ['c1', 'c2'], body: 'fan' }, 'pi-a');
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.count, 2);
+    const bad = await post('/api/send', { to: ['c1', 'nobody-x'], body: 'x' }, 'pi-a');
+    assert.equal(bad.status, 404);
+    // 整批拒绝: c1 未多收
+    const all = await get('/api/all');
+    assert.equal(all.json.messages.filter((m) => m.to === 'c1').length, 1);
   });
 });
 
-describe('/hook/next 结构化邮包', () => {
-  test('有信 -> continue:true + messages[]（结构化）+ message（渲染，向后兼容）', async () => {
+describe('/hook/next 结构化邮包(I17: 先挂后到的事件投递)', () => {
+  test('等待期间到达 -> continue:true + messages[] + message', async () => {
     await post('/api/register', { name: 'hook-in' });
+    const waiting = post('/hook/next', { wait: 5 }, 'hook-in');
+    await new Promise((r) => setTimeout(r, 150));
     await post('/api/send', { to: 'hook-in', body: '邮件正文' }, 'pi-a');
-    const r = await post('/hook/next', { wait: 2 }, 'hook-in');
+    const r = await waiting;
     assert.equal(r.status, 200);
     assert.equal(r.json.continue, true);
     assert.ok(Array.isArray(r.json.messages));
@@ -121,7 +117,7 @@ describe('/hook/next 结构化邮包', () => {
     assert.ok(r.json.messages[0].thread);
     assert.match(r.json.message, /\[from pi-a\]/);
   });
-  test('hook 默认 consume -> 信取走后再 poll 为空', async () => {
+  test('无信等待 -> continue:false(I17 无 backlog)', async () => {
     const r = await post('/hook/next', { wait: 1 }, 'hook-in');
     assert.equal(r.json.continue, false);
   });

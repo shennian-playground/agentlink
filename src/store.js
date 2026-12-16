@@ -17,13 +17,19 @@ export const validName = (n) => typeof n === 'string' && NAME_RE.test(n);
  * Name-mailbox store.
  *
  * A session registers a unique NAME; that name is its address and its credential.
- * Messages are addressed to a name and destroyed the moment the recipient reads
- * them (read-to-empty): the UNREAD SET never keeps history. The panel reads an
- * in-memory HISTORY window (this.transcript) — messages survive being read and
- * reclaimed from the inbox, so the panel can still show the full conversation.
- * By default that history is MEMORY-ONLY with a bounded window (ring buffer):
- * a relay restart clears it, nothing touches disk. Pass logFile=true to also
- * append every message to transcript.jsonl for a durable audit trail.
+ * Messages are delivered ONLY to online nodes (I17, 2026-12-16): sending to
+ * an offline or unregistered name fails in place — nothing is queued, nothing
+ * is stored on the recipient's behalf. There is no offline mailbox: a relay
+ * restart, a daemon stop, or a name with no live heartbeat means the node is
+ * unreachable and the sender finds out immediately. Busy ≠ offline: a peer
+ * with a live heartbeat but a turn in flight still receives; queueing inside
+ * its session is its own business (I16).
+ *
+ * The panel reads an in-memory HISTORY window (this.transcript) — messages
+ * survive being consumed by the recipient, so the panel can still show the
+ * full conversation. By default that history is MEMORY-ONLY with a bounded
+ * window (ring buffer): a relay restart clears it, nothing touches disk.
+ * Pass logFile=true to also append every message to transcript.jsonl.
  *
  * Dual ACK (received/applied, ATalk-style): "received" is implicit (the message
  * landed in the target's inbox). "applied" is explicit: the recipient (or its
@@ -32,25 +38,17 @@ export const validName = (n) => typeof n === 'string' && NAME_RE.test(n);
  * protocol on the agent side, just send one tagged message. The observation
  * layer renders them as 收到/做完 status on the source.
  *
- * The set of REGISTERED names is the directory. Registration is opt-in: an
- * unregistered name has no mailbox presence and is not discoverable via lookup.
+ * The set of REGISTERED names is the directory (I16/I17): registration is
+ * opt-in; an unregistered name has no presence and is not discoverable.
  * A session can unregister to release its name and vanish from the directory.
  * This bounds the directory to "names currently registered" — it cannot grow
  * without someone explicitly registering.
  *
- * Mailbox scope (I16): the mailbox queues ONLY for registered names. A
- * registered peer that is busy (daemon serially driving) or momentarily
- * between turns still gets queued delivery — that queueing is intrinsic to
- * agents (one turn at a time). An UNREGISTERED name is a dead node: fanout
- * refuses it in place and creates no ghost mailbox. `addMessage` stays the
- * internal primitive (ACKs/handoff); the registered-recipient gate lives
- * in `fanout` (pre-validated, all-or-nothing) plus the handoff handler.
- *
  * Persistence: the directory (registered names) is small and always mirrored to
- * disk so a session keeps its identity across a relay restart. The unread message
- * set is persisted only when `persist=true`; by default messages live in memory
- * only and are always read-to-empty. The history window (transcript) is in-memory
- * by default (bounded, ring); `logFile=true` additionally appends to disk.
+ * disk so a session keeps its identity across a relay restart. Message history
+ * is in-memory by default (bounded, ring); `logFile=true` additionally appends
+ * to disk. There is no persisted unread set any more (I17): nothing waits for
+ * an offline node across a restart, by design.
  */
 export class Store extends EventEmitter {
   constructor(dataDir, { persist = false, logFile = false, historyLimit = 5000 } = {}) {
@@ -61,15 +59,13 @@ export class Store extends EventEmitter {
     //   thread    {threadId, title}            对话改名
     // waitFor 订阅 message 集，不再忙轮询；面板订 /api/events 后只收这三种。
     this.setMaxListeners(0);
-    this.persist = Boolean(persist);
+    this.persist = Boolean(persist); // I17: 不再有未读集落盘;保留参数仅兼容旧构造
     this.logFile = Boolean(logFile);
     this.historyLimit = Math.max(100, Number(historyLimit) || 5000);
     this.dir = dataDir;
-    this.messages = [];      // unread only; in memory; destroyed on read
     this.adminToken = '';
     this.registered = new Set(); // names currently registered (the directory)
     fs.mkdirSync(this.dir, { recursive: true });
-    this.messagesPath = path.join(this.dir, 'messages.jsonl');
     this.adminPath = path.join(this.dir, 'admin.json');
     this.namesPath = path.join(this.dir, 'names.json');
     this.transcriptPath = path.join(this.dir, 'transcript.jsonl');
@@ -99,22 +95,10 @@ export class Store extends EventEmitter {
     return out;
   }
 
-  _append(obj) {
-    if (!this.persist) return;
-    fs.appendFileSync(this.messagesPath, JSON.stringify(obj) + '\n', { mode: 0o600 });
-  }
-
   _appendTranscript(obj) {
     // Default: history is memory-only (no disk). logFile opt-in appends to disk.
     if (!this.logFile) return;
     fs.appendFileSync(this.transcriptPath, JSON.stringify(obj) + '\n', { mode: 0o600 });
-  }
-
-  _rewriteMessages() {
-    if (!this.persist) return;
-    const tmp = this.messagesPath + '.tmp';
-    fs.writeFileSync(tmp, this.messages.map((m) => JSON.stringify(m) + '\n').join(''), { mode: 0o600 });
-    fs.renameSync(tmp, this.messagesPath);
   }
 
   _saveNames() {
@@ -128,14 +112,7 @@ export class Store extends EventEmitter {
     for (const rec of this._readLines(this.transcriptPath)) {
       if (rec?.id) { this.transcript.push(rec); this.seqCursor = Math.max(this.seqCursor, rec.seq || 0) }
     }
-    for (const rec of this._readLines(this.messagesPath)) {
-      // messages.jsonl (persist mode) mirrors the unread set; on restart the
-      // unread set is what's still there. The transcript already has everything.
-      if (rec?.id && !this.transcript.some((t) => t.id === rec.id)) {
-        this.transcript.push(rec);
-      }
-      if (rec?.id) this.messages.push(rec);
-    }
+    // I17: 旧 messages.jsonl(未读集落盘)已废除——不读、不恢复,同步在线模型下离线消息不跨重启等候。
     if (fs.existsSync(this.adminPath)) {
       try {
         this.adminToken = JSON.parse(fs.readFileSync(this.adminPath, 'utf8')).admin || '';
@@ -286,9 +263,6 @@ export class Store extends EventEmitter {
   unregister(name) {
     if (!name) throw new Error('missing name');
     const had = this.registered.has(name);
-    // Drop any unread mail bound to this name — the identity is going away.
-    this.messages = this.messages.filter((m) => m.to !== name && m.from !== name);
-    this._rewriteMessages();
     if (had) {
       this.registered.delete(name);
       delete this.descriptions[name];
@@ -301,6 +275,13 @@ export class Store extends EventEmitter {
 
   isRegistered(name) {
     return this.registered.has(name);
+  }
+
+  /** 在线 = 有连接会话且 TTL 内有心跳(I17)。未注册名恒 false。 */
+  isOnline(name, ttlMs = 120_000) {
+    const s = this.sessions.get(name);
+    if (!s || !this.registered.has(name)) return false;
+    return Date.now() - s.lastSeen < ttlMs;
   }
 
   /** 对话登记: thread id 可带人读标题。thread = 两个连接会话之间的一串消息(对话), 不是会话。
@@ -355,28 +336,28 @@ export class Store extends EventEmitter {
     if (received) msg.received = received;
     this.seqCursor++;
     msg.seq = this.seqCursor;
-    this.messages.push(msg);
     this.transcript.push(msg);
     if (this.transcript.length > this.historyLimit) {
       this.transcript.splice(0, this.transcript.length - this.historyLimit);
     }
     this._appendTranscript(msg);
-    this._append(msg);
     this.emit('message', { message: msg });
     return msg;
   }
 
   /**
    * Fan out one body to N recipient names; returns the N created messages.
-   * I16: every target must be REGISTERED (an existing node). An unregistered
-   * target fails the whole fanout in place — nothing is delivered and no
-   * ghost mailbox is created. Registered-but-busy peers queue normally.
+   * I17 (supersedes I16's registered-only gate): every target must be ONLINE
+   * right now (registered + heartbeat within TTL). An offline or unknown
+   * target fails the whole fanout in place — zero delivery, nothing queued
+   * for later. Busy (heartbeat live, turn in flight) is still deliverable:
+   * queueing inside the peer's session is the peer's own business (I16).
    */
   fanout({ from, to, body, thread }) {
     const targets = Array.isArray(to) ? to : [to];
     for (const t of targets) {
-      if (!this.isRegistered(String(t))) {
-        throw Object.assign(new Error(`recipient "${t}" is not registered (node unreachable); message not queued`), { code: -32000 });
+      if (!this.isOnline(String(t))) {
+        throw Object.assign(new Error(`recipient "${t}" is not online (node unreachable); message not delivered`), { code: -32000 });
       }
     }
     const th = thread || rid('th');
@@ -384,16 +365,6 @@ export class Store extends EventEmitter {
       const m = this.addMessage({ from, to: t, body, thread: th });
       return { ...m, thread: th };
     });
-  }
-
-  inbox(name, { since = 0, limit = 100 } = {}) {
-    return this.messages
-      .filter((m) => m.to === name && m.seq > since)
-      .slice(-limit);
-  }
-
-  unreadCount(name) {
-    return this.messages.filter((m) => m.to === name).length;
   }
 
   /**
@@ -407,9 +378,8 @@ export class Store extends EventEmitter {
   }
 
   getMessage(id) {
-    // Unread first (cheap); fall back to the transcript so the observation
-    // layer can open a message the recipient has already read & reclaimed.
-    return this.messages.find((m) => m.id === id) || this.transcript.find((m) => m.id === id) || null;
+    // I17: 无未读集,直接查历史窗(面板详情页看已读消息靠它)。
+    return this.transcript.find((m) => m.id === id) || null;
   }
 
   /**
@@ -436,15 +406,14 @@ export class Store extends EventEmitter {
   thread(threadIdOrMessageId) {
     const asMsg = this.getMessage(threadIdOrMessageId);
     const thread = asMsg ? asMsg.thread : String(threadIdOrMessageId);
-    return this.messages.filter((m) => m.thread === thread || m.id === thread);
+    return this.transcript.filter((m) => m.thread === thread || m.id === thread);
   }
 
-  /** Mark messages read for a name; reclaim them (read-to-empty). */
-  ack(name, ids) {
-    const before = this.messages.length;
-    const set = new Set(ids || []);
-    this.messages = this.messages.filter((m) => !(m.to === name && set.has(m.id)));
-    if (this.messages.length !== before) this._rewriteMessages();
-    return before - this.messages.length;
+  /**
+   * @deprecated I17 起无未读集可销账:保留空实现仅兼容旧调用方(ACK 标记本身是一条消息,
+   * 不是销账动作)。新代码请勿调用。
+   */
+  ack(_name, _ids) {
+    return 0;
   }
 }

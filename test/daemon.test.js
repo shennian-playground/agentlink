@@ -55,12 +55,13 @@ const get = (path, name) =>
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// 轮询直到发件人收到回信（最多 maxMs）
+// 等发件人收到回信（I17: 查历史窗,不再有 inbox）
 async function waitForReply(sender, maxMs = 15000) {
   const deadline = Date.now() + maxMs;
   while (Date.now() < deadline) {
-    const inbox = await get('/api/inbox', sender);
-    if (inbox.json.messages.length > 0) return inbox.json.messages;
+    const all = await get('/api/all');
+    const mine = (all.json.messages || []).filter((m) => m.to === sender);
+    if (mine.length > 0) return mine;
     await sleep(300);
   }
   return [];

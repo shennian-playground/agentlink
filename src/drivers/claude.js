@@ -208,9 +208,12 @@ export default {
   async dispose(session) {
     // 关常驻 query 子进程(terminate underlying process),sessionId 仍可供将来
     // 用 resume 冷启动续上(describeModel/history 走磁盘 transcript 不受影响)。
+    // close() 是同步发起关闭;子进程真正退出要等它写完收尾——await 流消费循环
+    // 结束(_streamDone),否则调用方(如测试沙箱)立刻删目录会撞 ENOTEMPTY。
     try { session?._q?.close?.(); } catch { /* ignore */ }
     session._q = null;
     session._push = null;
+    try { await Promise.race([session._streamDone, new Promise((r) => setTimeout(r, 3000))]); } catch { /* ignore */ }
   },
 };
 // 流消息消费:init 抓 sessionId/model;result 按 FIFO 结算一个 waiter;

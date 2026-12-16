@@ -33,7 +33,7 @@ const arc = (p, q) => {
  return `M ${s.x} ${s.y} Q ${c.x} ${c.y} ${t.x} ${t.y}`
 }
 
-export default function Flow({ names, messages, perNameUnread, filter, onPick }) {
+export default function Flow({ names, messages, filter, onPick }) {
  const [hover, setHover] = useState(null)
  const [hoverEdge, setHoverEdge] = useState(null)
 
@@ -200,7 +200,6 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
 
  {/* 节点 */}
  {nodes.map((n) => {
- const unread = perNameUnread[n.name] || 0
  const dim = hover ? (related.has(n.name) ? 1 : 0.3) : 1
  const active = filter === n.name
  return (
@@ -208,9 +207,6 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
  style={{ transition: 'opacity .18s', opacity: dim, cursor: 'pointer' }}
  onMouseEnter={() => setHover(n.name)} onMouseLeave={() => setHover(null)}
  onClick={() => onPick(n.name)}>
- {unread > 0 && (
- <circle r={NODE + 6} fill={`hsl(${hueOf(n.name)} 70% 55%)`} fillOpacity={0.16} />
- )}
  <circle r={NODE} fill="url(#none)" stroke={active ? 'rgba(18,183,245,.95)' : 'rgba(31,35,41,.14)'}
  strokeWidth={active ? 2.5 : 1.2} />
  {/* 头像底色用渐变近似 */}
@@ -226,15 +222,6 @@ export default function Flow({ names, messages, perNameUnread, filter, onPick })
  style={{ fontFamily: 'JetBrains Mono, monospace', userSelect: 'none' }}>
  {n.name}
  </text>
- {/* 未读角标 */}
- {unread > 0 && (
- <g transform={`translate(${NODE * 0.72} ${-NODE * 0.78})`}>
- <circle r={9} fill="#12b7f5" stroke="#fff" strokeWidth={1.5} />
- <text textAnchor="middle" dy="3" fontSize="9" fontWeight="700" fill="#fff">
- {unread > 99 ? '99+' : unread}
- </text>
- </g>
- )}
  </g>
  )
  })}

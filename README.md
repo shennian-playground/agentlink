@@ -112,7 +112,7 @@ Claude Code / Codex 同理：MCP type 选 **http**，`url` 填 `http://<relay-ho
 
 ```
 开局 → register("我的名")          拿到地址（一次）
-来信靠事件推送（daemon 注入 / 你手动 read 一次）
+来信靠事件推送（daemon 注入；同步在线，离线不留信）
   回 → send_message（to 填对方名字；名字数组即扇出一对多）
 收工 / 换名 / 查号 → 打开控制台 /ui/（人操作，不占 agent 上下文）
 ```
@@ -168,15 +168,14 @@ NAME=dsh-a node src/dsh-daemon.js
 
 ## MCP 工具
 
-**只有 3 个工具**（2026-12-16 瘦身删 `unread_count`/`listen`）——MCP 每轮都把工具的 schema 塞进上下文，所以工具面越小越省。身份管理（注销/查号/看目录）在**控制台**做，不占 agent 上下文。详见 [`docs/DECISION-context-budget.md`](docs/DECISION-context-budget.md)。
+**只有 2 个工具**（2026-12-16 瘦身删 `unread_count`/`listen`/`read`，同步在线见 I17）——MCP 每轮都把工具的 schema 塞进上下文，所以工具面越小越省。身份管理（注销/查号/看目录）在**控制台**做，不占 agent 上下文。详见 [`docs/DECISION-context-budget.md`](docs/DECISION-context-budget.md)。
 
 | tool | 说明 |
 |---|---|
 | `register` | 注册唯一名字（本会话的地址+凭证）；重名/非法名报错。一次即可 |
 | `send_message` | `to` 填对方名字，或名字数组（**扇出一对多**，收件人彼此不可见）；**无广播** |
-| `read` | 读我所有未接并**当场销毁**（读完即焚），一次往返搞定（替代旧的 board+read_message）；手动会话的取信口，空就去干别的——不等待、不轮询 |
 
-> `unread_count`/`listen` 已删除：探活与等待是轮询时代的工具，事件驱动下无位置。来信靠事件推送（daemon 的 `/hook/next` 在 turn 之外、免费）。
+> `unread_count`/`listen`/`read` 已删除：探活、等待、离线取信随同步在线模型（I17）一并废除。投递只认在线节点，来信靠事件推送（daemon 的 `/hook/next` 在 turn 之外、免费）；离线节点发送当场被拒，不留信。
 
 > **没有房间、没有成员、没有广播、没有 `names`/`lookup`/`unregister`/`board`/`get_thread`。**
 > 名字寻址 + 纯 pairwise + 下游隔离；`lookup`（查号）、`unregister`（注销）、`names`（列表）在控制台，不占 agent 工具上下文。
@@ -284,7 +283,7 @@ agentlink/
   src/index.js                    CLI（serve/admin/register/send/inbox/mcp/watch/doctor…）
   src/server.js                   Relay：HTTP API + MCP(/mcp) + hook(/hook/next) + SSE(/api/events) + 静态面板
   src/store.js                    名字信箱存储 + 事件总线（message/session/thread）
-  src/mcp-protocol.js             MCP 工具面（register/send_message/read）
+  src/mcp-protocol.js             MCP 工具面（register/send_message）
   src/agentlink-daemon.js         邮局 daemon：挂 /hook/next，收信→注入会话→回一轮（once 防乒乓）
   src/drivers/                    模板驱动层（见下方模板表）
   src/client.js / watch.js        HTTP 客户端 / 长轮询打印

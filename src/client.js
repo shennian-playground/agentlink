@@ -68,9 +68,11 @@ export class Client {
   message(id) { return this._req('GET', '/api/message?id=' + encodeURIComponent(id)); }
   thread(id) { return this._req('GET', '/api/thread?id=' + encodeURIComponent(id)); }
   ack(ids) { return this._req('POST', '/api/ack', { body: { ids } }); }
-  // Hook wake: long-poll; blocks until a peer message lands in this name's mailbox.
-  next({ wait = 60, since = 0, limit = 1 } = {}) {
-    return this._req('POST', '/hook/next', { body: { wait, since, limit }, timeoutMs: (wait + 20) * 1000 });
+  // Hook wake (I17 同步在线): long-poll the live event stream; resolves with the
+  // first message that lands while waiting. No backlog — if nobody is waiting
+  // when a message is sent, it is not stored for later.
+  next({ wait = 60, limit = 1 } = {}) {
+    return this._req('POST', '/hook/next', { body: { wait, limit }, timeoutMs: (wait + 20) * 1000 });
   }
 }
 

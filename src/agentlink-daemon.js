@@ -159,6 +159,12 @@ async function main() {
   }
   log(`会话就绪 (driver=${driver.name}, cwd=${CWD})，开始守邮局：挂 ${URL_}/hook/next，每轮最多 ${WAIT}s`);
   await syncConnectionSession(driver, session, '建会话后');
+  // I17 同步在线: 活着就得刷心跳,否则 TTL(120s)一过被判离线、发信方被拒。
+  // 空闲守着时没有 drive 后 touch,必须有定时保活(20s << TTL)。
+  const keepalive = setInterval(() => {
+    client.touch({ agent: driver.name, cwd: CWD, status: 'active' }).catch(() => {});
+  }, 20_000);
+  keepalive.unref?.();
 
   // ---- 可选:本地只读历史端点(供跨进程监管者拉历史)----
   // 默认不开;开则只绑 127.0.0.1,只有 GET /history?n=N,只读、不注入、不留痕。
