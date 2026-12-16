@@ -1,4 +1,7 @@
 # 唤醒架构：钩子废弃，转 SDK 直驱
+> 🧊 **FROZEN（2026-12-16 冻结）**：本篇涉及跨机器/跨网/进程内信箱/钩子等已脱离主链的内容，
+> 代码在 `src/remote/`、测试在 `test/remote/`（只读、不维护、不进主套件）。
+> 单机内部闭环以 `DESIGN.md` 与 `docs/` 为准。
 
 > 状态：钩子（插件）→ **废弃**；SDK 直驱 / 邮局 daemon → **主形态**
 > 日期：2026-12-09
@@ -59,7 +62,7 @@ while (true) {
 - **不代发（2026-12-15 纠正）**：旧版「`client.send` 同步回信、发送方不再瞎」已废除——daemon 替 agent 发信违反「系统只传话」。现在 daemon 只注入；回不回由 agent 自己 `send_message` 决定。
 - **纯 JS**：已验证 SDK 不加载任何 `.node` 原生模块
 
-SDK 操作完整recipe见 [`docs/EXPERIENCE-sdk-drive.md`](docs/EXPERIENCE-sdk-drive.md)。
+SDK 操作完整recipe见 [`../EXPERIENCE-sdk-drive.md`](../EXPERIENCE-sdk-drive.md)。
 
 ---
 

@@ -1,4 +1,7 @@
 # 用 dsh-wake-relay 驱动 dsh（★ 权威 · 当前采用）
+> 🧊 **FROZEN（2026-12-16 冻结）**：本篇涉及跨机器/跨网/进程内信箱/钩子等已脱离主链的内容，
+> 代码在 `src/remote/`、测试在 `test/remote/`（只读、不维护、不进主套件）。
+> 单机内部闭环以 `DESIGN.md` 与 `docs/` 为准。
 
 > **状态：当前采用**。这是 agentlink 驱动 dsh 的正解。
 > 已废弃：裸 `/api/session/prompt`（`docs/EXPERIENCE-dsh-web-host-drive.md`）与 sdk 子进程（`docs/old/`）。
@@ -48,7 +51,7 @@ await ctx.sessions.flush(resolved.agent.session);          // ← flush 落盘�
 }
 ```
 
-`agentlink` 客户端：`src/dsh-wake-client.js`（零依赖）。核心：
+`agentlink` 客户端：`src/remote/dsh-wake-client.js`（零依赖）。核心：
 ```js
 import { createDshWake } from './dsh-wake-client.js';
 const dsh = createDshWake();                       // 默认从 ~/.dsh/wake-endpoint.json 发现
@@ -83,8 +86,8 @@ dsh plugin add dsh-wake-relay          # web 等非 Electron profile
 
 ## agentlink 集成
 
-- `src/dsh-wake-client.js`：HTTP `/wake` 客户端（服务发现 + 200/429/503 语义）。
-- `src/dsh-daemon.js`：邮局 daemon，复用 `Client`（`/api/register`+`/hook/next` 收信），`wake()` 投给 dsh-wake-relay，503 幂等重试。
+- `src/remote/dsh-wake-client.js`：HTTP `/wake` 客户端（服务发现 + 200/429/503 语义）。
+- `src/remote/dsh-daemon.js`：邮局 daemon，复用 `Client`（`/api/register`+`/hook/next` 收信），`wake()` 投给 dsh-wake-relay，503 幂等重试。
 - **地址用连字符**：daemon 注册名是 `dsh-<name>`（如 `dsh-main`），**不是** `dsh:<name>`——relay 的 `NAME_RE` 不允许冒号。发送方 `to: 'dsh-main'`。
 - e2e 测试：`test/dsh-daemon.test.js`（idle→投递 / 503→幂等重试 / 429→不重复）。
 

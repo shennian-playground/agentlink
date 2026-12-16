@@ -3,7 +3,7 @@
   "version": "0.8.0",
   "private": true,
   "type": "module",
-  "description": "Zero-dependency agent mailbox: pure-HTTP MCP relay + name addressing + SDK post-office daemon (24/7). Testable: node --test (mock vendor/model/session).",
+  "description": "Single-machine agent mailbox: pure-HTTP MCP relay (live-only delivery) + name addressing + SDK post-office daemon + read-only panel. Zero core dependencies; node --test with fake providers.",
   "bin": {
     "agentlink": "src/index.js"
   },
@@ -14,11 +14,11 @@
     "serve": "node src/index.js serve",
     "mcp": "node src/index.js mcp",
     "daemon": "node src/agentlink-daemon.js",
-    "dsh-daemon": "node src/dsh-daemon.js",
     "test": "node --test --experimental-test-module-mocks test/*.test.js",
     "test:watch": "node --test --watch --experimental-test-module-mocks test/*.test.js",
     "doctor": "node src/index.js doctor",
-    "version": "node src/index.js version"
+    "version": "node src/index.js version",
+    "watch": "node src/index.js watch"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",

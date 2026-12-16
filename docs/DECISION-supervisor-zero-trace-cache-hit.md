@@ -70,12 +70,11 @@ C 也能用（无痕），但 transcript 全价、不吃缓存——**监工低�
 | `Driver.history(session, n)` | `src/drivers/*.js` | 纯读最近 N 条消息(五家各自实现:Pi 内存 / OpenCode `messages.list` / Claude·Codex 磁盘 JSONL / dsh 事件流) |
 | `SupervisorChannel` | `src/supervisor-channel.js` | 同渠道(baseUrl/key/model)直发 provider;`toChatMessages` 把各家历史转成不变前缀;零依赖 fetch |
 | `Supervisor` | `src/supervisor.js` | `check()` = 读历史 → 重放前缀 → 旁路判读;`start(interval)` 定期查。**全程不调 `drive()`**(零留痕不变式) |
-| `history-source.js` | `src/history-source.js` | 历史来源两式:`localHistorySource`(同进程 driver.history)/ `remoteHistorySource`(跨进程拉远程只读端点) |
-| daemon 只读历史端点 | `src/agentlink-daemon.js` | `AGENTLINK_HISTORY_PORT` 开启,只绑 `127.0.0.1`,只提供 `GET /history?n=N`(**只读**) |
+| `history-source.js` | `src/history-source.js` | `localHistorySource`(同进程 driver.history)。`remoteHistorySource` 属跨进程 watch，**已冻结**（见下） |
 
 用法:先拿到被监工 agent 的 `driver` + `session`,再 `supervisorFromEnv({driver, session})`(需 `SUPERVISOR_BASE_URL`/`SUPERVISOR_MODEL`,或 `OPENAI_*` 等价变量,必须与主线程同渠道)。
 
-**跨进程监工**:被监工 daemon 开 `AGENTLINK_HISTORY_PORT=<port>`(只读端点);监管者 daemon 设 `SUPERVISOR_TARGET_URL=http://127.0.0.1:<port>`,由 `remoteHistorySource` 拉前缀,再走同渠道旁路判读。仍然全程只读、零留痕。
+**跨进程监工（watch）已冻结**（2026-12-16）：daemon 的只读 `/history` 端点与 `SUPERVISOR_TARGET_URL` 分支已从主链摘除，代码保留在 `src/history-source.js`（`remoteHistorySource`）+ `test/remote/supervisor-remote.test.js`，只供冻结测试引用。**主链只保留 self 模式**（读自己的会话）。理由见 [`DECISION-single-machine-first.md`](DECISION-single-machine-first.md)。
 
 **监管者 agent 模式**(完整闭环):监管者 daemon 再设 `AGENTLINK_SUPERVISOR_FEED="监工结论：{verdict}。请据此采取必要行动。"`——判读结论会被 drive 进**监管者自己**的会话,监管者据此行动(比如发指令给被监工)。**被监工那边依旧零改动**:读历史是旁路,写入只发生在监管者自己的 transcript 里。
 
@@ -84,8 +83,8 @@ C 也能用（无痕），但 transcript 全价、不吃缓存——**监工低�
 | 模式 | 触发条件 | 读谁的历史 | 判读结果去哪 |
 |---|---|---|---|
 | **self** | 只设 `SUPERVISOR_BASE_URL` + `SUPERVISOR_MODEL` | 本 daemon 自己的会话 | 日志(可选回传信箱 / 可选 feed 自己) |
-| **watch** | 再设 `AGENTLINK_SUPERVISOR_TARGET_URL` | 远程 daemon 的只读 `/history` | 同上 |
-| **监管者 agent** | 再设 `AGENTLINK_SUPERVISOR_FEED` | 同上 | **注入监管者自己的会话**,由它行动 |
+| ~~**watch**~~ | ~~`AGENTLINK_SUPERVISOR_TARGET_URL`~~ | ~~远程 daemon 的只读 `/history`~~ | **已冻结**（跨进程链） |
+| **监管者 agent** | 再设 `AGENTLINK_SUPERVISOR_FEED` | 本 daemon 自己的会话 | **注入自己的会话**,由它行动 |
 
 不变式:任何模式下,**被监工会话都不被写入**(不注入、不 fork、不留痕);只有监管者自己的会话可能被写入。
 

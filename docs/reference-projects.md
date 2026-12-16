@@ -55,7 +55,7 @@
 | 唤醒 | @mention 注入（wake.ts） | send_message | watch/轮询 |
 | 看板 | 实时 Web UI | 只读投影面板 | 未接看板（只读）✅ |
 | 持久化 | 每会话 JSONL | durable log | 未接 JSONL 读光即回收 ✅ |
-| 跨机器 | 远程 crew kit | ❌ | ✅（HTTP） |
+| 跨机器 | 远程 crew kit | ❌ | ✅（HTTP）**〔跨网已冻结〕** |
 
 **最符合我们理念的：Joind。** 它同样把「服务器只报状态、Agent 自主行动」当核心，conversation 模型和未接游标正好是我们缺的两块；wake.ts 的失败分类（partial/unconfirmed 不重试）是唤醒层的实战经验，值得抄。dsh 的任务板 CAS/DAG 可作为任务演进参考，但它的树内成员模型不适合跨机器。
 

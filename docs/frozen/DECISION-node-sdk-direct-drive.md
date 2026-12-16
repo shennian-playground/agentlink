@@ -1,6 +1,9 @@
 # 终局架构:纯 Node 单进程 SDK 直驱五家 agent
+> 🧊 **FROZEN（2026-12-16 冻结）**：本篇涉及跨机器/跨网/进程内信箱/钩子等已脱离主链的内容，
+> 代码在 `src/remote/`、测试在 `test/remote/`（只读、不维护、不进主套件）。
+> 单机内部闭环以 `DESIGN.md` 与 `docs/` 为准。
 
-> ⚠️ **已被 [`DECISION-official-sdk-integration.md`](./DECISION-official-sdk-integration.md) 更新取代**（2026-12-10）:官方 SDK 是唯一稳定集成路径;五家(pi/claude/codex/dsh/opencode)全进主线。本文保留为推导过程记录。
+> ⚠️ **已被 [`DECISION-official-sdk-integration.md`](../DECISION-official-sdk-integration.md) 更新取代**（2026-12-10）:官方 SDK 是唯一稳定集成路径;五家(pi/claude/codex/dsh/opencode)全进主线。本文保留为推导过程记录。
 
 > 2026-12-09。本文推翻之前所有绕路方案(Go agentd、JS 子进程桥、裸 CLI 注入),给出最终正解。
 > **一句话:四个 agent 全有官方 SDK,一个纯 Node 进程 `import` 直驱,零桥接、零子进程、零 Go。**
@@ -76,4 +79,4 @@
 
 ## 七、一句话总结
 
-**统一用官方 SDK 驱动,是唯一优雅解。** 之前所有 Go 桥、子进程桥、CLI 注入、wake-relay 都是没查清"各家官方 SDK"这个事实前的绕路。现在查清了,收敛到这一条。(最终五家横评见 [`DECISION-official-sdk-integration.md`](./DECISION-official-sdk-integration.md))
+**统一用官方 SDK 驱动,是唯一优雅解。** 之前所有 Go 桥、子进程桥、CLI 注入、wake-relay 都是没查清"各家官方 SDK"这个事实前的绕路。现在查清了,收敛到这一条。(最终五家横评见 [`DECISION-official-sdk-integration.md`](../DECISION-official-sdk-integration.md))

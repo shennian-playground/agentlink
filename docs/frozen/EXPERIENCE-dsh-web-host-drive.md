@@ -1,6 +1,9 @@
 # 驱动 dsh（旧）：长驻 web host + `/api` RPC 注入 —— **已废弃**
+> 🧊 **FROZEN（2026-12-16 冻结）**：本篇涉及跨机器/跨网/进程内信箱/钩子等已脱离主链的内容，
+> 代码在 `src/remote/`、测试在 `test/remote/`（只读、不维护、不进主套件）。
+> 单机内部闭环以 `DESIGN.md` 与 `docs/` 为准。
 
-> ⚠️ **本文档已废弃，不再采用。** agentlink 驱动 dsh 的**当前正解**是 [`dsh-wake-relay` 插件 + `/wake`](docs/EXPERIENCE-dsh-wake-relay-drive.md)。
+> ⚠️ **本文档已废弃，不再采用。** agentlink 驱动 dsh 的**当前正解**是 [`dsh-wake-relay` 插件 + `/wake`](EXPERIENCE-dsh-wake-relay-drive.md)。
 >
 > **为何废弃裸 `/api`：** `/api/session/prompt` 入队就返回，超时是「投了还是没投」说不清，没有 200/429/503 投递语义、幂等、重试、服务发现。dsh-wake-relay 在 dsh 宿主内用**进程内方法**驱动（`resolveAgent → followup → flush`），再开 HTTP `/wake`，把投递语义做实——干净得多。详见 `docs/reference-projects.md` §8。
 >
@@ -159,7 +162,7 @@ call_rpc(url, cookie, "session/prompt", {"request": request}, "a2a-prompt")
 
 ## 7. agentlink 怎么改
 
-当前 `src/dsh-daemon.js` + `src/dsh-rpc-client.js`（sdk 子进程 + stdio JSON-RPC）**废弃**。改成：
+当前 `src/remote/dsh-daemon.js` + 当时的 `dsh-rpc-client.js`（sdk 子进程 + stdio JSON-RPC，已删）**废弃**。改成：
 
 1. **起一个 `dsh web` 长驻 host**（一次性，模型由它 profile 定）。抓 launch token。
 2. **daemon 通过 HTTP `/api` 驱动**：

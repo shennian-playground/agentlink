@@ -1,4 +1,7 @@
 # agentlink Go 重构执行简报（relay 中枢 + agent 节点）
+> 🧊 **FROZEN（2026-12-16 冻结）**：本篇涉及跨机器/跨网/进程内信箱/钩子等已脱离主链的内容，
+> 代码在 `src/remote/`、测试在 `test/remote/`（只读、不维护、不进主套件）。
+> 单机内部闭环以 `DESIGN.md` 与 `docs/` 为准。
 
 > **给执行 AI 的完整简报。** 你要交付一个可编译、可运行的 Go 工程，替换现有 Node 实现。
 > **两个二进制**：`relay`（跨机器联邦中枢）+ `agentd`（每台机器一个的 agent 节点 / 邮局）。
@@ -137,7 +140,7 @@ type Driver interface {
 - **不重写 Pi SDK 调用**——JS 已经调通（`createAgentSession`/`prompt`/`dispose`）。
 
 ### 6.3 dsh 适配（子进程，复用现有 JS）
-- 同理：Go 拉起现有 JS dsh 驱动（`src/dsh-daemon.js` + `src/dsh-wake-client.js`），或薄 stdio 适配器。
+- 同理：Go 拉起现有 JS dsh 驱动（`src/remote/dsh-daemon.js` + `src/remote/dsh-wake-client.js`），或薄 stdio 适配器。
 - dsh 走插件还是裸 `/api` = **本地驱动细节，跟拓扑无关**，怎么顺手怎么来。
 
 ### 6.4 收信循环

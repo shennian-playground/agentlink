@@ -22,7 +22,6 @@ function usage() {
   console.error(`agentlink — zero-dependency agent mailbox, pure HTTP. A name is the address.
 
   node src/index.js serve            start the relay (HTTP API + /mcp + /hook/next + web console)
-  node src/index.js serve --persist  also mirror unread messages to disk (survive restart)
   node src/index.js serve --log      also append history to data/transcript.jsonl
   node src/index.js admin            print (or generate) the admin/console credential
   node src/index.js register <name>  claim a unique name as MY address (fails if taken)
@@ -39,15 +38,17 @@ function usage() {
   node src/index.js status           server health
 
 server env:
-  AGENTLINK_HOST         default 127.0.0.1 (use 0.0.0.0 for LAN)
+  AGENTLINK_HOST         default 127.0.0.1 (0.0.0.0 = 跨网,已冻结方向)
   AGENTLINK_PORT         default 7777
   AGENTLINK_DATA         default ./data
-  AGENTLINK_MAX_WAIT     default 300 (seconds, /hook/next 与 inbox?wait= 的等待上限；事件推送不靠它)
+  AGENTLINK_MAX_WAIT     default 300 (seconds, /hook/next 的等待上限；事件推送不靠它)
   AGENTLINK_ADMIN_TOKEN  optional: pin the console/admin credential
 
 The directory (registered names) is mirrored to disk so names survive a restart.
-By default unread MESSAGES stay IN MEMORY ONLY (read-to-empty); pass --persist to
-mirror the unread set to data/messages.jsonl so messages survive a restart too.
+Message HISTORY is in-memory only by default (ring buffer); pass --log to also
+append it to data/transcript.jsonl.
+Delivery is live-only (I17): messages go only to online nodes; there is no unread
+set and nothing waits on disk for an offline peer.
 
 client env:
   AGENTLINK_URL          default http://127.0.0.1:7777
@@ -80,7 +81,7 @@ async function main() {
     const { server } = await startServer({ store, host, port, maxWait });
     console.error('[agentlink] names dir:', `${DATA}/names.json (always on disk)`);
     console.error('[agentlink] storage:', [
-      persist ? `messages on disk (${DATA}/messages.jsonl)` : 'messages MEMORY ONLY (no disk writes; pass --persist to persist)',
+      'delivery is live-only (I17): online nodes only; no unread set on disk',
       logFile ? `transcript log ON (${DATA}/transcript.jsonl)` : 'transcript memory-only (pass --log to persist history to disk)',
     ].join('; '));
     console.error('[agentlink] admin/console credential:', store.adminToken);

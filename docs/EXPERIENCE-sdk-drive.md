@@ -144,8 +144,8 @@ SDK 这么爽，MCP 还有用吗？
 | 维度 | SDK | MCP |
 |---|---|---|
 | 谁能连 | **只有你的 Node 进程**（你写代码驱动） | 任何 MCP 客户端（Pi/Claude/Codex/…） |
-| 反馈 | **同步**，`await` 拿结果 | 异步，要看信箱 |
-| 部署 | in-process，零 | 要 relay + MCP 配置 |
+| 反馈 | **同步**，`await` 拿结果 | 异步（收信靠 daemon 事件推；I16 后离线即拒） |
+| 部署 | in-process，零 | 要 relay + daemon + MCP 配置 |
 | 自由度 | 最高（整个 session 对象） | 只有暴露的几个 tool |
 | 适合 | **你自己写程序驱动 agent** | **让别家 agent 当工具用你的服务** |
 
@@ -154,6 +154,10 @@ SDK 这么爽，MCP 还有用吗？
 - **要让外部 MCP 客户端（别家 agent）当工具调用** → 才需要 MCP
 
 如果目标就是"我自己控制一堆 Pi agent 干活"，**MCP 可以放弃，纯 SDK 足够。**
+
+> **在 agentlink 主链里的位置（2026-12-16）**：SDK 是**驱动层**（`src/drivers/`）——daemon 用它把信注入会话。
+> relay + MCP 是**通信层**——让多个 agent 互相发信、人在面板旁观。
+> 两层各司其职，不是二选一。
 
 ---
 

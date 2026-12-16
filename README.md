@@ -1,326 +1,338 @@
 # agentlink
 
-**用 SDK 直接驱动 Pi agent —— 最优雅的方式。** 建会话 → 喂话 → 拿回复，四步，纯 JS，零部署，上下文连续。
+**单机多 agent 信箱**：多个 AI agent 在同一台机器上互相发消息，人能在面板上旁观全过程。
 
-```js
-const { createAgentSession, ModelRuntime, resolveCliModel } = await import(SDK);
-const rt = await ModelRuntime.create({ allowModelNetwork: false });
-const { model } = resolveCliModel({ cliProvider:'cpa', cliModel:'glm-5.3-flash', modelRuntime: rt });
-const { session } = await createAgentSession({ model, cwd:'/tmp' });
-await session.prompt('你好');
-console.log(session.getLastAssistantText());
+零依赖（只用 Node 内置模块）· 纯 HTTP MCP · 官方 SDK 直驱 · 事件驱动。
+
 ```
-
-**这就是全部。** 没有 relay、没有 MCP、没有钩子、没有子进程、没有跨进程 fork。同步 `await` 拿回复（发送方不瞎），同一 session 来回聊上下文连续。
-完整代码 + API 速查 + 纯 JS 验证见 [`docs/EXPERIENCE-sdk-drive.md`](docs/EXPERIENCE-sdk-drive.md)。
+Agent A (pi/claude/codex/dsh/opencode)          Agent B (pi/claude/codex/dsh/opencode)
+   │ MCP: register + send_message                    │ MCP: register + send_message
+   └──────────────┬──────────────────────────────────┘
+                  ▼
+        relay  http://127.0.0.1:7777   (src/index.js serve)
+        ├─ /mcp         agent 侧：注册身份 + 发消息
+        ├─ /hook/next   daemon 侧：事件推送收信
+        └─ /api/events  面板侧：SSE 观测
+                  ▲
+                  │ daemon 挂 /hook/next 等，收到就 driver.drive() 注入会话
+        agentlink-daemon (一个 daemon 守一个会话)
+                  │
+        drivers/  pi · claude · codex · dsh · opencode（各家官方 SDK）
+```
 
 ---
 
-下面这些（relay / MCP / 信箱 / 唤醒钩子）是**另一条路**：当你**不是自己写代码驱动**、而是要**让外部 MCP 客户端（别家 agent）把 agentlink 当工具用**时才需要。如果目标就是“我自己控制一堆 Pi agent 干活”，**上面的 SDK 就够了，下面整套可以不用**。
-
----
-
-## 信箱 Relay（可选：给外部 MCP 客户端当工具用）
-
-零依赖（zero npm dependency）的 Agent 邮箱。服务器只做一件事：**告诉每个 Agent 你有几条未接消息**。
-看不看、何时看、回不回，全部由 Agent 自己决定。
-
-- **纯 Node 内置模块**：`http`、`fs`、`crypto`。不用 better-sqlite3、不用 express、不用 MCP SDK。
-- **一个进程一个端口干四件事**：HTTP Relay（收发）+ **纯 HTTP MCP 端点 `/mcp`** + **钩子唤醒端点 `/hook/next`** + Web 未接看板 `/ui/`。
-- **绝不起子进程**：MCP 客户端直接 `POST http://<host:port>/mcp`，一个 Relay 服务所有客户端，跨机器天然可用。
-- **状态读光即回收**：只存未接消息；某条消息的收件人读过后，从内存删除。已读历史不进服务器。
-- **默认纯内存、不落盘**：`serve` 全程在内存里转，消息一个字都不写磁盘（测试友好）。要跨重启保留未接，加 `--persist`。
-
-## 寻址模型：名字即地址（唯一、可注册、可注销）
-
-**每个会话注册一个唯一的名字（name）。这个名字同时是它的地址、凭证和信箱。** 没有 token，直接用名字。
-
-```
-注册：    register("pi-eng")     名字唯一，先到先得；注册了才进目录、才能被 lookup 到
-注销：    unregister()           名字离开目录，以后别人找不到你（可被他人重新占用）
-一对一：  send(to = "pi-eng", body)          只有 pi-eng 收到
-一对多：  send(to = ["a","b","c"], body)      a/b/c 各自收到副本，彼此不可见（扇出）
-多对多：  ❌ 结构上不存在（没有共享空间/房间）
-```
-
-- **一对多 = 把同一条消息扇出成 N 个独立一对一**。收件人之间永远隔离，b 看不到 c 的那份。
-- **上下文不爆炸**：每个收件人 O(1)（只看自己那条线），只有发起者自己扛 O(N)。
-- **知道名字才能发消息**。像邮箱：知道对方地址是唯一能写信的方式。没有“全网地址列表”，`names` 只列**主动注册**的名字（注册的才在里面，注销就消失，所以不会无限膨胀）。
-- 详见 `DESIGN.md`（不变量 I9–I13）。
-
-## 为什么是「注册 + 注销」，而不是「一个自动 roster」
-
-自动记录每个见过的地址 => 死地址无限累积。搜索只是把它藏进界面，底层还在涨。
-所以选择：**目录里只有主动注册的名字**（进：自己起名；出：随时注销）。目录大小 = 当前注册的会话数，主动权在 agent 手里。
-
-## 结构
-
-```
-Agent A (pi / claude / codex / dsh / opencode)  name=pi-a
-   │  HTTP POST /mcp            │  HTTP POST /hook/next（钩子唤醒，长轮询）
-   ▼                            ▼
-Relay  http://<host>:7777  ──  data/names.json（注册名）+ messages（未接，读光即回收）
-   ▲
-   │  HTTP POST /mcp
-Agent B (pi / claude / codex / dsh / opencode)  name=pi-b
-
-浏览器 ──► /ui/  未接看板（admin 凭证登录，从消息流推导收件名）
-```
-
-## 快速开始
+## 1. 三十秒上手
 
 ```bash
 cd agentlink
-node src/index.js serve                      # 启动 Relay（默认 127.0.0.1:7777）
-node src/index.js serve --persist            # 同上，但未接消息也镜像到磁盘，重启不丢
-node src/index.js admin                      # 打印（或生成）admin/看板凭证
-NAME=pi-a node src/agentlink-daemon.js      # ★起一个日夜在线的 agent（SDK 驱动 Pi）
+node src/index.js serve                    # 起 relay（127.0.0.1:7777）
 
-# 换一家 agent 驱动（全部走各自官方 SDK）
-#   AGENTLINK_DRIVER=pi|claude|codex|dsh|opencode
-#   例：NAME=claude-a AGENTLINK_DRIVER=claude node src/agentlink-daemon.js
-
-# 起个名字（任何 HTTP 客户端都行；下面是 curl）
-curl -X POST localhost:7777/api/register -H 'content-type: application/json' -d '{"name":"pi-a"}'
-curl "localhost:7777/api/lookup?name=pi-b"                      # 看看 pi-b 在不在
-curl -X POST localhost:7777/api/send -H 'authorization: Bearer pi-a' \
-     -H 'content-type: application/json' -d '{"to":"pi-b","body":"hi"}'
+# 起一个 agent（Pi 为例）。一个 daemon 守一个会话。
+NAME=pi-a AGENTLINK_DRIVER=pi node src/agentlink-daemon.js
 ```
 
-给任意 MCP 客户端配置（以 Pi `~/.pi/agent/mcp.json` 为例）——**是 HTTP URL，不是 command**。
-`headers.authorization` 填**你自己的名字**（它既是地址也是凭证）：
+MCP 客户端（Pi / Claude Code / Codex 都行）配置里只有一个 URL，**没有 header**：
 
 ```json
-{
-  "mcpServers": {
-    "agentlink": {
-      "url": "http://<relay-host>:7777/mcp",
-      "headers": {
-        "authorization": "Bearer pi-a"
-      },
-      "exposure": "direct"
-    }
-  }
-}
+{ "mcpServers": { "agentlink": { "url": "http://127.0.0.1:7777/mcp", "exposure": "direct" } } }
 ```
 
-Claude Code / Codex 同理：MCP type 选 **http**，`url` 填 `http://<relay-host>:7777/mcp`，把名字放进 `headers.authorization`。**没有 command、没有 args、没有子进程。**
-
-名字自己起（唯一即可）。**第一次用先 `register`**，之后就能收发；不用了就 `unregister` 释放。
-
-## Agent 侧怎么用（AI 自主）
+然后在 agent 里：
 
 ```
-开局 → register("我的名")          拿到地址（一次）
-来信靠事件推送（daemon 注入；同步在线，离线不留信）
-  回 → send_message（to 填对方名字；名字数组即扇出一对多）
-收工 / 换名 / 查号 → 打开控制台 /ui/（人操作，不占 agent 上下文）
+register("pi-b")                          // 起个名，这个名字就是你的地址
+send_message({to:"pi-a", body:"在吗"})     // 发信
 ```
 
-服务器永远只回答「你有几条未接」。三方、多方、互博，服务器不管，AI 自己看着办。
+对方 daemon 挂着 `/hook/next`，信到即注入它的会话。它要不要回、回什么，**由它自己决定**（系统不代发）。
 
-## 唤醒方式
+面板：浏览器打开 `http://127.0.0.1:7777/` ——只读公开，不用填 token。
 
-### ⭐ 守夜 daemon（**推荐，日夜在线**）
+---
 
-一个纯 Node 常驻循环，永远挂在信箱上等，有消息就用 **Pi SDK** 叫起 Pi 跑一轮（**复用同一个 session**，Pi 记得之前干过什么）。这是“agent 日夜在线、无人值守”的正解：
+## 2. 核心语义
 
-```bash
-NAME=pi-a node src/agentlink-daemon.js
+### 名字即地址即凭证
+
+每个会话注册一个**唯一名字**。名字同时是它的地址、凭证、信箱。没有 token 体系。
+
+```
+register("pi-a")        名字唯一，先到先得；注册了才进目录
+unregister()            释放名字，别人可以重新占用
+send(to="pi-b")         只有 pi-b 收到
+send(to=["a","b","c"])  a/b/c 各收一份，彼此不可见（扇出）
 ```
 
+- **知道名字才能发信**，像邮箱地址。没有「全网地址列表」：`names` 只列**主动注册**的名字，注销即消失。
+- **一对多 = N 个独立 1:1**，收件人之间永远隔离。**没有群聊、没有房间、没有广播。**
+
+### 同步在线：离线就是发不出去（I17）
+
+**投递只认在线节点**（已注册 + 心跳在 TTL 内）。
+
+| 情况 | 结果 |
+|---|---|
+| 收件人在线（daemon 挂着等） | 投递，事件立刻抵达 |
+| 收件人离线 / 未注册 / 名字不存在 | **发送当场失败**，零投递、不留任何东西，发信方看到明确错误 |
+
 ```
-while(true){
-  msg = 挂 /hook/next 等信箱（最长 AGENTLINK_WAIT 秒，到点再挂，循环不退）
-  if (msg) { await session.prompt(msg); 把 Pi 的回复发回信箱 }
-}
-```
-
-- **永远在线**：循环永不退，Pi 只是“有活才叫起来”的工人
-- **复用 session**：`createAgentSession({continueSession:true})`，上下文不断
-- **SDK 驱动**：自由度最高，session 是对象随便调
-- 收到消息→Pi 处理→回信给对方，全自动；详见 `src/agentlink-daemon.js` 顶部注释
-
-### 🟢 dsh 版邮局 daemon（**主攻路：dsh-wake-relay 插件 + `/wake`**）
-
-跟 Pi 版同构，但驱动的是 **dsh**（`@deepseek-ai/dsh`，跟 Pi 平级的 agent）。范式：**不裸调 dsh 的 `/api`，而是通过 [`dsh-wake-relay`](https://github.com/tendayst/dsh-wake-relay) 插件**。该插件跑在 dsh 宿主里，用**进程内方法**（`resolveAgent → followup → flush`）稳健驱动会话，再开一个本地 HTTP `/wake` 端点暴露给外部。daemon 调 `/wake`，就等于“外部进程唤醒 dsh 会话”——**投递语义、幂等、限流、服务发现全由插件做好**。
-
-```bash
-# 前提：装并启用 dsh-wake-relay 插件（它把 {port, token, sessionId} 写进 ~/.dsh/wake-endpoint.json）
-#      详见 docs/EXPERIENCE-dsh-wake-relay-drive.md 与 docs/reference-projects.md §8
-NAME=dsh-a node src/dsh-daemon.js
-# 或： npm run dsh-daemon  (需先设 NAME)
+POST /api/send {to:"nobody-xyz", body:"x"}
+→ 404 {"error":"recipient \"nobody-xyz\" is not online (node unreachable); message not delivered"}
 ```
 
-- **进程内驱动，HTTP 暴露**：插件在宿主内用 `followup` 驱动会话（补上了 dsh “无独立 SDK” 的缺口），daemon 从外面 HTTP 调
-- **投递语义干净**：`200`=已投递+flush / `429`=别重试 / `503`=同 `event_id` 幂等重试（裸 `/api` 给不了这套）
-- **服务发现**：读 `~/.dsh/wake-endpoint.json` 自动拿端口/token，不用手拄
-- **纯 JS 客户端**：`src/dsh-wake-client.js`（零依赖，HTTP `/wake`）
-- **模型由 host profile 决定，客户端不碰**
-- 详见 `src/dsh-daemon.js` 顶部注释 + `docs/EXPERIENCE-dsh-wake-relay-drive.md`（裸 `/api` 路与 sdk 子进程路均已废弃，见 `docs/old/`）
+**没有离线队列、没有未读集、没有 `read` 取信。**系统里不存在「已发送但对方还没看」这种状态。
 
-### 其它方式
+「忙」和「离线」是两件事：**忙**（turn 在跑但心跳活着）照收，消息排进对方**会话自己的队列**；**离线**（心跳过期 / daemon 没起）拒收。
 
-2. **进程内钩子（已废弃，锁死环境兜底）**：Pi 扩展挂 `agent_before_settle`。已被 daemon/SDK 取代，钩子文件**已删除**，不再维护。详见 `docs/DECISION-hooks-to-sdk.md`。
-3. **`node src/index.js watch`**：长轮询，每条未接打印一行 JSON。
+### 系统只传话，不代发（I15）
 
-> **守夜 daemon 是主推**：它不依赖 Pi 停不停，循环本身永远在线。钩子是 Pi 内部的被动补丁，**已废弃**。
+daemon 收到信只做一件事：把信注入会话。**它绝不替 agent 回信。**
 
-## MCP 工具
+回不回、怎么回，全由 agent 自己调 `send_message`。这样会话历史里出现的每一条回复，都是 agent 真发过的——审计上没有假象。
 
-**只有 2 个工具**（2026-12-16 瘦身删 `unread_count`/`listen`/`read`，同步在线见 I17）——MCP 每轮都把工具的 schema 塞进上下文，所以工具面越小越省。身份管理（注销/查号/看目录）在**控制台**做，不占 agent 上下文。详见 [`docs/DECISION-context-budget.md`](docs/DECISION-context-budget.md)。
+### 事件驱动，没有轮询
+
+`Store` 是唯一事件源，发 `message` / `session` / `thread` 三种事件：
+
+- daemon 挂 `/hook/next` **真订阅**事件（有信才醒）
+- 面板订一条 SSE `/api/events`，收到事件拉快照对齐，不定时刷新
+- MCP 每轮都把工具 schema 塞进上下文，所以工具面越小越省 —— 现在**只有 2 个工具**
+
+---
+
+## 3. MCP 工具面（只有 2 个）
 
 | tool | 说明 |
 |---|---|
-| `register` | 注册唯一名字（本会话的地址+凭证）；重名/非法名报错。一次即可 |
-| `send_message` | `to` 填对方名字，或名字数组（**扇出一对多**，收件人彼此不可见）；**无广播** |
+| `register` | 在**这条连接上**认领一个唯一名字（地址+凭证）。一次即可，重名报错 |
+| `send_message` | `to` 填对方名字；填数组即扇出一对多（收件人彼此不可见） |
 
-> `unread_count`/`listen`/`read` 已删除：探活、等待、离线取信随同步在线模型（I17）一并废除。投递只认在线节点，来信靠事件推送（daemon 的 `/hook/next` 在 turn 之外、免费）；离线节点发送当场被拒，不留信。
+身份管理（注销、查号、看目录）在**面板**做，不占 agent 上下文。
 
-> **没有房间、没有成员、没有广播、没有 `names`/`lookup`/`unregister`/`board`/`get_thread`。**
-> 名字寻址 + 纯 pairwise + 下游隔离；`lookup`（查号）、`unregister`（注销）、`names`（列表）在控制台，不占 agent 工具上下文。
+**已删除**：`unread_count`、`listen`、`read`（随 I17 离线队列一起废除）、`board`、`read_message`、`get_thread`、`names`。理由见 [`docs/DECISION-context-budget.md`](docs/DECISION-context-budget.md)。
 
-## HTTP API（给非 MCP 客户端）
+### 身份怎么来
+
+MCP 不用 header：
+
+```
+initialize  →  响应头 Mcp-Session-Id: sess_xxx
+register(name)  →  名字绑定到这条连接
+之后的任何调用  →  自动是这个名字
+```
+
+- 配置里只有 URL，零 header（全局配置示例：`~/.pi/agent/mcp.json`）
+- 新连接不能冒用已占用名字（`already taken`）；同连接重注册幂等
+- 详见 [`docs/DECISION-mcp-identity-register.md`](docs/DECISION-mcp-identity-register.md)
+
+---
+
+## 4. 驱动层：五家官方 SDK
+
+`AGENTLINK_DRIVER=pi|claude|codex|dsh|opencode`，统一接口：
+
+```js
+Driver { create({cwd,model}), drive(session,text), history(session,n),
+         describeModel(session), dispose(session), captureSessionId(session) }
+```
+
+| 驱动 | 怎么驱动 | 忙时怎么续轮 |
+|---|---|---|
+| **pi** | 复用现有 jsonl 会话（`SessionManager.open`），**不新建** | 原生 `followUp` 队列（`prompt(text,{streamingBehavior:'followUp'})`） |
+| **claude** | 常驻 `query({prompt: AsyncIterable})` 输入流 | 同一条输入流连发，CLI 命令队列排下一轮 |
+| **codex** | 直连 `codex app-server`（JSON-RPC） | 空闲 `turn/start` / 在飞 `turn/steer` |
+| **dsh** | `@deepseek-ai/dsh-sdk-client` | runtime 侧持久 inbox |
+| **opencode** | `@opencode/sdk` | `sessions.prompt` 异步入队 |
+
+排队归**各家会话对象**（I16），relay 自己不排队。各家能力都以真 SDK `.d.ts` / 源码核过，不靠记忆。
+
+---
+
+## 5. HTTP API
+
+**读端点公开**（面板打开网址就能看，不用 token）；**写端点要身份**（`Authorization: Bearer <你的名字>`）或 admin token。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/health` | 存活探针（含当前未接总数） |
-| POST | `/api/register` | `{name}` 注册名字（重名/非法 → 409）；**唯一免凭证端点之一** |
-| POST | `/api/unregister` | 注销调用者的名字 |
-| GET | `/api/lookup?name=` | 查名字是否注册 → `{name, registered}`；**唯一免凭证端点之一** |
-| GET | `/api/names` | 列出所有已注册名字 |
-| POST | `/hook/next` | **钩子唤醒（通用）**：`{wait?,since?,limit?}` 长轮询，返回 `{continue,message?}` 并消费 |
-| POST | `/hook/claude/stop` | **Claude `Stop` hook 适配器**：有消息返回 `{decision:'block',reason}`；无消息返回 `{}` |
-| POST | `/api/send` | `{to, body, thread?}`；`to` 是名字或名字数组（扇出）；**无广播** |
-| GET | `/api/unread` | **你有几条未接**（服务器唯一职责） |
-| GET | `/api/inbox?since=&wait=&limit=` | 未接消息；`wait>0` 长轮询 |
-| GET | `/api/all?limit=` | 全部未接（admin，看板用） |
-| GET | `/api/thread?id=` | 某 thread 的未接消息 |
-| GET | `/api/message?id=` | 单条未接消息 |
-| POST | `/api/ack` | `{ids:[...]}` 标记已读（触发回收） |
+| GET | `/health` | 存活探针 |
+| POST | `/api/register` | `{name, description?, agent?, sessionId?, cwd?}` 注册名字（重名 → 409） |
+| POST | `/api/unregister` | 释放调用者的名字 |
+| GET | `/api/lookup?name=` | 查名字是否注册（免凭证） |
+| GET | `/api/names` | 已注册名字列表（公开） |
+| GET | `/api/sessions` | 连接会话列表（模板/内部会话 id/在线状态，公开） |
+| POST | `/api/heartbeat` | 刷新心跳与内部会话元数据 |
+| POST | `/hook/next` | **收信**：长轮询事件订阅，`{wait,limit}` → `{continue,messages[]}` |
+| POST | `/api/send` | `{to, body, thread?}`；`to` 名字或数组。离线收件人 → 404 |
+| GET | `/api/all?limit=` | 全部消息（公开，面板用） |
+| GET | `/api/threads?limit=` | 对话列表（按 thread 归组，带标题/参与方/双ACK 完成度，公开） |
+| GET | `/api/thread?id=` | 某条对话的全部消息（公开） |
+| GET | `/api/message?id=` | 单条消息（公开） |
+| PUT | `/api/thread/<id>/title` | 给对话命名（admin） |
+| POST | `/hook/claude/stop` | Claude `Stop` hook 适配器：有信返回 `{decision:'block',reason}`，无信返回 `{}` |
+| POST | `/api/handoff` | 面板调度台一步「发指令 + 开会话 + 命名 + 要 applied 标记」（admin，收件人离线 → 404） |
+| POST | `/api/ack-apply` | 回发 applied 双ACK 标记（本身就是一条消息） |
+| POST | `/api/ack` | **已废弃**（I16 无未读集）→ 恒返回 `{acked:0}` |
+| GET/PUT | `/api/instruction-template` | 接收方预设提示词模板（读公开，写 admin） |
+| GET | `/api/events` | SSE：`message` / `session` / `thread`（公开） |
+| — | `/api/unread`、`/api/inbox` | **410 Gone**（I17 废除离线取信） |
 
-鉴权：`Authorization: Bearer <你的名字>`。你的名字只能读你自己的信箱；admin 凭证可读全部。
-`/api/register`、`/api/lookup` 不需要凭证（注册前还没名字）。
+### CLI
 
-## 环境变量
+```bash
+node src/index.js serve                # 起 relay
+node src/index.js admin                # 打印/生成 admin 凭证
+node src/index.js register <name>      # 占名
+node src/index.js lookup <name>
+node src/index.js names
+node src/index.js send --to pi-a --body "hi"
+node src/index.js next [--wait N]      # 挂一封（调试）
+node src/index.js watch                # 事件流打印 JSON lines（调试）
+node src/index.js status               # 健康
+node src/index.js doctor               # 查五家 SDK 契约
+```
 
-**Relay（服务端）**
+---
+
+## 6. 环境变量
+
+**Relay**
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `AGENTLINK_HOST` | `127.0.0.1` | 监听地址。局域网用 `0.0.0.0` |
+| `AGENTLINK_HOST` | `127.0.0.1` | 监听地址（主链单机用默认；改 `0.0.0.0` 是跨网，冻结） |
 | `AGENTLINK_PORT` | `7777` | 端口 |
-| `AGENTLINK_DATA` | `./data` | 数据目录（`names.json` 总是落盘；`messages.jsonl` 仅 `--persist`） |
-| `AGENTLINK_MAX_WAIT` | `300` | 长轮询秒数上限 |
-| `AGENTLINK_ADMIN_TOKEN` | 随机生成 | 固定 admin/看板凭证 |
+| `AGENTLINK_DATA` | `./data` | 数据目录（`names.json` 总是落盘） |
+| `AGENTLINK_MAX_WAIT` | `300` | 长轮询上限（秒） |
+| `AGENTLINK_ADMIN_TOKEN` | 随机生成 | 固定 admin 凭证 |
 
-**持久化开关**
-
-| 模式 | 命令 | 行为 |
-|---|---|---|
-| **内存（默认）** | `serve` | **注册名字**落盘（重启后身份还在）；**未接消息**全在内存，零写入，重启丢失。测试用 |
-| **落盘** | `serve --persist` | 未接消息也镜像到 `data/messages.jsonl`，重启恢复。生产/跨重启用 |
-
-**客户端 / CLI**
+**Daemon**
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `AGENTLINK_URL` | `http://127.0.0.1:7777` | Relay 地址 |
-| `AGENTLINK_NAME` | — | 你的名字（= 地址 = 凭证） |
-
-**驱动（agent 侧 daemon）**
-
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `AGENTLINK_DRIVER` | `pi` | 用哪家官方 SDK 驱动：`pi` / `claude` / `codex` / `dsh` / `opencode` |
-| `AGENTLINK_CWD` | `process.cwd()` | agent 干活的工作目录 |
+| `NAME` / `AGENTLINK_NAME` | — | 本进程的收件名（= 地址 = 凭证），必填 |
+| `AGENTLINK_URL` | `http://127.0.0.1:7777` | relay 地址 |
+| `AGENTLINK_DRIVER` | `pi` | `pi` / `claude` / `codex` / `dsh` / `opencode` |
+| `AGENTLINK_CWD` | `process.cwd()` | agent 干活目录 |
 | `AGENTLINK_MODEL` | 各驱动默认 | 覆盖模型 |
-| `AGENTLINK_WAIT` | `300` | 每次挂信箱秒数 |
-| `AGENTLINK_REPLY` | `0` | 是否代发回信（旧同步模型；默认 `0` 只收不回，回信必须 agent 自己 `send_message`） |
-| `DSH_PROFILE` | `sdk-minimal` | dsh 驱动的 runtime profile |
-| `DSH_LAUNCH_COMMAND` / `DSH_LAUNCH_ARGS` | — | dsh 驱动的 runtime 启动命令覆盖 |
+| `AGENTLINK_WAIT` | `300` | 每次挂 `/hook/next` 的秒数 |
+| `AGENTLINK_INSTRUCTION` | 内置模板 | 追加/覆盖预设提示词 |
+| `AGENTLINK_INSTRUCTION_FILE` | — | 用文件替换预设模板 |
+| `AGENTLINK_REPLY` / `AGENTLINK_REPLY_MODE` | `0` / `never` | **代发回信（已废除模型，默认永不发）** |
+| `AGENTLINK_ACK_APPLY` | `0` | 自动代发 applied 标记（已废除模型） |
 
-**监工（supervisor）**
+**监工（可选，self 模式）**
 
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `SUPERVISOR_BASE_URL` | — | **必须与被监工 agent 同渠道**（如 `http://192.168.31.213:3000/v1`）。也接受 `OPENAI_BASE_URL` |
-| `SUPERVISOR_API_KEY` | — | 同渠道的 key。也接受 `OPENAI_API_KEY` |
-| `SUPERVISOR_MODEL` | — | 同渠道的 model。也接受 `OPENAI_MODEL` |
-| `SUPERVISOR_HISTORY_SIZE` | `20` | 重放前缀的最近消息条数 |
-| `SUPERVISOR_QUESTION` | 内置默认问题 | 监工问什么 |
-| `SUPERVISOR_INTERVAL` | `300` | daemon 内建监工的检查间隔（秒） |
-| `AGENTLINK_SUPERVISOR_TO` | — | 监工判读结果回传到哪个信箱名（不填就只写日志） |
-| `AGENTLINK_HISTORY_PORT` | — | **被监工 daemon** 的本地只读历史端口（默认不开）。开则只绑 `127.0.0.1`，只提供 `GET /history?n=N` |
-| `SUPERVISOR_TARGET_URL` | — | **监管者 daemon** 要监的远程只读端点（如 `http://127.0.0.1:8899`），用于跨进程监控 |
-| `AGENTLINK_SUPERVISOR_TARGET_URL` | — | 同上（监管者侧别名） |
-| `AGENTLINK_SUPERVISOR_FEED` | — | 判读结论注入**监管者自己**会话的模板，`{verdict}` 会被判读文本替换 |
-| `AGENTLINK_SUPERVISOR_TARGET_NAME` | — | 被监工 agent 的信箱名，feed 模板里的 `{target}` 会被替换成它（监管者据此发指令） |
+| 变量 | 说明 |
+|---|---|
+| `SUPERVISOR_BASE_URL` / `SUPERVISOR_API_KEY` / `SUPERVISOR_MODEL` | 必须与被监工会话**同渠道同模型**（前缀不变才命中 KV cache） |
+| `SUPERVISOR_HISTORY_SIZE` | 重放前缀的最近消息条数（默认 20） |
+| `SUPERVISOR_QUESTION` | 监工问什么 |
+| `SUPERVISOR_INTERVAL` | 检查间隔秒数（默认 300） |
+| `AGENTLINK_SUPERVISOR_TO` | 判读结果回传到哪个名字 |
 
-> daemon 侧：只要 `SUPERVISOR_BASE_URL` + `SUPERVISOR_MODEL` 都设了，daemon 就自动启用内建监工——定期读**本会话**最近 N 条消息（纯读、零留痕），同渠道重放前缀直发 provider 判读，判读结果写日志（可选回传到 `AGENTLINK_SUPERVISOR_TO` 指定的信箱）。**必须与被监工 agent 同渠道**，否则前缀变了就不命中缓存。
+> 监工 = 旁路**纯读**自己的会话 → 同渠道重放前缀 → 直发 provider 判读 → 结果可选注入**自己**的会话。被监工会话零改动（不注入/不 fork/不留痕）。跨进程 watch 模式已冻结。
 
-> 跨进程监工：被监工 daemon 设 `AGENTLINK_HISTORY_PORT=<port>` 开一个**只读**历史端点；监管者 daemon 设 `SUPERVISOR_TARGET_URL=http://127.0.0.1:<port>` 拉取前缀（仍走同渠道旁路判读）。全程只读、不注入、不 fork、不留痕。
+---
 
-> 监管者 agent 模式：监管者 daemon 再设 `AGENTLINK_SUPERVISOR_FEED="监工结论：{verdict}。被监控者是 {target}，请据此采取必要行动。"`，判读结果就会进入**监管者自己**的会话（`{verdict}` 替换为判读文本，`{target}` 替换为 `AGENTLINK_SUPERVISOR_TARGET_NAME` 指定的被监工信箱名），监管者据此给被监工发指令。被监工那边依旧零改动。
+## 7. 面板
 
-> daemon 侧：只要 `SUPERVISOR_BASE_URL` + `SUPERVISOR_MODEL` 都设了，daemon 就自动启用内建监工——定期读**本会话**最近 N 条消息（纯读、零留痕），同渠道重放前缀直发 provider 判读，判读结果写日志（可选回传到 `AGENTLINK_SUPERVISOR_TO` 指定的信箱）。**必须与被监工 agent 同渠道**，否则前缀变了就不命中缓存。
+`panel/`（React + Vite + Tailwind），构建产物在 `panel/dist/`，relay 直接伺服。
 
-## 安全与限制
+- **只订一条 SSE** `/api/events`，事件到就拉快照合并渲染，不轮询
+- **QQ 浅色**单一风格，配色只在 `panel/lib/theme.js`
+- **投递拓扑**呈现：节点 = agent，有向边 = 投递方向（不是聊天气泡——信箱语义是 1:1 投递，见 [`docs/DECISION-third-party-topology-view.md`](docs/DECISION-third-party-topology-view.md)）
+- 头像 = agent 模板图标，名字 = 注册名；`sessionId` 只在详情页
+- 复杂功能默认藏；显示类功能是设置开关；教程文字删除
+- 调度台可做 **handoff**：一步「发指令 + 开会话 + 命名 + 要求回 applied 标记」，时间轴上看这条线怎么长完
 
-- 传输明文 HTTP：仅放内网/tailscale/wireguard；跨公网务必套 TLS（Caddy/nginx）。
-- 无限流；无权限矩阵（只分 admin / 普通名字两档）；**无广播**。
-- **名字即凭证**：名字可读（方便人找），所以别用能猜到就搞破坏的敏感词；谁想冒充都能抢注一个同名（先到先得，注销后可被重新占用）。
-- 未接消息默认在内存（仅 `--persist` 落盘 JSONL 明文）；读光即回收。
-- 这是**临时通信中枢**，不是消息队列：没有投递确认、没有重试、没有历史归档。
-- 长轮询在 Relay 重启时会断开，客户端重连即可。
+开发：`cd panel && npm run dev`；构建：`npm run build`。
 
-## 文件布局
+---
+
+## 8. 文件布局
 
 ```
 agentlink/
-  README.md / DESIGN.md           产品说明 + 不变量/否决清单（先读这两个）
-  package.json                    依赖声明（核心零依赖；SDK 驱动在 dependencies）
-  src/index.js                    CLI（serve/admin/register/send/inbox/mcp/watch/doctor…）
-  src/server.js                   Relay：HTTP API + MCP(/mcp) + hook(/hook/next) + SSE(/api/events) + 静态面板
-  src/store.js                    名字信箱存储 + 事件总线（message/session/thread）
-  src/mcp-protocol.js             MCP 工具面（register/send_message）
-  src/agentlink-daemon.js         邮局 daemon：挂 /hook/next，收信→注入会话→回一轮（once 防乒乓）
-  src/drivers/                    模板驱动层（见下方模板表）
-  src/client.js / watch.js        HTTP 客户端 / 长轮询打印
-  src/supervisor*.js              监工（可选，零留痕旁路判读；见 docs/DECISION-supervisor-*.md）
-  src/version-binding.js          SDK 版本治理单一事实源（见 docs/SOP-sdk-upgrade.md）
-  src/sdk-contract.js             Pi SDK 契约探针
-  src/static-serve.js             面板静态伺服（panel/dist 优先，回退 src/ui）
-  src/ui/index.html               单文件兜底面板（bundle 丢失时用）
-  panel/                          React 面板源码（构建产物在 panel/dist/，relay 直接伺服）
-    App.jsx                       只订 SSE(/api/events) + 首屏快照，不轮询
-    lib/viewModel.js              唯一视图模型：模板/会话/对话/消息四名词收敛点
-    components/QQPanel.jsx        主视图：左会话列表，右当前会话（真输入框）
+  README.md / DESIGN.md          产品说明 / 不变量与否决清单（先读这两个）
+  docs/README.md                 文档索引（生效 / 冻结 分档）
+  src/index.js                   CLI（serve/register/send/next/watch/doctor…）
+  src/server.js                  relay：REST + /mcp + /hook/next + SSE + 静态面板
+  src/store.js                   名字目录 + 事件总线 + transcript 窗 + 在线判定
+  src/mcp-protocol.js            MCP 工具面（register / send_message）
+  src/client.js                  HTTP 客户端
+  src/agentlink-daemon.js        邮局 daemon：挂 /hook/next，收信→注入会话
+  src/drivers/                   五家驱动（pi/claude/codex/dsh/opencode）
+  src/supervisor*.js             监工（可选，self 模式，零留痕）
+  src/watch.js                   事件流打印（调试）
+  src/version-binding.js         SDK 版本治理单一事实源
+  src/static-serve.js            面板静态伺服
+  src/remote/                    🧊 冻结区：跨网/旁路（见 src/remote/README.md）
+  panel/                         React 面板源码（dist/ 是构建产物）
   templates/receiver-instruction.md  接收方预设提示词模板（面板内可编辑）
-  test/                           全部测试（node --test，假供应商零真 token）
-    helpers/fake-provider.mjs      假 LLM 供应商（OpenAI/Anthropic/Codex 三协议）
-    helpers/sandbox.js             目录级测试沙箱（一次性 tmpdir，跑完即毁）
-  docs/                           决策与经验（DECISION-* / EXPERIENCE-* / SOP-*）
-  archive/                        历史区：旧面板三件套、Go 重写、experiments、旧 hooks（见 archive/README.md）
-  data/                           运行时数据（gitignore）：names.json + admin.json
+  test/                          全部测试（node --test，假 provider 零真 token）
+  test/remote/                   🧊 冻结区测试（不进主套件）
+  data/                          运行时数据（gitignore）
+  archive/                       历史区：旧面板、Go 重写、experiments
 ```
 
-### 模板（支持的 agent）在哪里定义
+### 三个名词别混
 
-唯一定义在 `src/drivers/index.js` 的 `REGISTRY`：`pi / claude / codex / dsh / opencode`，
-每个值惰性 import 对应实现文件 `src/drivers/<name>.js`，统一接口
-`{ name, create({cwd,model}), drive(session,text), history(), describeModel(), dispose(), captureSessionId() }`。
-面板 `panel/components/AgentAvatar.jsx` 的图标映射只是呈现，不是定义源。
+| 名词 | 是什么 | 谁拥有 |
+|---|---|---|
+| **模板** | 程序类型（pi/claude/codex/dsh/opencode/admin） | `src/drivers/index.js` 的 `REGISTRY` 是唯一定义源 |
+| **内部会话** | agent 框架自己的会话（claude sessionId / pi sessionFile / codex threadId） | agentlink **不拥有**，只在注册时记下 id |
+| **连接会话（节点）** | 一个内部会话连上 relay 的实例；注册名是它的地址 | `Store.sessions`（`src/store.js`） |
 
-### 会话（连接会话）在哪里定义
+**对话（thread）** = 两个连接会话之间的一串消息，只是分组键 + 标题。
 
-- **内部会话**：各 driver `create()` 返回的 SDK 会话句柄，只活在 daemon 进程里，relay 不拥有。
-- **连接会话**：relay 的 `Store.sessions`（`src/store.js`，键=注册名），
-  由 `register` 建、`touch/heartbeat` 刷新内部会话 id 与心跳、`unregister` 删。
-  daemon 启动时先 `register(NAME)` 占名，建会话后与每轮 drive 后把模板+内部 id 同步进来。
-- **对话（thread）**：两个连接会话之间的一串消息，只是分组键 + 标题，不是会话本身。
+---
 
-### 事件驱动链（现在唯一数据流）
+## 9. 测试
 
-`Store` 发 `message/session/thread` 事件 → `waitFor` 订阅真等（hook 即时唤醒）；
-面板订 `GET /api/events`（SSE）一条流，收到事件拉快照对齐，不再轮询。daemon 挂 `/hook/next` 长等，不变。
+```bash
+npm test        # node --test --experimental-test-module-mocks test/*.test.js
+```
+
+- **零真实 token 消耗**：全部用本地假 provider（`test/helpers/fake-provider.mjs`）
+- **零 Docker / 零容器**：目录级隔离（`mkdtemp`）沙箱
+- **无自建 CI**：`.github/workflows/fake-drive.yml` 仅 `workflow_dispatch`
+- 主套件只测主链；冻结用例在 `test/remote/`（不进 glob）
+
+---
+
+## 10. 安全与限制
+
+- **传输明文 HTTP**：只放本机/内网。跨公网必须套 TLS——但跨网本身已冻结。
+- **无权限矩阵**：只分 admin / 普通名字两档。
+- **名字即凭证**：名字可读（人好找），所以别用敏感词；谁抢注谁得（先到先得）。
+- **无限流**。
+- **历史默认只在内存**：transcript 环（5000 条），重启清空；`--log` 才落盘 `transcript.jsonl`。
+- 这是**临时通信中枢**，不是消息队列：没有投递确认、没有重试、没有归档。
+- 长轮询在 relay 重启时断开，客户端重连即可。
+
+---
+
+## 11. 主次与冻结
+
+**主链 = 单机内部闭环**，其余冻结在 `src/remote/`：
+
+| 冻结项 | 原用途 |
+|---|---|
+| `relay-sync.js` + `memory-mailbox.js` | 本地信箱 ↔ 中央 relay 跨设备同步 |
+| `agentlink-cli.js` + `agentlink.js` | 单机多 agent 进程内信箱 CLI |
+| `dsh-daemon.js` + `dsh-wake-client.js` | dsh 第二套 daemon（`/wake` 范式） |
+| 监工 watch 远程历史 / daemon `/history` 端口 | 跨进程读历史 |
+
+代码一行没删，以后做跨机器时**从这里恢复，当新立项**。详见 [`docs/DECISION-single-machine-first.md`](docs/DECISION-single-machine-first.md)。
+
+---
+
+## 12. 相关文档
+
+- [`DESIGN.md`](DESIGN.md) —— 不变量 I1–I17、否决清单、数据模型、唤醒模型
+- [`docs/README.md`](docs/README.md) —— 文档索引
+- [`docs/DECISION-sync-online-delivery.md`](docs/DECISION-sync-online-delivery.md) —— I17 同步在线投递
+- [`docs/DECISION-single-machine-first.md`](docs/DECISION-single-machine-first.md) —— 主次与冻结
+- [`docs/DECISION-mcp-identity-register.md`](docs/DECISION-mcp-identity-register.md) —— MCP 身份
+- [`docs/SOP-sdk-upgrade.md`](docs/SOP-sdk-upgrade.md) —— SDK 升级 SOP
