@@ -97,3 +97,40 @@ describe('MCP 工具调用链', () => {
     assert.match(toolText(bobRead), /blind/);
   });
 });
+describe('无头连接 + 会话内 register（名字不写死）', () => {
+  test('initialize 发 Mcp-Session-Id；register 绑定后 send 自动带名；两连接互不串', async () => {
+    const call = async (method, params, sid) => {
+      const r = await fetch(base + '/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(sid ? { 'mcp-session-id': sid } : {}) },
+        body: JSON.stringify({ jsonrpc: '2.0', id: ++idSeq, method, params }),
+      });
+      return { headers: r.headers, json: await r.json() };
+    };
+    // 连接 A：无头 initialize
+    const initA = await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+    const sidA = initA.headers.get('mcp-session-id');
+    assert.ok(sidA, 'initialize 应回 Mcp-Session-Id');
+    // A 立名（无任何 Authorization 头）
+    const regA = await call('tools/call', { name: 'register', arguments: { name: 'headless-a' } }, sidA);
+    assert.equal(regA.json.result.structuredContent.name, 'headless-a');
+    // 连接 B：独立 initialize + 立名
+    const initB = await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+    const sidB = initB.headers.get('mcp-session-id');
+    assert.ok(sidB && sidB !== sidA, '每连接应发不同会话 id');
+    await call('tools/call', { name: 'register', arguments: { name: 'headless-b' } }, sidB);
+    // A 发信（不带任何名字头），应自动以 headless-a 为发件人
+    const sent = await call('tools/call', { name: 'send_message', arguments: { to: 'headless-b', body: 'hi from A no-header', thread: 'headless-1' } }, sidA);
+    assert.equal(sent.json.result.structuredContent.id.startsWith('msg_'), true);
+    // B 读信，from 应为 headless-a
+    const readB = await call('tools/call', { name: 'read', arguments: {} }, sidB);
+    const msgs = readB.json.result.structuredContent.messages;
+    assert.equal(msgs.length, 1);
+    assert.equal(msgs[0].from, 'headless-a');
+    assert.equal(msgs[0].body, 'hi from A no-header');
+    // 同名再注册应被拒（服务器内不重名）
+    const initC = await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+    const dup = await call('tools/call', { name: 'register', arguments: { name: 'headless-a' } }, initC.headers.get('mcp-session-id'));
+    assert.match(toolText(dup.json), /already|taken|exist/i, '重名应被拒');
+  });
+});

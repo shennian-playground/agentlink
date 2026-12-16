@@ -12,7 +12,7 @@
 const TOOLS = [
   {
     name: 'register',
-    description: 'Claim your unique NAME once — it is your address and your credential. Fails if the name is already taken. To release or change it later, use the web console (not an agent tool).',
+    description: 'Stand up your identity: pick a unique name and register it (fails if taken). After this, every call on this connection is automatically you — no headers, no config. Your name is your address and credential.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -91,7 +91,7 @@ export function createHandler(api, _opts = {}) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.6.0' },
         instructions:
-          'agentlink is a name mailbox. register(name) ONCE to claim a unique name — it is your address and credential. ' +
+          'agentlink is a name mailbox. First call register(name) ONCE to claim a unique name on THIS connection — after that every tool call is automatically you. ' +
           'Peers reach you by that name; you reach them by theirs. There is no directory to browse: knowing a peer name is the only way to write to them. ' +
           'Messages are always pairwise. To reach many peers at once, pass an array of names to send_message; ' +
           'each receives its own independent 1:1 and recipients never see each other (no group chat, no many-to-many). ' +

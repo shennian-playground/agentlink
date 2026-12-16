@@ -86,6 +86,9 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
     store.on(type, (payload) => broadcast(type, payload));
   }
 
+  // MCP 连接会话 ↔ 已注册名字（register 时绑定，unregister 时解绑）
+  const mcpSessionNames = new Map();
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const pathname = url.pathname;
@@ -242,22 +245,52 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         let msg;
         try { msg = JSON.parse(raw); } catch { return json(res, 400, { error: 'not JSON' }); }
 
+        // --- 会话身份绑定（无头连接 + 会话内 register）---
+        // 连接建立时服务器发一个 Mcp-Session-Id（客户端之后每请求自动带回）；
+        // 会话调 register({name}) 立一个服务器内不重名的名字，服务器把
+        // 会话 id <-> 名字绑住，之后该连接所有调用自动认这个名字。
+        // 头里填的 Bearer 名字仅作兼容兜底（老客户端/daemon），不写死在配置里。
+        const headerName = (req.headers['x-agent-name'] || (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || '').toString().trim();
+        const headerSession = (req.headers['mcp-session-id'] || '').toString().trim();
+        const isInitialize = msg?.method === 'initialize';
+        // 取/建会话 id：initialize 就发新号；后续请求带 Mcp-Session-Id 续上；都没有就给个临时号（无状态调用）
+        const sessionId = headerSession || (isInitialize ? ('sess_' + crypto.randomUUID()) : ('sess_tmp_' + crypto.randomUUID()));
+        const boundName = mcpSessionNames.get(sessionId) || '';
+        const effectiveName = (isAdmin ? 'admin' : (boundName || headerName || ''));
+        const isSessionAdmin = effectiveName === 'admin' && isAdmin;
+
         const api = {
-          // MCP register(name) is how an agent session introduces itself: name is its
-          // address (human-readable, cross-machine). agent/sessionId/cwd are optional
-          // meta the frontend shows as template icon + hover detail — sessionId alone
-          // is a machine id, never the display identity.
+          // register(name)：AI 自己立身份，名字服务器内唯一。绑到当前连接会话名下。
+          // 断线重连：新连接同名再调 register 转为续绑（不新建、不改 meta），避免连接一断就认不回自己。
           register: (o) => {
             const want = String(o?.name ?? '').trim();
+            if (!want) throw Object.assign(new Error('missing required argument: name'), { code: -32602 });
+            if (boundName && boundName !== want) throw Object.assign(new Error(`this connection is already "${boundName}"; cannot also claim "${want}"`), { code: -32000 });
+            if (store.isRegistered(want)) {
+              // 名字已被占：只有「同一个会话 id」重调才算幂等续绑（连接没断、重复调用）；
+              // 新连接（新会话 id）拿同名一律拒绝，防止冒领别人身份。
+              if (boundName === want) {
+                store.heartbeat(want);
+                const cur = store.listSessions().find((x) => x.name === want);
+                return { name: want, registered: true, agent: cur?.agent || '', sessionId: cur?.sessionId || want, resumed: true };
+              }
+              throw Object.assign(new Error(`name "${want}" is already taken`), { code: -32000 });
+            }
             try {
-              return store.register(want, o?.description, {
+              const r = store.register(want, o?.description, {
                 agent: o?.agent, sessionId: o?.sessionId, cwd: o?.cwd, status: o?.status,
               });
+              mcpSessionNames.set(sessionId, want);
+              return r;
             } catch (e) {
-              throw new Error(String(e?.message || e));
+              throw Object.assign(new Error(String(e?.message || e)), { code: -32000 });
             }
           },
-          unregister: () => store.unregister(name),
+          unregister: () => {
+            const out = store.unregister(effectiveName);
+            if (effectiveName) mcpSessionNames.delete(sessionId);
+            return out;
+          },
           lookup: (o) => {
             const q = String(o?.name ?? '').trim();
             if (!q) throw new Error('missing name');
@@ -265,44 +298,62 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
           },
           names: () => ({ names: store.listNames() }),
           send: (o) => {
+            if (!effectiveName) throw Object.assign(new Error('missing name (call register first)'), { code: -32000 });
             if (!o.to) throw new Error('missing "to" (a peer name, or an array of peer names to fan out)');
-            const msgs = store.fanout({ from: name, to: o.to, body: o.body, thread: o.thread });
+            const from = isSessionAdmin ? String(o.from || 'admin') : effectiveName;
+            const msgs = store.fanout({ from, to: o.to, body: o.body, thread: o.thread });
             const first = msgs[0];
             return { seq: first.seq, id: first.id, thread: first.thread, to: msgs.map((m) => m.to), count: msgs.length };
           },
-          unread: () => ({ unread: isAdmin ? store.messages.length : store.unreadCount(name) }),
+          unread: () => ({ unread: isSessionAdmin ? store.messages.length : store.unreadCount(effectiveName) }),
           inbox: ({ since = 0, wait = 0, limit = 20 }) => (
-            isAdmin
+            isSessionAdmin
               ? { messages: store.all({ limit: Math.min(limit, 1000) }) }
-              : waitFor(name, { since, wait, limit })
+              : waitFor(effectiveName, { since, wait, limit })
           ),
           message: (id) => {
             const m = store.getMessage(id);
             if (!m) throw new Error('message not found or already reclaimed');
-            if (!isAdmin && m.to !== name) throw new Error('not a recipient');
+            if (!isSessionAdmin && m.to !== effectiveName) throw new Error('not a recipient');
             return m;
           },
           thread: (id) => ({
-            messages: store.thread(id).filter((m) => isAdmin || m.to === name),
+            messages: store.thread(id).filter((m) => isSessionAdmin || m.to === effectiveName),
           }),
-          ack: (ids) => ({ acked: store.ack(name, ids) }),
+          ack: (ids) => ({ acked: store.ack(effectiveName, ids) }),
           wait: async ({ timeout_seconds = 50, limit = 10 }) => {
-            if (isAdmin) return { messages: [], waited: Number(timeout_seconds) };
-            const { messages, waited } = await waitFor(name, { wait: timeout_seconds, limit, consume: true });
+            if (isSessionAdmin) return { messages: [], waited: Number(timeout_seconds) };
+            if (!effectiveName) throw Object.assign(new Error('missing name (call register first)'), { code: -32000 });
+            const { messages, waited } = await waitFor(effectiveName, { wait: timeout_seconds, limit, consume: true });
             return { messages, waited };
           },
         };
 
         const perRequest = createHandler(api, { logger });
-        const response = await perRequest(msg);
-        if (response === null) return json(res, 202, { jsonrpc: '2.0' });
+        let response;
+        try {
+          response = await perRequest(msg);
+        } catch (e) {
+          const code = Number(e?.code) || -32603;
+          const id = (msg && typeof msg === 'object' && 'id' in msg) ? msg.id : null;
+          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'mcp-session-id': sessionId });
+          res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message: String(e?.message || e) } }));
+          return;
+        }
+        if (response === null) {
+          res.writeHead(202, { 'mcp-session-id': sessionId, 'cache-control': 'no-store' });
+          res.end(JSON.stringify({ jsonrpc: '2.0' }));
+          return;
+        }
         const accept = String(req.headers.accept || '');
         if (accept.includes('text/event-stream')) {
-          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'mcp-session-id': sessionId });
           res.end('event: message\ndata: ' + JSON.stringify(response) + '\n\n');
           return;
         }
-        return json(res, 200, response);
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'mcp-session-id': sessionId });
+        res.end(JSON.stringify(response));
+        return;
       }
 
       if (req.method === 'POST' && pathname === '/api/send') {
