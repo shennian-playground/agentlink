@@ -6,11 +6,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { Store } from '../src/store.js';
-import { startServer } from '../src/server.js';
-import { createDshDaemon } from '../src/dsh-daemon.js';
-import { createDshWake } from '../src/dsh-wake-client.js';
-import { createMockWakeRelay } from './helpers/mock-dsh-wake.mjs';
+import { Store } from '../../src/store.js';
+import { startServer } from '../../src/server.js';
+import { createDshDaemon } from '../../src/remote/dsh-daemon.js';
+import { createDshWake } from '../../src/remote/dsh-wake-client.js';
+import { createMockWakeRelay } from '../helpers/mock-dsh-wake.mjs';
 
 async function waitFor(fn, { timeout = 15000, step = 50 } = {}) {
   const t0 = Date.now();

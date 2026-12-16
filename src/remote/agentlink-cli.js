@@ -1,11 +1,12 @@
+// FROZEN (2026-12-16): 跨网/旁路链已脱离主链,不再维护。单机内部(main)优先;需要时再从这里恢复。
 // agentlink-cli.js — 把 src/agentlink.js 的主逻辑抽成可复用函数,供 index.js 的 agentlink 子命令调用。
 // 同时支持 --http PORT:开一个只读 HTTP 端点,供 React 面板对接(和 relay 的 /api/* 同形状)。
 
 import http from 'node:http';
-import { getDriver } from './drivers/index.js';
+import { getDriver } from '../drivers/index.js';
 import { MemoryMailbox } from './memory-mailbox.js';
 import { makeRelaySync } from './relay-sync.js';
-import { serveStaticFrom, UI_ROOT as DIST_UI } from './static-serve.js';
+import { serveStaticFrom, UI_ROOT as DIST_UI } from '../static-serve.js';
 
 // 可注入 uiRoot(测试用),默认优先 panel/dist,回退 src/ui 单文件面板
 const UI_DIR = DIST_UI; // panel/dist 优先,否则 src/ui(单文件 fallback)

@@ -1,3 +1,4 @@
+// FROZEN (2026-12-16): 跨网/旁路链已脱离主链,不再维护。单机内部(main)优先;需要时再从这里恢复。
 // dsh-wake-client.js — 通过 dsh-wake-relay 插件的 `/wake` 端点唤醒 dsh 会话（边缘端，零依赖）。
 //
 // 范式：dsh-wake-relay 是一个跑在 dsh 宿主里的插件，它用**进程内方法**（resolveAgent →

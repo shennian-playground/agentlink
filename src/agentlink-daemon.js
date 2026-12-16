@@ -35,8 +35,6 @@ import { Client } from './client.js';
 import { getDriver } from './drivers/index.js';
 import { Supervisor } from './supervisor.js';
 import { SupervisorChannel } from './supervisor-channel.js';
-import { createServer } from 'node:http';
-import { remoteHistorySource } from './history-source.js';
 import { loadAndProbe } from './driver-contracts.js';
 
 // ---------- 配置 ----------
@@ -159,38 +157,8 @@ async function main() {
   }
   log(`会话就绪 (driver=${driver.name}, cwd=${CWD})，开始守邮局：挂 ${URL_}/hook/next，每轮最多 ${WAIT}s`);
   await syncConnectionSession(driver, session, '建会话后');
-  // I17 同步在线: 活着就得刷心跳,否则 TTL(120s)一过被判离线、发信方被拒。
-  // 空闲守着时没有 drive 后 touch,必须有定时保活(20s << TTL)。
-  const keepalive = setInterval(() => {
-    client.touch({ agent: driver.name, cwd: CWD, status: 'active' }).catch(() => {});
-  }, 20_000);
-  keepalive.unref?.();
-
-  // ---- 可选:本地只读历史端点(供跨进程监管者拉历史)----
-  // 默认不开;开则只绑 127.0.0.1,只有 GET /history?n=N,只读、不注入、不留痕。
-  let historyServer = null;
-  const histPort = Number(process.env.AGENTLINK_HISTORY_PORT || 0);
-  if (histPort > 0) {
-    historyServer = createServer(async (req, res) => {
-      const url = new URL(req.url, `http://127.0.0.1:${histPort}`);
-      if (req.method === 'GET' && url.pathname === '/history') {
-        const n = Number(url.searchParams.get('n') || 20);
-        try {
-          const msgs = typeof driver.history === 'function' ? await driver.history(session, n) : [];
-          res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ messages: Array.isArray(msgs) ? msgs : [] }));
-        } catch (e) {
-          res.writeHead(500, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ error: String(e.message || e) }));
-        }
-        return;
-      }
-      res.writeHead(404, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: 'not found' }));
-    });
-    await new Promise((r) => historyServer.listen(histPort, '127.0.0.1', r));
-    log(`历史只读端点已开启: http://127.0.0.1:${histPort}/history?n=20`);
-  }
+  // 在线判定(I17,单机):建会话/drive 后 touch + 挂在 /hook/next 上等本身。
+  // server 的 waitFor 订阅期间会刷本节点 lastSeen——等着即在线,不再定时保活。
 
   let stopping = false;
   const stop = () => { stopping = true; log('收到退出信号…'); };
@@ -202,14 +170,10 @@ async function main() {
   // 机制：读被监工会话最近 N 条消息(纯读) → 同渠道重放前缀 → 直发 provider 判读 → 结果可选回传某个信箱名。
   // 全程不 drive **被监工**的会话，所以对它不留痕、不 fork；前缀不变 = 命中主线程 KV cache。
   //
-  // 两种模式:
-  //   self(默认)：监工 = 本 daemon 自己的会话（自监）
-  //   watch     ：AGENTLINK_SUPERVISOR_TARGET_URL 指向另一个 daemon 的只读 /history 端点，
-  //               本 daemon 就是**监管者 agent**；判读结果可 drive 进**自己的**会话去采取行动。
+  // self 模式：监工 = 本 daemon 自己的会话（自监）。watch 跨进程模式已冻结（src/remote/）。
   let stopSupervisor = null;
   const supBase = process.env.SUPERVISOR_BASE_URL || process.env.OPENAI_BASE_URL || process.env.AGENTLINK_BASE_URL;
   const supModel = process.env.SUPERVISOR_MODEL || process.env.OPENAI_MODEL || process.env.AGENTLINK_MODEL;
-  const supTarget = (process.env.AGENTLINK_SUPERVISOR_TARGET_URL || process.env.SUPERVISOR_TARGET_URL || '').trim();
   if (supBase && supModel) {
     try {
       const channel = new SupervisorChannel({
@@ -225,12 +189,6 @@ async function main() {
         strictModel: process.env.SUPERVISOR_STRICT_MODEL === '1',
       };
       if (process.env.SUPERVISOR_QUESTION) supOpts.question = process.env.SUPERVISOR_QUESTION;
-      // watch 模式：历史来自被监工 daemon 的只读端点
-      if (supTarget) {
-        supOpts.historyProvider = remoteHistorySource(supTarget);
-        supOpts.driver = null;
-        supOpts.session = null;
-      }
       const sup = new Supervisor(supOpts);
       const supTo = (process.env.AGENTLINK_SUPERVISOR_TO || '').trim();
       const supEvery = Math.max(30, Number(process.env.SUPERVISOR_INTERVAL ?? 300)) * 1000;
@@ -257,7 +215,7 @@ async function main() {
           } catch (e) { log('监工结论注入失败:', e.message || e); }
         }
       });
-      log(`监工已启用（${supTarget ? 'watch 模式' : 'self 模式'}，每 ${supEvery / 1000}s，同渠道 ${supModel}）`);
+      log(`监工已启用（self 模式，每 ${supEvery / 1000}s，同渠道 ${supModel}）`);
     } catch (e) {
       log('监工启动失败:', e.message || e);
     }

@@ -1,10 +1,11 @@
+// FROZEN (2026-12-16): 跨网/旁路链已脱离主链,不再维护。单机内部(main)优先;需要时再从这里恢复。
 // 跨设备同步层:把单机多 agent 信箱接到中央 relay(可选,不在核心路径)。
 //
 // 单机模式(agentlink.js)零网络;只有设了 AGENTLINK_URL 才连 relay 同步。
 // 复用 src/server.js 的 HTTP 长轮询协议 —— 本机 agent 的名字在 relay 注册,
 // 收/发信走 relay,其他机器的 agent 也能收到。
 
-import { Client } from './client.js';
+import { Client } from '../client.js';
 import { MemoryMailbox } from './memory-mailbox.js';
 
 export function makeRelaySync({ url, names, pollMs = 3000 }) {

@@ -1,3 +1,4 @@
+// FROZEN (2026-12-16): 跨网/旁路链已脱离主链,不再维护。单机内部(main)优先;需要时再从这里恢复。
 #!/usr/bin/env node
 // agentlink.js — 单机多 agent 信箱(主程序入口)。
 // 逻辑在 src/agentlink-cli.js 的 runAgentlink();这里只解析 CLI 参数并转调。

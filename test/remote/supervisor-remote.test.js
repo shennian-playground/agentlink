@@ -1,3 +1,4 @@
+// FROZEN (2026-12-16): supervisor watch 跨进程链已detach(dameon /history 端口删除)。本文件保留但不进主套件(test/*.test.js glob 不含 test/remote/)。
 // supervisor-remote.test.js — 跨进程监工:监管者通过被监工 daemon 的只读 /history 端点拉历史。
 //
 // 被监工 daemon 开 AGENTLINK_HISTORY_PORT(只读、只绑 127.0.0.1)

@@ -13,7 +13,6 @@ import { Client, loadClientConfig, formatMessage } from './client.js';
 import { REQUIRED_API, REQUIRED_SESSION_API, probeSdk, readSdkVersion, sdkPkgPath, resolveSdkPath, BINDING } from './sdk-contract.js';
 import { probeAllDrivers } from './driver-contracts.js';
 import { getDriver } from './drivers/index.js';
-import { runAgentlink } from './agentlink-cli.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -30,18 +29,13 @@ function usage() {
   node src/index.js unregister       release MY name; I am no longer reachable by it
   node src/index.js lookup <name>    check whether a name is registered (reachable)
   node src/index.js names            list registered names (the opt-in directory)
-  node src/index.js watch            设备侧 subscribe：事件到达即打印 JSON lines（调试/管道用，别拿来轮询等信）
-  node src/index.js unread           print how many unread messages MY name has
-  node src/index.js next [--wait N]  设备侧等一封（hook 唤醒演示；消耗该信）。agent 别用它轮询，daemon 用事件推
+  node src/index.js watch            设备侧 subscribe：挂 /hook/next 等事件，事件到达即打印 JSON lines（调试/管道用）
+  node src/index.js next [--wait N]  设备侧等一封（hook 唤醒演示）。agent 别用它轮询，daemon 用事件推
   node src/index.js send --to <name|name,name,...> --body "..." [--thread <id>]
                                      to many names = fan out into independent 1:1s
-  node src/index.js inbox [--since N]   现在查未读（默认不等；--wait 仅调试，agent 不要用它守信）
   node src/index.js mcp <jsonrpc>    POST one JSON-RPC line to /mcp (debug)
   node src/index.js doctor           check all five driver SDKs (installed? API contract ok?)
-  node src/index.js agentlink --agents alice:pi,bob:pi [--say "hello"] [--rounds N] [--http PORT]
-                                   single-machine multi-agent mailbox (in-process, zero network;
-                                   --http adds a read-only HTTP endpoint for the React panel;
-                                   AGENTLINK_URL env connects to a central relay for cross-device)
+  (单机多 agent 进程内信箱已冻结到 src/remote/，主链不再提供 agentlink 子命令)
   node src/index.js status           server health
 
 server env:
@@ -147,11 +141,9 @@ async function main() {
     return;
   }
 
-  if (cmd === 'unread') {
-    const client = new Client(loadClientConfig(process.env));
-    const { unread } = await client.unread();
-    console.log(unread);
-    return;
+  if (cmd === 'unread' || cmd === 'inbox') {
+    console.error('已废除(I17 同步在线): 没有未读集。收信靠 daemon 挂 /hook/next；调试用 watch/next。');
+    process.exit(2);
   }
 
   if (cmd === 'next') {
@@ -166,14 +158,7 @@ async function main() {
     return;
   }
 
-  if (cmd === 'inbox') {
-    const client = new Client(loadClientConfig(process.env));
-    const wait = Number(argValue(argv, '--wait') || 0);
-    const since = Number(argValue(argv, '--since') || 0);
-    const { messages } = await client.inbox({ since, wait });
-    console.log(messages.length ? messages.map(formatMessage).join('\n\n') : 'No unread messages.');
-    return;
-  }
+
 
   if (cmd === 'mcp') {
     // Debug: pipe one JSON-RPC line to the HTTP MCP endpoint.
@@ -269,22 +254,10 @@ async function main() {
     return;
   }
 
-  // ---- agentlink: 单机多 agent 信箱(主程序) ----
+  // ---- agentlink 单机多 agent 子命令已冻结(src/remote/agentlink-cli.js),主链不再提供 ----
   if (cmd === 'agentlink') {
-    const val = (n) => {
-      const i = argv.indexOf(`--${n}`);
-      return i >= 0 ? argv[i + 1] : undefined;
-    };
-    await runAgentlink({
-      agents: val('agents'),
-      say: val('say'),
-      rounds: val('rounds') ? Number(val('rounds')) : 1,
-      pollMs: val('poll-ms') ? Number(val('poll-ms')) : 200,
-      verbose: argv.includes('--verbose'),
-      httpPort: val('http') ? Number(val('http')) : 0,
-      relayUrl: process.env.AGENTLINK_URL,
-    });
-    return;
+    console.error('已冻结: 单机多 agent 进程内信箱在 src/remote/（跨设备/旁路链，非主链）');
+    process.exit(2);
   }
 
   if (cmd === 'watch') {

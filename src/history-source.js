@@ -20,6 +20,8 @@ export function localHistorySource(driver, session) {
  * 远程读历史:GET http://host:port/history?n=N
  * @param {string} base 被监工 daemon 的本地端点(如 http://127.0.0.1:8899)
  */
+// FROZEN (2026-12-16): 跨进程远程历史已脱离主链(daemon /history 端口与 watch 模式已摘)。
+// 函数保留仅供 test/remote/supervisor-remote.test.js 引用;主链代码禁止 import 它。
 export function remoteHistorySource(base) {
   const root = String(base).replace(/\/+$/, '');
   return async (n) => {

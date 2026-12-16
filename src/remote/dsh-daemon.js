@@ -1,3 +1,4 @@
+// FROZEN (2026-12-16): 跨网/旁路链已脱离主链,不再维护。单机内部(main)优先;需要时再从这里恢复。
 // dsh-daemon.js — dsh 后台收信守护（边缘端，零依赖）。
 //
 // 范式：dsh 走 dsh-wake-relay 的 `/wake` 端点（不是裸 /api，也不是 sdk 子进程）。
@@ -8,7 +9,7 @@
 //
 // 唤醒语义：mail 到来 → wake() 投到 dsh-wake-relay（200 即完成；503 幂等重试）。
 // 投给 Pi 的语义（park/agentlink-daemon）见 agentlink-daemon.js 与 src/watch.js。
-import { Client } from './client.js';
+import { Client } from '../client.js';
 import { createDshWake } from './dsh-wake-client.js';
 import { createHash } from 'node:crypto';
 

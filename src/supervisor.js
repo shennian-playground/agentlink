@@ -12,7 +12,7 @@
 // 关键不变式:全程不调用 driver.drive()(那会写进被监工历史 = 留痕)。
 
 import { SupervisorChannel } from './supervisor-channel.js';
-import { localHistorySource, remoteHistorySource } from './history-source.js';
+import { localHistorySource } from './history-source.js';
 import { sameModel } from './drivers/index.js';
 
 const DEFAULT_QUESTION =
@@ -29,13 +29,12 @@ export class Supervisor {
    * @param {SupervisorChannel} opts.channel 同渠道旁路客户端
    * @param {number} [opts.historySize] 读最近多少条消息作前缀(默认 20)
    * @param {string} [opts.question] 监工问题
-   * @param {(n:number) => Promise<Array<any>>} [opts.historyProvider] 自定义历史来源
-   *        (跨进程监工用 remoteHistorySource 拉被监工 daemon 的只读 /history 端点)
+   * @param {(n:number) => Promise<Array<any>>} [opts.historyProvider] 自定义历史来源(同进程内)
    * @param {string} [opts.modelWarn] 若设为 'strict'，模型不一致时 check() 会报错而非静默继续
    */
   constructor({ driver, session, channel, historySize = 20, question = DEFAULT_QUESTION, historyProvider, strictModel }) {
     if (!channel) throw new Error('Supervisor 需要 channel(同渠道)');
-    // 同进程监工需要 driver+session;跨进程监工用 historyProvider(远程只读端点),不需要本地会话。
+    // 同进程监工需要 driver+session,或显式 historyProvider。
     if (!historyProvider && (!driver || !session)) {
       throw new Error('Supervisor 需要 driver + session,或提供 historyProvider(跨进程监控)');
     }
@@ -44,7 +43,6 @@ export class Supervisor {
     this.channel = channel;
     this.historySize = historySize;
     this.question = question;
-    // 跨进程监工:只给 historyProvider,不需要被监工的 driver/session
     this.historyProvider = historyProvider ?? localHistorySource(driver, session);
     this.strictModel = strictModel;
   }
@@ -124,8 +122,6 @@ export function supervisorFromEnv({ driver, session }, env = process.env) {
     historySize: Number(env.SUPERVISOR_HISTORY_SIZE ?? 20),
     question: env.SUPERVISOR_QUESTION || DEFAULT_QUESTION,
   };
-  // 跨进程监工:指定被监工 daemon 的只读端点
-  const target = env.SUPERVISOR_TARGET_URL;
-  if (target) opts.historyProvider = remoteHistorySource(target);
+  // 跨进程监工(watch)已冻结脱离主链(2026-12-16),见 src/remote/。
   return new Supervisor(opts);
 }

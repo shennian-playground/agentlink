@@ -1,4 +1,5 @@
-// Long-poll watcher: prints one JSON line per incoming unread message.
+// Event watcher: hangs on /hook/next and prints one JSON line per message
+// that lands while waiting (I17: no backlog — attach before anything is sent).
 // Useful for host "Monitor"-style wake-ups, shell pipelines, or debugging.
 import { Client, loadClientConfig } from './client.js';
 
@@ -6,15 +7,14 @@ export async function runWatch({ json = true, env = process.env, logger = consol
   const cfg = loadClientConfig(env);
   if (!cfg.name) logger('[agentlink] warning: AGENTLINK_NAME not set');
   const client = new Client(cfg);
-  let lastSeq = Number(env.AGENTLINK_START_SEQ || 0);
   logger('[agentlink] watching name=' + (cfg.name || '(none)') + ' server=' + cfg.url);
   let stopping = false;
   process.on('SIGINT', () => { stopping = true; process.exit(0); });
   while (!stopping) {
     try {
-      const { messages } = await client.inbox({ since: lastSeq, wait: 120, limit: 100 });
+      const r = await client.next({ wait: 120, limit: 5 });
+      const messages = r.messages || [];
       for (const m of messages) {
-        lastSeq = Math.max(lastSeq, m.seq);
         if (json) {
           process.stdout.write(JSON.stringify({
             seq: m.seq, id: m.id, from: m.from, to: m.to, thread: m.thread, ts: m.ts, body: m.body,
