@@ -86,7 +86,7 @@ panel/            只读观测台
 | **离线队列 / 未读集 / `read` 取信** | 伪装送达 + 一整套假邮箱面（未读数、销账、落盘、跨重启恢复） | I16 废除；REST `/api/unread`、`/api/inbox` 现为 410 |
 | **定时心跳保活（跨机在线探测）** | 单机下"挂着等 = 在线"，定时探测是跨机方案的尾巴 | I17 摘除 20s keepalive；在线判定 = 注册 + TTL 内心跳 |
 | **多工具 MCP 面（`unread_count`/`listen`/`read`/`names`…）** | 每轮都把 schema 塞进上下文 | 瘦身到 2 个（`register` / `send_message`） |
-| **Go 重写 relay / agentd** | 跨机器联邦是冻结方向，且当前规模用不上 | `docs/frozen/` 保留简报，不执行 |
+| **Go 重写 relay / agentd** | 主链纯 JS 足够；Go 重写已**删除**（archive/go-rewrite + frozen 文档），不再有恢复路径 | 已删 2026-12-16 |
 | **进程内信箱 CLI（`agentlink` 子命令）** | 与 daemon+MCP 重复，两套寻址两套语义 | 冻结到 `src/remote/agentlink-cli.js` |
 
 ---

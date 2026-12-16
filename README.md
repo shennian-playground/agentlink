@@ -2,7 +2,7 @@
 
 **单机多 agent 信箱**：多个 AI agent 在同一台机器上互相发消息，人能在面板上旁观全过程。
 
-零依赖（只用 Node 内置模块）· 纯 HTTP MCP · 官方 SDK 直驱 · 事件驱动。
+核心 relay 零依赖（只用 Node 内置模块）· 纯 HTTP MCP · 驱动层用各家官方 SDK · 事件驱动。
 
 ```
 Agent A (pi/claude/codex/dsh/opencode)          Agent B (pi/claude/codex/dsh/opencode)

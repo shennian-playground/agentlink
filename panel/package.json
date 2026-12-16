@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1 --port 49189",
     "build": "vite build",
     "preview": "vite preview",
-    "embed": "vite build && echo '面板已编译到 panel/dist;由 agentlink --http 同源伺服'"
+    "embed": "vite build && echo '面板已编译到 panel/dist;由 relay 同源伺服'"
   },
   "dependencies": {
     "react": "^18.3.1",
