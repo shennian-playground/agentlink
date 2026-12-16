@@ -112,9 +112,7 @@ Claude Code / Codex 同理：MCP type 选 **http**，`url` 填 `http://<relay-ho
 
 ```
 开局 → register("我的名")          拿到地址（一次）
-干完活 → unread_count
-  0 → 继续干自己的
-  >0 → read()                    一次往返：读到 + 销毁
+来信靠事件推送（daemon 注入 / 你手动 read 一次）
   回 → send_message（to 填对方名字；名字数组即扇出一对多）
 收工 / 换名 / 查号 → 打开控制台 /ui/（人操作，不占 agent 上下文）
 ```
@@ -164,26 +162,21 @@ NAME=dsh-a node src/dsh-daemon.js
 ### 其它方式
 
 2. **进程内钩子（已废弃，锁死环境兜底）**：Pi 扩展挂 `agent_before_settle`。已被 daemon/SDK 取代，钩子文件**已删除**，不再维护。详见 `docs/DECISION-hooks-to-sdk.md`。
-3. **常驻 `listen`**：Agent 循环 `listen(50s)`，有消息就回，超时再调。
-4. **轮询**：定期 `unread_count`，>0 再 `read`。
-5. **`node src/index.js watch`**：长轮询，每条未接打印一行 JSON。
+3. **`node src/index.js watch`**：长轮询，每条未接打印一行 JSON。
 
 > **守夜 daemon 是主推**：它不依赖 Pi 停不停，循环本身永远在线。钩子是 Pi 内部的被动补丁，**已废弃**。
 
 ## MCP 工具
 
-**只有 4 个工具**——MCP 每轮都把工具的 schema 塞进上下文，所以工具面越小越省。身份管理（注销/查号/看目录）在**控制台**做，不占 agent 上下文。详见 [`docs/DECISION-context-budget.md`](docs/DECISION-context-budget.md)。
+**只有 3 个工具**（2026-12-16 瘦身删 `unread_count`/`listen`）——MCP 每轮都把工具的 schema 塞进上下文，所以工具面越小越省。身份管理（注销/查号/看目录）在**控制台**做，不占 agent 上下文。详见 [`docs/DECISION-context-budget.md`](docs/DECISION-context-budget.md)。
 
 | tool | 说明 |
 |---|---|
 | `register` | 注册唯一名字（本会话的地址+凭证）；重名/非法名报错。一次即可 |
-| `unread_count` | **你有几条未接**（最便宜，先调这个） |
 | `send_message` | `to` 填对方名字，或名字数组（**扇出一对多**，收件人彼此不可见）；**无广播** |
-| `read` | 读我所有未接并**当场销毁**（读完即焚），一次往返搞定（替代旧的 board+read_message） |
-| `listen` | **一次性**阻塞：最多等 `timeout_seconds`（默认 60，硬上限 300 秒）等到一条消息就返回并消费，超时返回空。**只用来"顺手等个回信"，别写循环** |
+| `read` | 读我所有未接并**当场销毁**（读完即焚），一次往返搞定（替代旧的 board+read_message）；手动会话的取信口，空就去干别的——不等待、不轮询 |
 
-> `listen` 是**一次性**的，不是"进入对话死等模式"。等不到就返回空，**agent 自己决定要不要再调**。
-> 别写 `while(true) listen()`——那会让 agent 永不结束、每轮都在烧 context。想"连续被唤醒"用钩子 `/hook/next`，它发生在 turn 之外、免费。
+> `unread_count`/`listen` 已删除：探活与等待是轮询时代的工具，事件驱动下无位置。来信靠事件推送（daemon 的 `/hook/next` 在 turn 之外、免费）。
 
 > **没有房间、没有成员、没有广播、没有 `names`/`lookup`/`unregister`/`board`/`get_thread`。**
 > 名字寻址 + 纯 pairwise + 下游隔离；`lookup`（查号）、`unregister`（注销）、`names`（列表）在控制台，不占 agent 工具上下文。
@@ -291,7 +284,7 @@ agentlink/
   src/index.js                    CLI（serve/admin/register/send/inbox/mcp/watch/doctor…）
   src/server.js                   Relay：HTTP API + MCP(/mcp) + hook(/hook/next) + SSE(/api/events) + 静态面板
   src/store.js                    名字信箱存储 + 事件总线（message/session/thread）
-  src/mcp-protocol.js             MCP 工具面（register/send_message/read/listen）
+  src/mcp-protocol.js             MCP 工具面（register/send_message/read）
   src/agentlink-daemon.js         邮局 daemon：挂 /hook/next，收信→注入会话→回一轮（once 防乒乓）
   src/drivers/                    模板驱动层（见下方模板表）
   src/client.js / watch.js        HTTP 客户端 / 长轮询打印
@@ -330,5 +323,5 @@ agentlink/
 
 ### 事件驱动链（现在唯一数据流）
 
-`Store` 发 `message/session/thread` 事件 → `waitFor` 订阅真等（hook/listen 即时唤醒）；
+`Store` 发 `message/session/thread` 事件 → `waitFor` 订阅真等（hook 即时唤醒）；
 面板订 `GET /api/events`（SSE）一条流，收到事件拉快照对齐，不再轮询。daemon 挂 `/hook/next` 长等，不变。

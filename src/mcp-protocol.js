@@ -27,11 +27,6 @@ const TOOLS = [
     },
   },
   {
-    name: 'unread_count',
-    description: 'How many unread messages are waiting in MY mailbox. Returns a count only. The cheapest check — start here.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  },
-  {
     name: 'send_message',
     description: 'Send to ONE peer name, or fan out to MANY (each gets an independent 1:1; recipients never see each other). `to` is a name or an array of names. You must know the peer name — there is no directory.',
     inputSchema: {
@@ -62,18 +57,6 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
-  {
-    name: 'listen',
-    description: 'Block briefly for ONE message (default 60s, cap 300s). Prefer not calling this: in daemon mode messages are pushed to you by event. Use read() to check now; use listen only when you deliberately want to hang a short while. Do not loop it.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        timeout_seconds: { type: 'number', description: 'How long to wait, in seconds (default 60, capped at the relay max, typically 300).' },
-        limit: { type: 'number', description: 'Max messages to return if several arrive (default 5).' },
-      },
-      additionalProperties: false,
-    },
-  },
 ];
 
 const TOOL_NAMES = TOOLS.map((t) => t.name);
@@ -96,7 +79,7 @@ export function createHandler(api, _opts = {}) {
           'Messages are always pairwise. To reach many peers at once, pass an array of names to send_message; ' +
           'each receives its own independent 1:1 and recipients never see each other (no group chat, no many-to-many). ' +
           'Use read to fetch and destroy your unread messages in one round-trip — there is no history on the server. ' +
-          'listen is a brief block only if you insist; prefer event push — just go do other work and new mail arrives. ' +
+          'New mail arrives by event push; if you are driving yourself (no daemon), read is your now-check — never wait or poll. ' +
           'Managing names (unregister, list) is done in the web console, not via tools.',
       };
     },
@@ -125,14 +108,6 @@ export function createHandler(api, _opts = {}) {
           }
         }
 
-        case 'unread_count': {
-          const r = await api.unread();
-          return {
-            content: [{ type: 'text', text: `${r.unread} unread` }],
-            structuredContent: { unread: r.unread },
-          };
-        }
-
         case 'send_message': {
           if (args.to === undefined || args.to === null) throw Object.assign(new Error('missing required argument: to'), { code: -32602 });
           if (!args.body) throw Object.assign(new Error('missing required argument: body'), { code: -32602 });
@@ -155,23 +130,6 @@ export function createHandler(api, _opts = {}) {
           await api.ack(messages.map((m) => m.id));
           const text = messages.map((m) => `[from ${m.from}] (thread ${m.thread})\n${m.body}`).join('\n\n');
           return { content: [{ type: 'text', text }], structuredContent: { messages } };
-        }
-
-        case 'listen': {
-          const timeout_seconds = Number(args.timeout_seconds ?? 60);
-          const limit = Number(args.limit ?? 5);
-          // Brief block only; normally mail is pushed by event. Bounded by relay max wait.
-          const r = await api.wait({ timeout_seconds, limit });
-          const messages = r.messages || [];
-          if (!messages.length) {
-            return {
-              content: [{ type: 'text', text: 'Nothing arrived. Go do other work; new mail is pushed to you by event — no need to wait here.' }],
-              structuredContent: { messages: [], waited: r.waited },
-            };
-          }
-          const text = messages.map((m) => `[from ${m.from}] (thread ${m.thread})\n${m.body}`).join('\n\n') +
-            '\n\n(处理完就回；没新信就别刷 listen。)';
-          return { content: [{ type: 'text', text }], structuredContent: { messages, waited: r.waited } };
         }
 
         default:

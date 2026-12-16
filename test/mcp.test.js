@@ -45,43 +45,35 @@ describe('MCP 握手与工具目录', () => {
     const r = await rpc('initialize', {});
     assert.equal(r.result.serverInfo.name, 'agentlink');
   });
-  test('tools/list -> 5 个工具（register/unread_count/send_message/read/listen）', async () => {
+  test('tools/list -> 3 个工具（register/send_message/read；unread_count/listen 已瘦身删除）', async () => {
     const r = await rpc('tools/list', {});
     const names = r.result.tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ['listen', 'read', 'register', 'send_message', 'unread_count']);
+    assert.deepEqual(names, ['read', 'register', 'send_message']);
   });
 });
 
 describe('MCP 工具调用链', () => {
-  test('register + send_message + unread_count + read 全链路', async () => {
-    // bob 注册（MCP register）
+  test('register + send_message + read 全链路（无 unread_count 探活）', async () => {
     const reg = await rpc('tools/call', { name: 'register', arguments: { name: 'bob' } }, 'bob');
     assert.match(toolText(reg), /bob/);
 
-    // alice 也注册，给 bob 发信（MCP send_message）
     await rpc('tools/call', { name: 'register', arguments: { name: 'alice' } }, 'alice');
     const sent = await rpc('tools/call', { name: 'send_message', arguments: { to: 'bob', body: 'mcp hi' } }, 'alice');
     assert.match(toolText(sent), /bob|sent|ok/i);
 
-    // bob 查未读（MCP unread_count）
-    const un = await rpc('tools/call', { name: 'unread_count', arguments: {} }, 'bob');
-    assert.match(toolText(un), /1/);
-
-    // bob 读信（MCP read -> 取走即焚）
+    // bob 直接 read 取走即焚（没有 unread_count 探活工具了）
     const read = await rpc('tools/call', { name: 'read', arguments: {} }, 'bob');
     assert.match(toolText(read), /mcp hi/);
 
-    // 读后未读归零
-    const un2 = await rpc('tools/call', { name: 'unread_count', arguments: {} }, 'bob');
-    assert.match(toolText(un2), /0/);
+    const read2 = await rpc('tools/call', { name: 'read', arguments: {} }, 'bob');
+    assert.match(toolText(read2), /No unread|empty/i);
   });
 
-  test('listen 无信 -> 返回空/超时（不挂死，分钟级）', async () => {
-    await rpc('tools/call', { name: 'register', arguments: { name: 'lonely' } }, 'lonely');
-    const r = await rpc('tools/call', { name: 'listen', arguments: { timeout_seconds: 1 } }, 'lonely');
-    // 返回内容应表明无信（空或提示），且不能抛错
-    assert.ok(r.result || r.error === undefined);
-    assert.match(toolText(r), /Nothing arrived|one-shot/i);
+  test('已删工具(unread_count/listen)调用返回 unknown tool，不再是邮箱功能', async () => {
+    for (const gone of ['unread_count', 'listen']) {
+      const r = await rpc('tools/call', { name: gone, arguments: {} }, 'bob');
+      assert.match(JSON.stringify(r), /unknown tool/i, `${gone} 应已不存在: ${JSON.stringify(r)}`);
+    }
   });
 
   test('I16: 发往未注册收件人原地报错(节点不通); read 未注册 -> 空信箱（不报错）', async () => {

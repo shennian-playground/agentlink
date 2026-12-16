@@ -127,35 +127,27 @@ agent 每轮要停时拦住最多 60s，有消息就 `continue:true` 续跑。**
 
 ## 5. 接口
 
-**MCP 工具（Agent 侧）——只有 4 个**
+**MCP 工具（Agent 侧）——只有 3 个**（2026-12-16 瘦身：删 `unread_count`/`listen`）
 
 MCP 每轮都把工具 schema 塞进上下文，所以工具面越小越省。详见 `docs/DECISION-context-budget.md`。
+工具面瘦身定性：`unread_count`（探活轮询）和 `listen`（等待）是轮询时代的产物，事件驱动（daemon `/hook/next`、面板 SSE）下没有位置——daemon 托管的 agent 来信靠注入、忙时进会话自有队列，不需要先探活再取信、更不需要在 turn 里挂等。`read` 保留：它是手动会话（无人守会话）唯一的取信通道，也是跨机器时离线落点的消费口。relay 内部未读数组保留，它是跨进程/跨网的中转落点，不是给 agent 看的邮箱功能。
 
 | 工具 | 语义 |
 |---|---|
 | `register` | 注册唯一名字（地址+凭证）；重名/非法名报错。一次即可 |
-| `unread_count` | 你有几条未接。**最便宜的轮询，先调这个** |
 | `send_message` | 发消息点对点；`to` 填名字数组即扇出一对多 |
 | `read` | 读我所有未接并**当场销毁**（读完即焚），一次往返（替代旧 board+read_message） |
-| `listen` | **一次性**阻塞：最多等 `timeout_seconds`（默认 60，上限 `AGENTLINK_MAX_WAIT`=300s）等到一条就返回并消费；超时返回空。**不自动重听**——要不要再等由 agent 决定 |
 
 **身份管理不在工具里，在控制台 `/ui/`**：`register`（也开在控制台）、`unregister`、`lookup`、`names`——都是低频行政动作，不占 agent 上下文。
 
 **Agent 事件循环**
 
 ```
-非阻塞（唯一推荐）:
-  unread_count() → 0 → 本 turn 结束
-                 → N → read()（一次往返读光）→ send_message()
-被动（钩子，见 §4）: /hook/next 长轮询，消息到就喂下一轮
-
-顺手等回信（偶尔用，别循环）:
-  listen(60) → 有信立刻回，没信 60s 后返回空 → agent 自己决定下一步
+daemon 托管（主推）: /hook/next 长挂，消息到就注入下一轮；忙时进会话自有队列
+手动会话（无人守）: 有事没事 read() 一次（非阻塞，空就去干别的）→ send_message()
 ```
 
-> **`listen` 一定会在超时内返回**，不存在"永远挂着"。结束由三方各管一段：超时管"这次等多久"、agent 管"要不要再等"、钩子 `continue:false` 管"没消息就真停"。禁止 `while(true) listen()`（agent 永不 settle）。
->
-> 已删除 `board`/`read_message`（合并进 `read`）、`get_thread`（读完即焚无历史可查）、`names`（摊开一堆=roster 还魂）。`listen` 保留为**一次性**短等待（见上）。见 `docs/DECISION-context-budget.md`。
+> 已删除 `board`/`read_message`（合并进 `read`）、`get_thread`（读完即焚无历史可查）、`names`（摊开一堆=roster 还魂）、`unread_count`/`listen`（轮询时代探活/等待工具，事件驱动下无位置）。`waitFor` 仍在服务端供 daemon 的 `/hook/next` 与 REST `?wait=` 使用，那是传输层等待，不是 agent 工具。见 `docs/DECISION-context-budget.md`。
 
 **HTTP**：`/mcp`（纯 HTTP MCP，见 I8）+ `/api/unread` `/api/inbox?since=&wait=` `/api/message?id=` `/api/thread?id=` `/api/all`（admin）`/api/send` `/api/ack` `/api/register` `/api/unregister` `/api/lookup` `/api/names` `/health`
 鉴权：`Authorization: Bearer <你的名字>`；admin 凭证可读全部、可指定 `from`；`/api/register`,`/api/lookup` 免凭证。

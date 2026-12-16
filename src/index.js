@@ -48,7 +48,7 @@ server env:
   AGENTLINK_HOST         default 127.0.0.1 (use 0.0.0.0 for LAN)
   AGENTLINK_PORT         default 7777
   AGENTLINK_DATA         default ./data
-  AGENTLINK_MAX_WAIT     default 300 (seconds, listen 上限；事件推送不靠它)
+  AGENTLINK_MAX_WAIT     default 300 (seconds, /hook/next 与 inbox?wait= 的等待上限；事件推送不靠它)
   AGENTLINK_ADMIN_TOKEN  optional: pin the console/admin credential
 
 The directory (registered names) is mirrored to disk so names survive a restart.
