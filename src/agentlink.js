@@ -178,6 +178,7 @@ export async function runAgentSession({ store, name, driverName = 'pi', cwd, mod
     }
   };
   store.on('message', onMessage);
+  store.markActive(name); // 节点连接活: 收信任务订阅 = 在线(不靠心跳)
 
   // 返回句柄: 任务生命周期
   return {
@@ -187,6 +188,7 @@ export async function runAgentSession({ store, name, driverName = 'pi', cwd, mod
     store,
     instruction,
     async dispose() {
+      store.markInactive(name); // 节点断: 订阅取消 = 离线
       if (stopSupervisor) { try { stopSupervisor(); } catch { /* 忽略 */ } }
       store.off('message', onMessage);
       try { await driver.dispose?.(session); } catch { /* 忽略 */ }

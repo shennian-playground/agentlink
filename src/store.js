@@ -81,6 +81,7 @@ export class Store extends EventEmitter {
     //     有 cwd/状态/心跳。最小通信单位是它: 两个连接会话之间发消息。
     //  对话(thread): 两个连接会话之间的一串消息, 不是会话本身。
     this.sessions = new Map();   // name → {name, agent, sessionId, cwd, status, description, registeredAt, lastSeen}
+    this.activeSubscribers = new Set(); // 有活跃收信任务(节点连接活)的名字; 在线判定用
     this._load();
   }
 
@@ -265,6 +266,7 @@ export class Store extends EventEmitter {
     const had = this.registered.has(name);
     if (had) {
       this.registered.delete(name);
+      this.activeSubscribers.delete(name);
       delete this.descriptions[name];
       this.sessions.delete(name);
       this._saveNames();
@@ -278,11 +280,21 @@ export class Store extends EventEmitter {
   }
 
   /** 在线 = 有连接会话且 TTL 内有心跳(I17)。未注册名恒 false。 */
+  /**
+   * 在线判定(单进程语义, 用户定 2026-12-17): 在线 = 节点连接活(有活跃收信任务订阅)。
+   * 收信任务订阅 store 事件 = 在线; 注销/dispose = 离线。不依赖心跳 TTL。
+   */
   isOnline(name, ttlMs = 120_000) {
     const s = this.sessions.get(name);
     if (!s || !this.registered.has(name)) return false;
-    return Date.now() - s.lastSeen < ttlMs;
+    return this.activeSubscribers.has(String(name));
   }
+
+  /** 收信任务订阅(节点连接活): 标记该名字在线。 */
+  markActive(name) { this.activeSubscribers.add(String(name)); }
+
+  /** 收信任务取消订阅(节点断): 标记该名字离线。 */
+  markInactive(name) { this.activeSubscribers.delete(String(name)); }
 
   /** 对话登记: thread id 可带人读标题。thread = 两个连接会话之间的一串消息(对话), 不是会话。
    *  thread 是隐式关联键(首次发消息时建); 标题让它可命名、可查。落盘同 names.json。 */

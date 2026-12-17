@@ -47,11 +47,13 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
     const started = Date.now();
     const timeoutMs = Math.min(Math.max(0, wait), maxWait) * 1000;
     if (timeoutMs <= 0) return { messages: [], waited: 0 };
+    store.markActive(name); // 节点连接活: 挂 /hook/next 长轮询 = 在线(非心跳)
     return new Promise((resolve) => {
       let done = false;
       const finish = (messages) => {
         if (done) return;
         done = true;
+        store.markInactive(name); // 连接断(超时/收到) = 离线
         clearTimeout(timer);
         store.off('message', onMsg);
         resolve({ messages, waited: Math.round((Date.now() - started) / 1000) });
@@ -130,12 +132,14 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const description = body.description ? String(body.description) : undefined;
         try {
           // meta 携带宿主程序/会话 id/cwd → 节点 = session 实体
-          return json(res, 200, store.register(want, description, {
+          const r = store.register(want, description, {
             agent: body.agent,
             sessionId: body.sessionId,
             cwd: body.cwd,
             status: body.status,
-          }));
+          });
+          store.markActive(want); // 注册即在线(节点连接活, 非心跳)
+          return json(res, 200, r);
         } catch (e) {
           return json(res, 409, { error: String(e?.message || e) });
         }
@@ -261,7 +265,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
               // 名字已被占：只有「同一个会话 id」重调才算幂等续绑（连接没断、重复调用）；
               // 新连接（新会话 id）拿同名一律拒绝，防止冒领别人身份。
               if (boundName === want) {
-                store.heartbeat(want);
+                store.markActive(want);
                 const cur = store.listSessions().find((x) => x.name === want);
                 return { name: want, registered: true, agent: cur?.agent || '', sessionId: cur?.sessionId || want, resumed: true };
               }
@@ -271,6 +275,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
               const r = store.register(want, o?.description, {
                 agent: o?.agent, sessionId: o?.sessionId, cwd: o?.cwd, status: o?.status,
               });
+              store.markActive(want); // MCP agent 注册即在线(节点连接活)
               mcpSessionNames.set(sessionId, want);
               return r;
             } catch (e) {

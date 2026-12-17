@@ -127,15 +127,12 @@ func (s *Server) checkSecret(r *http.Request) bool {
 
 // ---------- 在线判定 ----------
 
-const ttl = 120 * time.Second
-
+// 在线 = 节点相对中心网关的连接活(挂 hook 长轮询)。非 agent 心跳。
+// lastSeen 仅作展示(最后活跃时间), 不作在线判定。
 func (n *node) online(now time.Time) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.hooking {
-		return true
-	}
-	return now.Sub(n.lastSeen) < ttl
+	return n.hooking
 }
 
 // ---------- 注册/注销 ----------
