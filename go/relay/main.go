@@ -85,23 +85,33 @@ type node struct {
 
 // addr 返回完整地址 "nodeID/name"(多机显示/寻址用)。
 func (n *node) addr() string {
-	return n.nodeID + "/" + n.name
+	return nodeAddr(n.nodeID, n.name)
+}
+
+// nodeAddr 拼接完整地址 "nodeID/name"。单机退化(local/空) 无节点前缀。
+func nodeAddr(nodeID, name string) string {
+	if nodeID == "" || nodeID == "local" {
+		return name
+	}
+	return nodeID + "/" + name
 }
 
 // ---------- 服务器 ----------
 
 type Server struct {
-	mu       sync.Mutex
-	machines map[string]map[string]*node // nodeID -> {name -> node}; 名字节点内唯一
-	secret   []byte                      // 集群共享密钥; nil = 不鉴权(单机兼容)
-	started  time.Time
-	adminTok string
+	mu          sync.Mutex
+	machines    map[string]map[string]*node // nodeID -> {name -> node}; 名字节点内唯一
+	secret      []byte                      // 集群共享密钥; nil = 不鉴权(单机兼容)
+	started     time.Time
+	adminTok    string
+	sseClients  map[chan map[string]any]struct{} // 节点状态 SSE(中心运维面板实时)
 }
 
 func NewServer(secret string) *Server {
 	s := &Server{
-		machines: make(map[string]map[string]*node),
-		started:  time.Now(),
+		machines:   make(map[string]map[string]*node),
+		started:    time.Now(),
+		sseClients: make(map[chan map[string]any]struct{}),
 	}
 	if secret != "" {
 		s.secret = []byte(secret)
@@ -200,6 +210,33 @@ func (s *Server) unregister(nodeID, name string) bool {
 	return true
 }
 
+// broadcast 把节点状态变化推给中心运维面板(SSE)。非阻塞, 面板挂就发。
+func (s *Server) broadcast(ev map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ch := range s.sseClients {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+}
+
+// 节点摘要(SSE 事件 + 目录都用)
+func nodeSummary(n *node, now time.Time) map[string]any {
+	return map[string]any{
+		"node":        n.nodeID,
+		"name":        n.name,
+		"addr":        n.addr(),
+		"description": n.desc,
+		"agent":       n.agent,
+		"sessionId":   n.sessionID,
+		"cwd":         n.cwd,
+		"status":      n.status,
+		"online":      n.online(now),
+	}
+}
+
 // get 按 (nodeID,name) 取节点。
 func (s *Server) get(nodeID, name string) *node {
 	s.mu.Lock()
@@ -220,23 +257,15 @@ func (s *Server) parseAddr(addr, senderNode string) (string, string) {
 	return senderNode, addr
 }
 
-// listNodes 返回全部节点(带 nodeID 字段), 供多机目录展示。
+// listNodes 返回全部节点(带 nodeID/online 字段), 供多机目录 + 中心运维面板展示。
 func (s *Server) listNodes() []map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]map[string]any, 0)
-	for nid, m := range s.machines {
+	now := time.Now()
+	for _, m := range s.machines {
 		for _, n := range m {
-			out = append(out, map[string]any{
-				"node":        nid,
-				"name":        n.name,
-				"addr":        n.addr(),
-				"description": n.desc,
-				"agent":       n.agent,
-				"sessionId":   n.sessionID,
-				"cwd":         n.cwd,
-				"status":      n.status,
-			})
+			out = append(out, nodeSummary(n, now))
 		}
 	}
 	return out
@@ -359,11 +388,30 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "uptime": time.Since(s.started).Seconds()})
+	})
+
+	// 中心运维面板(纯节点控制+运维, 零对话信息): 静态 HTML + /api/names + /api/events
+	mux.HandleFunc("/panel", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(panelHTML))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(panelHTML))
+			return
+		}
+		writeJSON(w, 404, map[string]any{"error": "not found"})
 	})
 
 	mux.HandleFunc("/api/register", func(w http.ResponseWriter, r *http.Request) {
@@ -389,6 +437,7 @@ func (s *Server) handler() http.Handler {
 		if err != nil {
 			writeJSON(w, 409, map[string]any{"error": err.Error()}); return
 		}
+		s.broadcast(map[string]any{"type": "node_register", "addr": nodeAddr(b.Node, b.Name)})
 		writeJSON(w, 200, map[string]any{"name": b.Name, "node": b.Node})
 	})
 
@@ -400,11 +449,25 @@ func (s *Server) handler() http.Handler {
 		if name == "" {
 			writeJSON(w, 400, map[string]any{"error": "missing name"}); return
 		}
-		writeJSON(w, 200, map[string]any{"name": name, "node": nid, "ok": s.unregister(nid, name)})
+		ok := s.unregister(nid, name)
+		if ok {
+			s.broadcast(map[string]any{"type": "node_unregister", "addr": nodeAddr(nid, name)})
+		}
+		writeJSON(w, 200, map[string]any{"name": name, "node": nid, "ok": ok})
 	})
 
 	mux.HandleFunc("/api/names", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"nodes": s.listNodes()})
+		nodes := s.listNodes()
+		names := make([]string, 0, len(nodes))
+		descriptions := map[string]string{}
+		for _, n := range nodes {
+			addr := n["addr"].(string)
+			names = append(names, addr)
+			descriptions[addr] = n["description"].(string)
+		}
+		// 兼容 node relay 的 /api/names(单机面板读 names/descriptions);
+		// 中心运维面板读 nodes(带 node/addr/online, 多机目录)。
+		writeJSON(w, 200, map[string]any{"nodes": nodes, "names": names, "descriptions": descriptions})
 	})
 
 	mux.HandleFunc("/api/lookup", func(w http.ResponseWriter, r *http.Request) {
@@ -439,6 +502,44 @@ func (s *Server) handler() http.Handler {
 			writeJSON(w, 200, map[string]any{"name": name, "node": nid, "online": false}); return
 		}
 		writeJSON(w, 200, map[string]any{"name": name, "node": nid, "online": true})
+	})
+
+	// 节点状态 SSE: 中心运维面板实时看节点注册/注销/在线变化。
+	// 公开读(与 node relay /api/events 一致), 但只推节点状态, 零对话信息。
+	mux.HandleFunc("/api/events", func(w http.ResponseWriter, r *http.Request) {
+		fl, ok := w.(http.Flusher)
+		if !ok {
+			writeJSON(w, 500, map[string]any{"error": "streaming unsupported"}); return
+		}
+		w.Header().Set("content-type", "text/event-stream")
+		w.Header().Set("cache-control", "no-cache")
+		ch := make(chan map[string]any, 16)
+		s.mu.Lock()
+		s.sseClients[ch] = struct{}{}
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			delete(s.sseClients, ch)
+			s.mu.Unlock()
+		}()
+		// 首帧: 当前全部节点快照(面板首次加载)
+		fmt.Fprintf(w, "event: snapshot\ndata: %s\n\n", mustJSON(map[string]any{"nodes": s.listNodes()}))
+		fl.Flush()
+		// 心跳 25s(保活长连, 同 node relay SSE)
+		ticker := time.NewTicker(25 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case ev := <-ch:
+				fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev["type"], mustJSON(ev))
+				fl.Flush()
+			case <-ticker.C:
+				fmt.Fprint(w, ": ping\n\n")
+				fl.Flush()
+			case <-r.Context().Done():
+				return
+			}
+		}
 	})
 
 	mux.HandleFunc("/hook/next", func(w http.ResponseWriter, r *http.Request) {
