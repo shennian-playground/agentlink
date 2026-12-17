@@ -24,6 +24,7 @@ import { Supervisor } from './supervisor.js';
 import { SupervisorChannel } from './supervisor-channel.js';
 import { Client } from './client.js';
 import { sandboxRoot } from './isolation.js';
+import { resolveAgentConfig } from './config.js';
 
 // ---------- 收信任务(进程内, 直接订阅 store 事件, 不走 HTTP) ----------
 //
@@ -68,7 +69,7 @@ function internalSessionId(driver, session) {
   return cand ? String(cand) : null;
 }
 
-export async function runAgentSession({ store, name, driverName = 'pi', cwd, model, provider, baseUrl, apiKey, sandbox, permissions, sandboxOpts, log = console.error, env = process.env }) {
+export async function runAgentSession({ store, name, driverName = 'pi', cwd, model, provider, baseUrl, apiKey, api, headers, sandbox, permissions, sandboxOpts, log = console.error, env = process.env }) {
   if (!name) throw new Error('[agent] 需要 name');
   const logName = (...a) => log(`[agent:${name}]`, ...a);
   const driver = await getDriver(driverName);
@@ -81,6 +82,8 @@ export async function runAgentSession({ store, name, driverName = 'pi', cwd, mod
   // 外围我们包: sandbox(配置隔离目录) + 我们自己的模型/供应商配置
   const session = await driver.create({
     cwd: cwd || process.cwd(), model, provider, baseUrl, apiKey,
+    ...(api ? { api } : {}),
+    ...(headers && Object.keys(headers).length ? { headers } : {}),
     ...(sandbox ? { sandbox } : {}),
     ...(permissions ? { permissions } : {}),
     ...(sandboxOpts ? { sandboxOpts } : {}),
@@ -309,18 +312,22 @@ export async function startSingle({
   const handles = [];
   for (const a of agents) {
     try {
+      // provider 注册表解析(SSOT): provider 默认 + agent 覆盖
+      const resolved = resolveAgentConfig(a, config || { providers: {} });
       const h = await runAgentSession({
         store,
         name: a.name,
-        driverName: a.driver || 'pi',
+        driverName: resolved.driver,
         cwd: a.cwd,
-        model: a.model,
-        provider: a.provider,
-        baseUrl: a.baseUrl,
-        apiKey: a.apiKey,
+        model: resolved.model,
+        provider: resolved.providerId,
+        baseUrl: resolved.baseUrl,
+        apiKey: resolved.apiKey,
+        api: resolved.api,
+        headers: resolved.headers,
         sandbox,
-        permissions: { ...(config?.permissions?.[a.driver || 'pi'] || {}), ...(a.permissions || {}) },
-        sandboxOpts: sandboxOptsFor(a.driver || 'pi'),
+        permissions: { ...(config?.permissions?.[resolved.driver] || {}), ...(a.permissions || {}) },
+        sandboxOpts: sandboxOptsFor(resolved.driver),
         log: logger,
         env: a.env || process.env,
       });

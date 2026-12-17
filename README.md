@@ -232,11 +232,48 @@ node src/index.js status / doctor      # 健康 / 查五家 SDK 契约
     "opencode": { "config": {} },
     "dsh": {}
   },
-  "agents": [{ "name": "pi-a", "driver": "pi", "cwd": "./", "model": "", "provider": "", "baseUrl": "", "apiKey": "", "permissions": {} }]
+  "agents": [{ "name": "pi-a", "driver": "pi", "cwd": "./", "model": "", "provider": "glm", "permissions": {} }],
+  "providers": {
+    "glm": { "name": "GLM", "driver": "codex", "model": "glm-4.6", "baseUrl": "https://open.bigmodel.cn/api/coding/paas/v4", "apiKey": "$GLM_KEY" },
+    "anthropic": { "name": "Claude", "model": "claude-sonnet-4-5", "baseUrl": "https://api.anthropic.com", "apiKey": "$ANTHROPIC_KEY" }
+  }
 }
 ```
 
 样例见 [`agentlink.example.json`](agentlink.example.json)。**每个 agent 可单独覆盖权限**(`agents[].permissions`)。
+
+### provider 注册表(配置聚集自己手里)
+
+**一次定义, 多处引用**(参考 cc-switch 的 SSOT 模式, 不写供应商副本文件):
+
+- `providers.<id>` = `{ name, driver?, model, baseUrl, apiKey, api?, headers?, env? }`
+- agent 引用 `provider: "glm"`, 自动取 model/baseUrl/apiKey;agent 字段可**覆盖** provider 默认
+- `apiKey` 支持 `$ENV` 插值(从环境变量取, 不进配置文件)
+- **每个驱动按官方机制投影**我们的 provider 到自己的配置(隔离目录内, 不碰用户):
+  - Claude → `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_CUSTOM_HEADERS`
+  - Codex → `config.toml` 的 `[model_providers.<id>]`(`wire_api` 固定 `responses`,官方已移除 chat)
+  - Pi → 我们的 `models.json`(`providers.<id> = { baseUrl, apiKey, api, models }`)
+  - OpenCode → config content 的 `provider.<id>` + `model: "<id>/<model>"`
+  - dsh → env(`DSH_BASE_URL`/`DSH_API_KEY`/`DSH_MODEL`)
+
+### 配置管理 CLI(不用手改文件)
+
+```bash
+agentlink config show       # 生效配置(密钥打码)
+agentlink config path       # 配置文件路径
+agentlink config get <key>  # 取一项(dot path, 如 server.port)
+agentlink config set <key> <value>    # 写配置(原子写 + 0600, 写完立刻校验)
+agentlink config unset <key>
+agentlink config check      # 校验(结构 + provider 引用 + 未知 driver)
+```
+
+写配置**原子落盘** + 含密钥 0600,且**写完立刻校验**(坏配置不留盘)。
+
+### 参考: cc-switch 的做法(借鉴)
+
+[`api/cc-switch-main`](https://github.com/farion1231/cc-switch) 是"配置聚集自己手里"的成熟参考:
+**SSOT provider 注册表 + 投影到各 app live 配置 + 原子写(`atomic_write`/`atomic_write_private` 0600)**
++ 只改关键字段不动其余字节。我们同款三件套:`config.js`(SSOT)+ 驱动投影 + `src/atomic.js`(原子写/0600)。
 
 ## 环境变量
 

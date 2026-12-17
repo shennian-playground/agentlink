@@ -85,12 +85,24 @@ async function readSessionModel(sessionId) {
  *   cfg.claudeConfigDir —— 设置 CLAUDE_CONFIG_DIR(CLI 的配置目录,默认读 ~/.claude)
  *   cfg.env             —— 额外 env 透传给 CLI 子进程(合并在 process.env 之上)
  */
+/**
+ * 渲染 Claude 的 provider env(纯函数, 可测)。 */
+export function renderClaudeProviderEnv({ baseUrl, apiKey, headers } = {}) {
+  const env = {};
+  if (baseUrl) env.ANTHROPIC_BASE_URL = baseUrl;
+  if (apiKey) env.ANTHROPIC_AUTH_TOKEN = apiKey;
+  if (headers && Object.keys(headers).length) {
+    env.ANTHROPIC_CUSTOM_HEADERS = Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join(',');
+  }
+  return env;
+}
+
 export default {
   name: 'claude',
 
   // create 只建会话描述符,不起 query:query 是常驻流,首轮 drive 时才拉起
   // (与旧行为一致:从没 drive 过的 session 不持有任何子进程)。
-  async create({ cwd, model, settingSources, claudeConfigDir, env, sandbox, permissions, sandboxOpts } = {}) {
+  async create({ cwd, model, baseUrl, apiKey, api, headers, settingSources, claudeConfigDir, env, sandbox, permissions, sandboxOpts } = {}) {
     // 配置完全隔离(用户设计 2026-12-17): 我们的 CLAUDE_CONFIG_DIR + settingSources 默认 []
     // (官方 SDK 的「SDK isolation mode」), 不读用户真 settings/扩展。
     // 凭据 .credentials.json 与 projects(会话存储)继承(见 isolation.js)。
@@ -104,6 +116,16 @@ export default {
       || process.env.AGENTLINK_CLAUDE_PERMISSION_MODE || 'bypassPermissions';
     const allowedTools = perm.allowedTools?.length ? perm.allowedTools : envList(process.env.AGENTLINK_CLAUDE_ALLOWED_TOOLS);
     const disallowedTools = perm.disallowedTools?.length ? perm.disallowedTools : envList(process.env.AGENTLINK_CLAUDE_DENIED_TOOLS);
+    // provider(我们管): 自定义端点走官方 Claude Code 的 env 约定
+    //   ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN(第三方网关) 或 ANTHROPIC_API_KEY(官方)
+    //   ANTHROPIC_CUSTOM_HEADERS: 额外请求头(逗号分隔 k:v)
+    const providerEnv = {};
+    if (baseUrl) providerEnv.ANTHROPIC_BASE_URL = baseUrl;
+    if (apiKey) providerEnv.ANTHROPIC_AUTH_TOKEN = apiKey;
+    if (headers && Object.keys(headers).length) {
+      providerEnv.ANTHROPIC_CUSTOM_HEADERS = Object.entries(headers)
+        .map(([k, v]) => `${k}: ${v}`).join(',');
+    }
     return {
       cwd: cwd || process.cwd(),
       model: model || undefined,
@@ -113,7 +135,8 @@ export default {
       permissionMode,
       allowedTools,
       disallowedTools,
-      extraEnv: env,
+      extraEnv: { ...providerEnv, ...(env || {}) },
+      providerEnv,
       __modelSource: model ? 'pin' : 'default',
       _q: null,            // Query 对象(常驻)
       _push: null,         // 输入流 push 函数

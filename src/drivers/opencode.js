@@ -37,13 +37,35 @@ export function extractLastAssistantText(listResponse) {
   return '';
 }
 
+/**
+ * 渲染 OpenCode 的 provider 段(纯函数, 可测)。
+ * 官方 schema: provider.<id> = { npm, options: { baseURL, apiKey, headers }, models: { "<model>": { name } } }
+ */
+export function renderOpenCodeProvider({ provider, baseUrl, apiKey, api, headers, model } = {}) {
+  const npm = api === 'anthropic-messages' ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible';
+  return {
+    provider: {
+      [provider]: {
+        npm,
+        options: {
+          ...(baseUrl ? { baseURL: baseUrl } : {}),
+          ...(apiKey ? { apiKey } : {}),
+          ...(headers && Object.keys(headers).length ? { headers } : {}),
+        },
+        ...(model ? { models: { [model]: { name: model } } } : {}),
+      },
+    },
+    ...(model ? { model: `${provider}/${model}` } : {}),
+  };
+}
+
 /** @type {import('./index.js').Driver} */
 export default {
   name: 'opencode',
 
   // model = 模型 id(如 'fake-model');provider = 该模型所属的 provider id(如 'fake')。
   // opencode sessions.create 要的是 Model.Ref { id, providerID },不是裸字符串。
-  async create({ cwd, model, provider, sandbox, permissions, sandboxOpts } = {}) {
+  async create({ cwd, model, provider, baseUrl, apiKey, api, headers, sandbox, permissions, sandboxOpts } = {}) {
     const { OpenCode } = await import('@opencode/sdk');
     // 配置完全隔离(用户设计 2026-12-17): config 目录/内容/database 全用我们的,
     // 不读用户 ~/.config/opencode。模型/权限等由 AGENTLINK_OPENCODE_CONFIG(JSON)提供。
@@ -51,6 +73,23 @@ export default {
     if (sandbox) {
       const dir = opencodeSandbox(sandbox, sandboxOpts);
       const content = { ...(readJson(join(dir, 'config.json'), {}) || {}), ...(permissions?.config || {}) };
+      // provider(我们管): 写进我们自己的 config content(OpenCode 官方 schema:
+      //   provider: { "<id>": { npm, options: { baseURL, apiKey, headers }, models: { "<model>": { name } } } }
+      //   model: "<providerId>/<model>"
+      if (provider && (baseUrl || apiKey)) {
+        const npm = api === 'anthropic-messages' ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible';
+        content.provider = content.provider || {};
+        content.provider[provider] = {
+          npm,
+          options: {
+            ...(baseUrl ? { baseURL: baseUrl } : {}),
+            ...(apiKey ? { apiKey } : {}),
+            ...(headers && Object.keys(headers).length ? { headers } : {}),
+          },
+          ...(model ? { models: { [model]: { name: model } } } : {}),
+        };
+        if (model) content.model = `${provider}/${model}`;
+      }
       createOpts = {
         config: { directory: dir, file: 'opencode.json', content, project: false, claude: false },
         database: { path: join(dir, 'opencode.db') },

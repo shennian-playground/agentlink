@@ -50,6 +50,20 @@
 | `AGENTLINK_PI_TOOLS` / `_EXCLUDE_TOOLS` / `_NO_TOOLS` | 空 | 工具白名单/黑名单/全关(all\|builtin) |
 | `AGENTLINK_OPENCODE_CONFIG` | 空 | JSON(config.content: model/permissions/…) |
 
+## provider 注册表(SSOT, 配置聚集自己手里)
+
+`config.providers.<id>` 一次定义, 多 agent 引用(参考 cc-switch, 不写供应商副本文件):
+`{ name, driver?, model, baseUrl, apiKey, api?, headers?, env? }`。
+agent `provider: "glm"` 自动取全;agent 字段可覆盖。`apiKey` 支持 `$ENV` 插值。
+
+**每个驱动按官方机制投影**我们 provider 到自己配置(隔离目录内, 不碰用户):
+Claude→`ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN`/`ANTHROPIC_CUSTOM_HEADERS`;
+Codex→`config.toml [model_providers.<id>]`(`wire_api` 固定 `responses`);
+Pi→`models.json providers.<id>`;OpenCode→`provider.<id>`+`model: "<id>/<model>"`;dsh→env。
+
+写配置**原子落盘** + 含密钥 **0600**(`src/atomic.js`), 参考 cc-switch `atomic_write`。
+`agentlink config set/get/unset/show/check` CLI 免手改文件。
+
 ## 模型管理(我们管)
 
 每个 agent 可自带模型/供应商配置(`AGENTLINK_AGENTS` JSON 项):

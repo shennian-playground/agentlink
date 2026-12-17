@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { normalizeModel } from './index.js';
 import { codexSandbox } from '../isolation.js';
+import { writeFileAtomic } from '../atomic.js';
 
 // codex 二进制解析(与 dsh 驱动同款优先级):
 //   CODEX_BIN env > 本地 node_modules 的 @openai/codex > PATH 上的 codex。
@@ -110,11 +111,31 @@ async function readSessionModel(threadId) {
   return found;
 }
 
+/**
+ * 渲染 Codex 的 provider 段(纯函数, 可测)。
+ * wire_api 固定 responses —— Codex 官方已移除 chat(见 discussions/7782)。
+ */
+export function renderCodexProvider({ provider, baseUrl, apiKey, headers } = {}) {
+  if (!provider || !baseUrl) return [];
+  return [
+    `model_provider = "${provider}"`,
+    `[model_providers.${provider}]`,
+    `name = "${provider}"`,
+    `base_url = "${baseUrl}"`,
+    `wire_api = "responses"`,
+    `requires_openai_auth = false`,
+    ...(apiKey ? [`experimental_bearer_token = "${apiKey}"`] : []),
+    ...(headers && Object.keys(headers).length
+      ? [`http_headers = { ${Object.entries(headers).map(([k, v]) => `"${k}" = "${v}"`).join(', ')} }`]
+      : []),
+  ];
+}
+
 /** @type {import('./index.js').Driver} */
 export default {
   name: 'codex',
 
-  async create({ cwd, model, baseUrl, apiKey, provider, env, sandbox, permissions, sandboxOpts } = {}) {
+  async create({ cwd, model, baseUrl, apiKey, provider, api, headers, env, sandbox, permissions, sandboxOpts } = {}) {
     // 配置完全隔离(用户设计 2026-12-17): 永远用我们自己的 CODEX_HOME,
     // 绝不写用户真 ~/.codex/config.toml。凭据 auth.json 与线程存储 sessions 继承(见 isolation.js)。
     const codexHome = env?.CODEX_HOME
@@ -134,17 +155,14 @@ export default {
     ];
     if (provider && baseUrl) {
       // 假供应商/自定义 endpoint: 写我们自己的 [model_providers.<provider>]
-      lines.push(
-        `model_provider = "${provider}"`,
-        `[model_providers.${provider}]`,
-        `name = "${provider}"`,
-        `base_url = "${baseUrl}"`,
-        `wire_api = "responses"`,
-        `requires_openai_auth = false`,
-        ...(apiKey ? [`experimental_bearer_token = "${apiKey}"`] : []),
-      );
+      // 注意: Codex 官方已移除 wire_api="chat"(只支持 responses), 见 codex discussions/7782。
+      if (api && api !== 'openai-responses') {
+        throw new Error(`codex 供应商 "${provider}" 的 api="${api}" 不支持: Codex 只支持 openai-responses(wire_api="chat" 已被官方移除)`);
+      }
+      lines.push(...renderCodexProvider({ provider, baseUrl, apiKey, headers }));
     }
-    await writeFile(codexCfg, lines.join('\n') + '\n', 'utf8');
+    // 原子写 + 含密钥 → 0600
+    await writeFileAtomic(codexCfg, lines.join('\n') + '\n', { private: true });
     env = { ...(env || {}), CODEX_HOME: codexHome };
     const childEnv = env ? { ...process.env, ...env } : process.env;
     const bin = resolveCodexBin();

@@ -42,15 +42,22 @@ function buildLaunch() {
 export default {
   name: 'dsh',
 
-  async create({ cwd, model, sandbox, sandboxOpts } = {}) {
+  async create({ cwd, model, provider, baseUrl, apiKey, api, headers, env, sandbox, sandboxOpts } = {}) {
     const { DeepSeekHarness } = await import('@deepseek-ai/dsh-sdk-client');
     // 模型:显式 pin(model) > 环境变量 DSH_MODEL > SDK 内置默认(deepseek-official / deepseek-v4-flash)
     const effectiveModel = model || process.env.DSH_MODEL || null;
     // 配置完全隔离(用户设计 2026-12-17): 假 HOME + XDG_CONFIG_HOME, 不读用户 ~/.dsh。
     let launch = buildLaunch();
+    // provider(我们管): 自定义端点走 env 约定(DSH_BASE_URL / DSH_API_KEY / DSH_MODEL)
+    const providerEnv = {};
+    if (baseUrl) providerEnv.DSH_BASE_URL = baseUrl;
+    if (apiKey) providerEnv.DSH_API_KEY = apiKey;
+    if (model) providerEnv.DSH_MODEL = model;
     if (sandbox) {
       const { home } = dshSandbox(sandbox, sandboxOpts);
-      launch = { ...launch, env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') } };
+      launch = { ...launch, env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), ...providerEnv, ...(env || {}) } };
+    } else if (Object.keys(providerEnv).length) {
+      launch = { ...launch, env: { ...process.env, ...providerEnv, ...(env || {}) } };
     }
     const harness = new DeepSeekHarness({
       launch,

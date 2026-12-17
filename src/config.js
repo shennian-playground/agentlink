@@ -51,6 +51,10 @@ export function defaultConfig() {
     },
     agents: [],               // [{ name, driver, cwd, model, provider, baseUrl, apiKey, permissions? }]
     models: {},               // 预留: 模型表(按名取 provider/baseUrl/apiKey)
+    // provider 注册表(SSOT, 参考 cc-switch 的 Provider 模型):
+    //   一次定义, 多个 agent 引用; agent 字段可覆盖 provider 默认。
+    //   { "<id>": { name, driver?, model, baseUrl, apiKey, api?, models?, headers?, env? } }
+    providers: {},
   };
 }
 
@@ -78,16 +82,30 @@ export function findConfigFile({ dataDir = './data', cwd = process.cwd(), env = 
   return null;
 }
 
-/** 读配置文件(容错: 解析失败则报错, 让用户看见, 不静默)。 */
+/** 读配置文件(容错: 解析失败则报错, 让用户看见, 不静默)。
+ * 若文件含可能密钥的字段(apiKey/adminToken/clusterSecret), 自动收紧 0600(不手软)。 */
 export function readConfigFile(file) {
   if (!file) return {};
   const raw = readFileSync(file, 'utf8');
   try {
     const obj = JSON.parse(raw);
     if (!isObj(obj)) throw new Error('根必须是对象');
+    maybeTighten(file, obj);
     return obj;
   } catch (e) {
     throw new Error(`配置文件解析失败 ${file}: ${e.message}`);
+  }
+}
+
+/** 含密钥字段 → chmod 0600(尽力而为, 失败不炸)。 */
+function maybeTighten(file, obj) {
+  const hasSecret = (o) => {
+    if (!o || typeof o !== 'object') return false;
+    return Object.entries(o).some(([k, v]) =>
+      /apiKey|adminToken|clusterSecret|password|secret/i.test(k) || hasSecret(v));
+  };
+  if (hasSecret(obj)) {
+    try { import('node:fs').then((fs) => fs.chmodSync(file, 0o600)); } catch { /* 尽力 */ }
   }
 }
 
@@ -136,6 +154,104 @@ export function envOverrides(env = process.env) {
   return ov;
 }
 
+/** 已知 driver 名单(校验用)。 */
+export const KNOWN_DRIVERS = ['pi', 'claude', 'codex', 'dsh', 'opencode'];
+
+/**
+ * 配置校验: 早失败, 报错要指出具体位置。
+ * 只查结构与引用(不联网、不猜值)。
+ */
+export function validateConfig(config) {
+  const errs = [];
+  const s = config.server || {};
+  if (s.port !== undefined && !(Number.isInteger(s.port) && s.port > 0 && s.port < 65536)) {
+    errs.push(`server.port 非法: ${s.port} (应为 1-65535 的整数)`);
+  }
+  if (s.host !== undefined && typeof s.host !== 'string') errs.push('server.host 必须是字符串');
+  if (s.maxWait !== undefined && !(Number.isFinite(s.maxWait) && s.maxWait > 0)) {
+    errs.push(`server.maxWait 非法: ${s.maxWait}`);
+  }
+
+  // provider 注册表
+  const providers = config.providers || {};
+  for (const [id, p] of Object.entries(providers)) {
+    if (!p || typeof p !== 'object') { errs.push(`providers.${id} 必须是对象`); continue; }
+    if (p.driver && !KNOWN_DRIVERS.includes(p.driver)) {
+      errs.push(`providers.${id}.driver 未知: ${p.driver} (可选: ${KNOWN_DRIVERS.join('/')})`);
+    }
+    if (p.baseUrl && typeof p.baseUrl !== 'string') errs.push(`providers.${id}.baseUrl 必须是字符串`);
+    if (p.apiKey && typeof p.apiKey !== 'string') errs.push(`providers.${id}.apiKey 必须是字符串`);
+  }
+
+  // agents
+  const agents = config.agents || [];
+  if (!Array.isArray(agents)) errs.push('agents 必须是数组');
+  else {
+    const seen = new Set();
+    agents.forEach((a, i) => {
+      if (!a?.name) { errs.push(`agents[${i}] 缺少 name`); return; }
+      if (seen.has(a.name)) errs.push(`agents[${i}] name 重复: ${a.name}`);
+      seen.add(a.name);
+      const drv = a.driver || 'pi';
+      if (!KNOWN_DRIVERS.includes(drv)) {
+        errs.push(`agents[${i}](${a.name}).driver 未知: ${drv} (可选: ${KNOWN_DRIVERS.join('/')})`);
+      }
+      // provider 引用必须存在(配置自己管, 不留悬空引用)
+      if (a.provider && !providers[a.provider]) {
+        errs.push(`agents[${i}](${a.name}).provider 引用不存在的 provider: ${a.provider}`);
+      }
+    });
+  }
+  if (errs.length) {
+    const e = new Error(`配置校验失败:\n  - ${errs.join('\n  - ')}`);
+    e.code = 'CONFIG_INVALID';
+    e.errors = errs;
+    throw e;
+  }
+  return true;
+}
+
+/**
+ * 解析某个 agent 的最终运行时配置: provider 默认 + agent 覆盖。
+ * 字段: model / baseUrl / apiKey / providerId / api / headers / env
+ */
+/** 环境变量插值: "$NAME" / "${NAME}" → process.env 值; 未设则原样返回。 */
+export function interpolateEnv(value, env = process.env) {
+  if (typeof value !== 'string') return value;
+  const m = value.match(/^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/);
+  if (m) return env[m[1]] ?? value;
+  return value;
+}
+
+export function resolveAgentConfig(agent, config, env = process.env) {
+  const p = (agent?.provider && config.providers?.[agent.provider]) || {};
+  const pick = (...keys) => {
+    for (const k of keys) {
+      const v = agent?.[k] ?? p[k];
+      if (v !== undefined && v !== null && v !== '') return v;
+    }
+    return undefined;
+  };
+  const envPick = (key) => interpolateEnv(pick(key), env);
+  return {
+    driver: agent?.driver || p.driver || 'pi',
+    model: envPick('model'),
+    providerId: agent?.provider || p.id,
+    baseUrl: envPick('baseUrl'),
+    apiKey: envPick('apiKey'),
+    api: envPick('api'),
+    headers: pick('headers') || {},
+    env: pick('env') || {},
+  };
+}
+
+/** 原子写配置文件(含密钥 → 0600)。 */
+export async function saveConfig(file, config, { private: isPrivate = true } = {}) {
+  const { writeJsonAtomic } = await import('./atomic.js');
+  await writeJsonAtomic(file, config, { private: isPrivate });
+  return file;
+}
+
 /**
  * 载入完整配置: 默认 < 文件 < env。
  * @returns {{config: object, file: string|null}}
@@ -152,5 +268,6 @@ export function loadConfig({ dataDir, cwd = process.cwd(), env = process.env } =
   for (const [k, v] of Object.entries(config.sandbox.dirs || {})) {
     if (v && !isAbsolute(v)) config.sandbox.dirs[k] = resolve(cwd, v);
   }
+  validateConfig(config);
   return { config, file };
 }

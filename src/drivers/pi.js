@@ -13,6 +13,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { piSandbox, envList } from '../isolation.js';
+import { writeJsonAtomic } from '../atomic.js';
 
 // Pi 会话根目录:默认 ~/.pi/agent/sessions;设 AGENTLINK_PI_HOME 隔离到临时目录(测试用)。
 function piSessionsRoot() {
@@ -71,11 +72,25 @@ async function findRecentSessionFile(cwd) {
   return join(dir, files[files.length - 1]);
 }
 
+/**
+ * 渲染 Pi 的 models.json provider 条目(纯函数, 可测)。
+ * 官方 schema: { providers: { "<id>": { baseUrl, apiKey, api, headers, models: [{ id, name }] } } }
+ */
+export function renderPiProvider({ provider, baseUrl, apiKey, api, headers, model } = {}) {
+  return {
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(apiKey ? { apiKey } : {}),
+    ...(api ? { api } : {}),
+    ...(headers && Object.keys(headers).length ? { headers } : {}),
+    ...(model ? { models: [{ id: model, name: model }] } : {}),
+  };
+}
+
 /** @type {import('./index.js').Driver} */
 export default {
   name: 'pi',
 
-  async create({ cwd, model, sandbox, permissions, sandboxOpts } = {}) {
+  async create({ cwd, model, provider, baseUrl, apiKey, api, headers, sandbox, permissions, sandboxOpts } = {}) {
     const SDK = await importPiSdk();
     const { createAgentSession, ModelRuntime, resolveCliModel } = SDK;
     const workDir = cwd || process.cwd();
@@ -102,6 +117,24 @@ export default {
     // 配置完全隔离(用户设计 2026-12-17): agentDir(配置/扩展/settings)用我们的;
     // 凭据 auth.json 与模型目录 models.json 复制进隔离目录(见 isolation.js)。
     const agentDir = sandbox ? piSandbox(sandbox, sandboxOpts) : null;
+    // provider(我们管): 写我们自己的 models.json(Pi 官方 schema:
+    //   { providers: { "<id>": { baseUrl, apiKey, api, headers, models: [{ id, name }] } } })
+    // 写在隔离目录内, 不碰用户 ~/.pi/agent/models.json。
+    if (agentDir && provider && (baseUrl || apiKey)) {
+      const modelsFile = join(agentDir, 'models.json');
+      let existing = {};
+      try { existing = JSON.parse(await readFile(modelsFile, 'utf8')); } catch { /* 无则新建 */ }
+      const providerId = provider;
+      existing.providers = existing.providers || {};
+      existing.providers[providerId] = {
+        ...(baseUrl ? { baseUrl } : {}),
+        ...(apiKey ? { apiKey } : {}),
+        ...(api ? { api } : {}),
+        ...(headers && Object.keys(headers).length ? { headers } : {}),
+        ...(model ? { models: [{ id: model, name: model }] } : {}),
+      };
+      await writeJsonAtomic(modelsFile, existing, { private: true });
+    }
     const modelRuntime = await ModelRuntime.create({
       allowModelNetwork: true,
       ...(agentDir ? { authPath: join(agentDir, 'auth.json'), modelsPath: join(agentDir, 'models.json') } : {}),

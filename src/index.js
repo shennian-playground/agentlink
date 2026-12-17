@@ -38,6 +38,12 @@ function usage() {
   node src/index.js doctor           check all five driver SDKs (installed? API contract ok?)
   (单机多 agent 进程内信箱已冻结到 src/remote/，主链不再提供 agentlink 子命令)
   node src/index.js status           server health
+  node src/index.js config show      打印生效配置(密钥打码)
+  node src/index.js config path      配置文件路径
+  node src/index.js config get <key> 取一个配置项(dot path, 如 server.port)
+  node src/index.js config set <key> <value>  写配置(原子写, 落盘 agentlink.json)
+  node src/index.js config unset <key>        删一个配置项
+  node src/index.js config check     校验配置(结构 + provider 引用)
 
 server env:
   AGENTLINK_HOST         default 127.0.0.1 (0.0.0.0 = 跨网,已冻结方向)
@@ -71,11 +77,93 @@ async function main() {
 
   if (cmd === '-h' || cmd === '--help' || cmd === 'help') return usage();
 
+  if (cmd === 'config') {
+    const { loadConfig, saveConfig, CONFIG_FILENAME, deepMerge } = await import('./config.js');
+    const sub = argv[1];
+    const { config, file } = loadConfig({ dataDir: DATA, cwd: process.cwd(), env: process.env });
+    config.server.dataDir = DATA;                 // 与 serve 同源
+    const target = file || path.join(DATA, CONFIG_FILENAME);
+
+    if (sub === 'path') {
+      console.log(target);
+      return;
+    }
+    if (sub === 'show') {
+      const masked = JSON.parse(JSON.stringify(config));
+      const mask = (o) => {
+        if (!o || typeof o !== 'object') return;
+        for (const [k, v] of Object.entries(o)) {
+          if (typeof v === 'string' && /key|token|secret|password/i.test(k) && v) o[k] = '***';
+          else mask(v);
+        }
+      };
+      mask(masked);
+      console.log(JSON.stringify(masked, null, 2));
+      return;
+    }
+    if (sub === 'check') {
+      console.log(`配置 OK: ${target}`);
+      return;
+    }
+    if (sub === 'get') {
+      const key = argv[2];
+      if (!key) { console.error('用法: agentlink config get <key>'); process.exit(1); }
+      const val = key.split('.').reduce((o, k) => (o == null ? undefined : o[k]), config);
+      if (val === undefined) { console.error(`未找到: ${key}`); process.exit(1); }
+      console.log(typeof val === 'object' ? JSON.stringify(val, null, 2) : String(val));
+      return;
+    }
+    if (sub === 'set' || sub === 'unset') {
+      const key = argv[2];
+      if (!key) { console.error(`用法: agentlink config ${sub} <key> [value]`); process.exit(1); }
+      const parts = key.split('.');
+      // 从"磁盘上的文件内容"改(不含 env 覆盖), 否则 env 会污染落盘配置
+      let fileObj = {};
+      try { fileObj = JSON.parse(fs.readFileSync(target, 'utf8')); } catch { /* 新建 */ }
+      if (sub === 'set') {
+        const raw = argv[3] ?? '';
+        let val = raw;
+        if (raw === 'true' || raw === 'false') val = raw === 'true';
+        else if (raw !== '' && !Number.isNaN(Number(raw))) val = Number(raw);
+        else if (/^[\[{]/.test(raw)) { try { val = JSON.parse(raw); } catch { /* 保持字符串 */ } }
+        let cur = fileObj;
+        for (let i = 0; i < parts.length - 1; i++) {
+          if (typeof cur[parts[i]] !== 'object' || cur[parts[i]] === null) cur[parts[i]] = {};
+          cur = cur[parts[i]];
+        }
+        cur[parts[parts.length - 1]] = val;
+      } else {
+        let cur = fileObj;
+        for (let i = 0; i < parts.length - 1; i++) {
+          if (typeof cur[parts[i]] !== 'object' || cur[parts[i]] === null) break;
+          cur = cur[parts[i]];
+        }
+        if (cur && typeof cur === 'object') delete cur[parts[parts.length - 1]];
+      }
+      await saveConfig(target, fileObj);
+      console.log(`${sub === 'set' ? '已设置' : '已删除'} ${key} → ${target}`);
+      // 校验(写完立刻验, 不让坏配置留在盘上)
+      try {
+        const { config: c2 } = loadConfig({ dataDir: DATA, cwd: process.cwd(), env: {} });
+        void c2;
+        console.log('配置校验通过');
+      } catch (e) {
+        console.error('配置校验失败:', e.message);
+        process.exit(1);
+      }
+      return;
+    }
+    console.error('用法: agentlink config show|path|get|set|unset|check');
+    process.exit(1);
+  }
+
   if (cmd === 'serve' || cmd === '--server') {
     const persist = argv.includes('--persist');
     const logFile = argv.includes('--log');
     // 统一配置层: 默认 < 配置文件(agentlink.json) < env。
     const { config, file: configFile } = loadConfig({ dataDir: DATA, cwd: process.cwd(), env: process.env });
+    // 数据目录与配置文件同源(单一事实): store / 配置 / 隔离根 都认 DATA。
+    config.server.dataDir = DATA;
     if (configFile) console.error('[agentlink] 配置文件:', configFile);
     const store = new Store(config.server.dataDir, { persist, logFile });
     store.ensureAdmin();
