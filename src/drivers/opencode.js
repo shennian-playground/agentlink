@@ -43,14 +43,14 @@ export default {
 
   // model = 模型 id(如 'fake-model');provider = 该模型所属的 provider id(如 'fake')。
   // opencode sessions.create 要的是 Model.Ref { id, providerID },不是裸字符串。
-  async create({ cwd, model, provider, sandbox } = {}) {
+  async create({ cwd, model, provider, sandbox, permissions, sandboxOpts } = {}) {
     const { OpenCode } = await import('@opencode/sdk');
     // 配置完全隔离(用户设计 2026-12-17): config 目录/内容/database 全用我们的,
     // 不读用户 ~/.config/opencode。模型/权限等由 AGENTLINK_OPENCODE_CONFIG(JSON)提供。
     let createOpts;
     if (sandbox) {
-      const dir = opencodeSandbox(sandbox);
-      const content = readJson(join(dir, 'config.json'), {}) || {};
+      const dir = opencodeSandbox(sandbox, sandboxOpts);
+      const content = { ...(readJson(join(dir, 'config.json'), {}) || {}), ...(permissions?.config || {}) };
       createOpts = {
         config: { directory: dir, file: 'opencode.json', content, project: false, claude: false },
         database: { path: join(dir, 'opencode.db') },

@@ -1,0 +1,61 @@
+{
+  "_comment": "agentlink 统一配置(一切可配)。优先级: 内置默认 < 本文件 < 环境变量。查找: $AGENTLINK_CONFIG > <dataDir>/agentlink.json > ./agentlink.json",
+
+  "server": {
+    "host": "127.0.0.1",
+    "port": 7777,
+    "maxWait": 300,
+    "adminToken": "",
+    "dataDir": "./data"
+  },
+
+  "sandbox": {
+    "_comment": "运行时外围隔离根; dirs 可逐厂商指定; inherit* 关掉就不继承用户凭据/会话",
+    "root": "",
+    "dirs": {
+      "claude": "",
+      "codex": "",
+      "pi": "",
+      "opencode": "",
+      "dsh": ""
+    },
+    "inheritCredentials": true,
+    "inheritSessions": true
+  },
+
+  "permissions": {
+    "_comment": "权限自己配(各家官方机制)",
+    "claude": {
+      "permissionMode": "bypassPermissions",
+      "settingSources": [],
+      "allowedTools": [],
+      "disallowedTools": []
+    },
+    "codex": {
+      "sandboxMode": "workspace-write",
+      "approvalPolicy": "never"
+    },
+    "pi": {
+      "tools": [],
+      "excludeTools": [],
+      "noTools": ""
+    },
+    "opencode": {
+      "config": {}
+    },
+    "dsh": {}
+  },
+
+  "agents": [
+    {
+      "name": "pi-a",
+      "driver": "pi",
+      "cwd": "./",
+      "model": "",
+      "provider": "",
+      "baseUrl": "",
+      "apiKey": "",
+      "permissions": {}
+    }
+  ]
+}

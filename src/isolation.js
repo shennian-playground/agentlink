@@ -7,7 +7,7 @@
 //
 // 隔离根目录: <dataDir>/sandbox (可用 AGENTLINK_SANDBOX 覆盖)。
 import { existsSync, mkdirSync, copyFileSync, symlinkSync, readFileSync } from 'node:fs';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname, isAbsolute } from 'node:path';
 import os from 'node:os';
 
 export const HOME = os.homedir();
@@ -16,6 +16,16 @@ export const HOME = os.homedir();
 export function sandboxRoot(dataDir = './data', env = process.env) {
   if (env.AGENTLINK_SANDBOX) return resolve(env.AGENTLINK_SANDBOX);
   return join(resolve(dataDir || './data'), 'sandbox');
+}
+
+/** 某厂商隔离目录(可配: sandbox.dirs.<vendor> > <root>/<vendor>)。 */
+export function vendorPath(root, vendor, override = '') {
+  if (override) {
+    const abs = isAbsolute(override) ? override : resolve(root, override);
+    mkdirSync(abs, { recursive: true });
+    return abs;
+  }
+  return vendorDir(root, vendor);
 }
 
 /** 某厂商的隔离目录(自动建)。 */
@@ -70,40 +80,52 @@ export function envList(value) {
 // ---------- 各厂商隔离布局(集中一处, 各驱动只管用) ----------
 
 /** Claude: 配置目录 ours; 凭据复制; projects(会话存储)软链回用户目录(保证 resume)。 */
-export function claudeSandbox(root) {
-  const dir = vendorDir(root, 'claude');
-  copyIfExists(join(HOME, '.claude', '.credentials.json'), join(dir, '.credentials.json'));
-  linkDirIfExists(join(HOME, '.claude', 'projects'), join(dir, 'projects'));
+export function claudeSandbox(root, opts = {}) {
+  const dir = vendorPath(root, 'claude', opts.dir);
+  if (opts.inheritCredentials !== false) {
+    copyIfExists(join(HOME, '.claude', '.credentials.json'), join(dir, '.credentials.json'));
+  }
+  if (opts.inheritSessions !== false) {
+    linkDirIfExists(join(HOME, '.claude', 'projects'), join(dir, 'projects'));
+  }
   return dir;
 }
 
 /** Codex: CODEX_HOME ours; auth.json 复制; sessions(线程存储)软链回用户目录。 */
-export function codexSandbox(root) {
-  const dir = vendorDir(root, 'codex');
-  copyIfExists(join(HOME, '.codex', 'auth.json'), join(dir, 'auth.json'));
-  linkDirIfExists(join(HOME, '.codex', 'sessions'), join(dir, 'sessions'));
+export function codexSandbox(root, opts = {}) {
+  const dir = vendorPath(root, 'codex', opts.dir);
+  if (opts.inheritCredentials !== false) {
+    copyIfExists(join(HOME, '.codex', 'auth.json'), join(dir, 'auth.json'));
+  }
+  if (opts.inheritSessions !== false) {
+    linkDirIfExists(join(HOME, '.codex', 'sessions'), join(dir, 'sessions'));
+  }
   return dir;
 }
 
 /** Pi: agentDir ours(配置/扩展/settings); auth.json + models.json 复制(凭据/模型目录)。 */
-export function piSandbox(root) {
-  const dir = vendorDir(root, 'pi');
-  copyIfExists(join(HOME, '.pi', 'agent', 'auth.json'), join(dir, 'auth.json'));
-  copyIfExists(join(HOME, '.pi', 'agent', 'models.json'), join(dir, 'models.json'));
+export function piSandbox(root, opts = {}) {
+  const dir = vendorPath(root, 'pi', opts.dir);
+  if (opts.inheritCredentials !== false) {
+    copyIfExists(join(HOME, '.pi', 'agent', 'auth.json'), join(dir, 'auth.json'));
+    copyIfExists(join(HOME, '.pi', 'agent', 'models.json'), join(dir, 'models.json'));
+  }
   return dir;
 }
 
 /** OpenCode: config 目录 ours; 凭据复制。 */
-export function opencodeSandbox(root) {
-  const dir = vendorDir(root, 'opencode');
-  copyIfExists(join(HOME, '.local', 'share', 'opencode', 'auth.json'), join(dir, 'auth.json'));
-  copyIfExists(join(HOME, '.config', 'opencode', 'auth.json'), join(dir, 'auth.json'));
+export function opencodeSandbox(root, opts = {}) {
+  const dir = vendorPath(root, 'opencode', opts.dir);
+  if (opts.inheritCredentials !== false) {
+    copyIfExists(join(HOME, '.local', 'share', 'opencode', 'auth.json'), join(dir, 'auth.json'));
+    copyIfExists(join(HOME, '.config', 'opencode', 'auth.json'), join(dir, 'auth.json'));
+  }
   return dir;
 }
 
 /** dsh: 假 HOME ours; 原目录复制(配置/凭据)。 */
-export function dshSandbox(root) {
-  const dir = vendorDir(root, 'dsh');
+export function dshSandbox(root, opts = {}) {
+  const dir = vendorPath(root, 'dsh', opts.dir);
   const home = join(dir, 'home');
   mkdirSync(home, { recursive: true });
   copyIfExists(join(HOME, '.dsh', 'config.json'), join(home, '.dsh', 'config.json'));

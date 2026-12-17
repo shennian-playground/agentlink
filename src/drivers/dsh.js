@@ -42,14 +42,14 @@ function buildLaunch() {
 export default {
   name: 'dsh',
 
-  async create({ cwd, model, sandbox } = {}) {
+  async create({ cwd, model, sandbox, sandboxOpts } = {}) {
     const { DeepSeekHarness } = await import('@deepseek-ai/dsh-sdk-client');
     // 模型:显式 pin(model) > 环境变量 DSH_MODEL > SDK 内置默认(deepseek-official / deepseek-v4-flash)
     const effectiveModel = model || process.env.DSH_MODEL || null;
     // 配置完全隔离(用户设计 2026-12-17): 假 HOME + XDG_CONFIG_HOME, 不读用户 ~/.dsh。
     let launch = buildLaunch();
     if (sandbox) {
-      const { home } = dshSandbox(sandbox);
+      const { home } = dshSandbox(sandbox, sandboxOpts);
       launch = { ...launch, env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') } };
     }
     const harness = new DeepSeekHarness({

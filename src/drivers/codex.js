@@ -114,18 +114,19 @@ async function readSessionModel(threadId) {
 export default {
   name: 'codex',
 
-  async create({ cwd, model, baseUrl, apiKey, provider, env, sandbox } = {}) {
+  async create({ cwd, model, baseUrl, apiKey, provider, env, sandbox, permissions, sandboxOpts } = {}) {
     // 配置完全隔离(用户设计 2026-12-17): 永远用我们自己的 CODEX_HOME,
     // 绝不写用户真 ~/.codex/config.toml。凭据 auth.json 与线程存储 sessions 继承(见 isolation.js)。
     const codexHome = env?.CODEX_HOME
-      || (sandbox ? codexSandbox(sandbox) : (process.env.CODEX_HOME || join(homedir(), '.codex')));
+      || (sandbox ? codexSandbox(sandbox, sandboxOpts) : (process.env.CODEX_HOME || join(homedir(), '.codex')));
     await mkdir(codexHome, { recursive: true });
     const codexCfg = join(codexHome, 'config.toml');
     // 权限自己配(官方 SDK 的 SandboxMode / ApprovalMode):
     //   AGENTLINK_CODEX_SANDBOX: read-only | workspace-write | danger-full-access(默认 workspace-write)
     //   AGENTLINK_CODEX_APPROVAL: never | on-request | on-failure | untrusted(默认 never)
-    const sandboxMode = process.env.AGENTLINK_CODEX_SANDBOX || 'workspace-write';
-    const approvalPolicy = process.env.AGENTLINK_CODEX_APPROVAL || 'never';
+    const perm = permissions || {};
+    const sandboxMode = perm.sandboxMode || process.env.AGENTLINK_CODEX_SANDBOX || 'workspace-write';
+    const approvalPolicy = perm.approvalPolicy || process.env.AGENTLINK_CODEX_APPROVAL || 'never';
     const lines = [
       ...(model ? [`model = "${model}"`] : []),
       `approval_policy = "${approvalPolicy}"`,

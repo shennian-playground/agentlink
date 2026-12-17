@@ -68,7 +68,7 @@ function internalSessionId(driver, session) {
   return cand ? String(cand) : null;
 }
 
-export async function runAgentSession({ store, name, driverName = 'pi', cwd, model, provider, baseUrl, apiKey, sandbox, log = console.error, env = process.env }) {
+export async function runAgentSession({ store, name, driverName = 'pi', cwd, model, provider, baseUrl, apiKey, sandbox, permissions, sandboxOpts, log = console.error, env = process.env }) {
   if (!name) throw new Error('[agent] 需要 name');
   const logName = (...a) => log(`[agent:${name}]`, ...a);
   const driver = await getDriver(driverName);
@@ -82,6 +82,8 @@ export async function runAgentSession({ store, name, driverName = 'pi', cwd, mod
   const session = await driver.create({
     cwd: cwd || process.cwd(), model, provider, baseUrl, apiKey,
     ...(sandbox ? { sandbox } : {}),
+    ...(permissions ? { permissions } : {}),
+    ...(sandboxOpts ? { sandboxOpts } : {}),
   });
   logName(`会话就绪, 订阅 store 消息(进程内, 零 HTTP 轮询)`);
 
@@ -284,11 +286,18 @@ export async function startSingle({
   remoteUrl = '',
   nodeId = '',
   clusterSecret = '',
+  config = null,           // 统一配置层(来自 config.js); 给了就用文件/env 里的全量配置
 } = {}) {
   const store = new Store(dataDir, { persist, logFile });
   store.ensureAdmin();
   // 配置隔离根(用户设计 2026-12-17): 运行时外围全 ours, 不吃用户真配置。
-  const sandbox = sandboxRoot(dataDir);
+  const sandboxCfg = config?.sandbox || {};
+  const sandbox = sandboxCfg.root || sandboxRoot(dataDir);
+  const sandboxOptsFor = (vendor) => ({
+    dir: sandboxCfg.dirs?.[vendor] || '',
+    inheritCredentials: sandboxCfg.inheritCredentials,
+    inheritSessions: sandboxCfg.inheritSessions,
+  });
   const { server } = await startServer({ store, host, port, maxWait, logger });
 
   // 跨机桥: 配了 remoteUrl(Go 中转)才启。纯投递, 历史本机记。
@@ -310,6 +319,8 @@ export async function startSingle({
         baseUrl: a.baseUrl,
         apiKey: a.apiKey,
         sandbox,
+        permissions: { ...(config?.permissions?.[a.driver || 'pi'] || {}), ...(a.permissions || {}) },
+        sandboxOpts: sandboxOptsFor(a.driver || 'pi'),
         log: logger,
         env: a.env || process.env,
       });

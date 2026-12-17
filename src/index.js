@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Store } from './store.js';
 import { startServer } from './server.js';
 import { startSingle, agentsFromEnv } from './agentlink.js';
+import { loadConfig } from './config.js';
 import { runWatch } from './watch.js';
 import { Client, loadClientConfig, formatMessage } from './client.js';
 import { REQUIRED_API, REQUIRED_SESSION_API, probeSdk, readSdkVersion, sdkPkgPath, resolveSdkPath, BINDING } from './sdk-contract.js';
@@ -73,23 +74,27 @@ async function main() {
   if (cmd === 'serve' || cmd === '--server') {
     const persist = argv.includes('--persist');
     const logFile = argv.includes('--log');
-    const store = new Store(DATA, { persist, logFile });
+    // 统一配置层: 默认 < 配置文件(agentlink.json) < env。
+    const { config, file: configFile } = loadConfig({ dataDir: DATA, cwd: process.cwd(), env: process.env });
+    if (configFile) console.error('[agentlink] 配置文件:', configFile);
+    const store = new Store(config.server.dataDir, { persist, logFile });
     store.ensureAdmin();
-    if (process.env.AGENTLINK_ADMIN_TOKEN) store.adminToken = process.env.AGENTLINK_ADMIN_TOKEN;
-    const host = process.env.AGENTLINK_HOST || '127.0.0.1';
-    const port = Number(process.env.AGENTLINK_PORT || 7777);
-    const maxWait = Number(process.env.AGENTLINK_MAX_WAIT || 300);
+    if (config.server.adminToken) store.adminToken = config.server.adminToken;
+    const host = config.server.host;
+    const port = config.server.port;
+    const maxWait = config.server.maxWait;
 
-    // 单进程模式(用户设计): 配置了 AGENTLINK_AGENTS 时, 一个进程全管
+    // 单进程模式(用户设计): 配置了 agents 时, 一个进程全管
     // (relay + 每 agent 一个收信任务, 进程内直接订阅 store, 零 HTTP 轮询)。
     // 未配置 agents = 纯 relay(兼容旧用法, 面板/观测照常)。
-    const agents = agentsFromEnv(process.env);
+    const agents = config.agents?.length ? config.agents : agentsFromEnv(process.env);
     if (agents.length > 0) {
       const { server } = await startSingle({
-        agents, host, port, dataDir: DATA, persist, logFile, maxWait,
+        agents, host, port, dataDir: config.server.dataDir, persist, logFile, maxWait,
         remoteUrl: process.env.AGENTLINK_REMOTE_URL || '',
         nodeId: process.env.AGENTLINK_NODE || '',
         clusterSecret: process.env.AGENTLINK_CLUSTER_SECRET || '',
+        config,
       });
       console.error('[agentlink] 单进程模式: relay + ' + agents.length + ' 个 agent 收信任务(一个进程全管)');
       for (const a of agents) console.error(`  - ${a.name} (driver=${a.driver || 'pi'})`);

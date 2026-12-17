@@ -212,6 +212,32 @@ node src/index.js status / doctor      # 健康 / 查五家 SDK 契约
 
 ---
 
+## 配置文件(一切可配)
+
+优先级: **内置默认 < 配置文件 < 环境变量**。查找: `$AGENTLINK_CONFIG` > `<dataDir>/agentlink.json` > `./agentlink.json`。
+
+```json
+{
+  "server": { "host": "127.0.0.1", "port": 7777, "maxWait": 300, "adminToken": "", "dataDir": "./data" },
+  "sandbox": {
+    "root": "",                                  // 空 = <dataDir>/sandbox
+    "dirs": { "claude": "", "codex": "", "pi": "", "opencode": "", "dsh": "" },
+    "inheritCredentials": true,                  // 复制用户凭据进隔离目录
+    "inheritSessions": true                     // 会话存储软链回用户目录(保证 resume)
+  },
+  "permissions": {
+    "claude": { "permissionMode": "bypassPermissions", "settingSources": [], "allowedTools": [], "disallowedTools": [] },
+    "codex":  { "sandboxMode": "workspace-write", "approvalPolicy": "never" },
+    "pi":     { "tools": [], "excludeTools": [], "noTools": "" },
+    "opencode": { "config": {} },
+    "dsh": {}
+  },
+  "agents": [{ "name": "pi-a", "driver": "pi", "cwd": "./", "model": "", "provider": "", "baseUrl": "", "apiKey": "", "permissions": {} }]
+}
+```
+
+样例见 [`agentlink.example.json`](agentlink.example.json)。**每个 agent 可单独覆盖权限**(`agents[].permissions`)。
+
 ## 环境变量
 
 **单进程(agentlink serve)**

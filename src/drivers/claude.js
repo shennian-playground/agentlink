@@ -90,20 +90,20 @@ export default {
 
   // create 只建会话描述符,不起 query:query 是常驻流,首轮 drive 时才拉起
   // (与旧行为一致:从没 drive 过的 session 不持有任何子进程)。
-  async create({ cwd, model, settingSources, claudeConfigDir, env, sandbox } = {}) {
+  async create({ cwd, model, settingSources, claudeConfigDir, env, sandbox, permissions, sandboxOpts } = {}) {
     // 配置完全隔离(用户设计 2026-12-17): 我们的 CLAUDE_CONFIG_DIR + settingSources 默认 []
     // (官方 SDK 的「SDK isolation mode」), 不读用户真 settings/扩展。
     // 凭据 .credentials.json 与 projects(会话存储)继承(见 isolation.js)。
-    const cfgDir = claudeConfigDir || (sandbox ? claudeSandbox(sandbox) : null);
-    // settingSources: 默认隔离([]); AGENTLINK_CLAUDE_SETTING_SOURCES='user,project' 可显式继承。
+    const cfgDir = claudeConfigDir || (sandbox ? claudeSandbox(sandbox, sandboxOpts) : null);
+    // 权限自己配(官方 SDK): 配置文件 permissions.claude 优先, env 兜底(都由 config 层合并好传入)。
+    const perm = permissions || {};
     const sources = settingSources !== undefined
       ? settingSources
-      : (envList(process.env.AGENTLINK_CLAUDE_SETTING_SOURCES) ?? []);
-    // 权限自己配(官方 SDK): permissionMode + allowedTools/disallowedTools
-    //   AGENTLINK_CLAUDE_PERMISSION_MODE: default|acceptEdits|bypassPermissions|plan|dontAsk|auto
-    const permissionMode = process.env.AGENTLINK_CLAUDE_PERMISSION_MODE || 'bypassPermissions';
-    const allowedTools = envList(process.env.AGENTLINK_CLAUDE_ALLOWED_TOOLS);
-    const disallowedTools = envList(process.env.AGENTLINK_CLAUDE_DENIED_TOOLS);
+      : (perm.settingSources ?? envList(process.env.AGENTLINK_CLAUDE_SETTING_SOURCES) ?? []);
+    const permissionMode = perm.permissionMode
+      || process.env.AGENTLINK_CLAUDE_PERMISSION_MODE || 'bypassPermissions';
+    const allowedTools = perm.allowedTools?.length ? perm.allowedTools : envList(process.env.AGENTLINK_CLAUDE_ALLOWED_TOOLS);
+    const disallowedTools = perm.disallowedTools?.length ? perm.disallowedTools : envList(process.env.AGENTLINK_CLAUDE_DENIED_TOOLS);
     return {
       cwd: cwd || process.cwd(),
       model: model || undefined,
