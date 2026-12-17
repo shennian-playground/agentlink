@@ -47,19 +47,33 @@ Go 中转(agent 消息层组网):  信令(register/目录/在线) + 投递(路�
 
 > "agent里面自己会排队,根本没有任何什么忙不忙的问题。那些agent层自己就解决了"
 > "具体活不活 只有节点之间活不活,心跳连接应该是相对中心网关来说的"
+> "go和node之间肯定要保持心跳啊" "本地本来就是自洽的"
 
 - **忙不忙 = agent 层的事**: agent SDK 会话自己排队(Pi followUp / Claude 流 / Codex steer),
   中转**根本不管** agent 忙不忙——不是中转监视对象
-- **在线 = 节点 ↔ 中心网关(Go 中转)连接活不活**: 节点挂 hook(长轮询到中转)= 在线;
-  连接断 = 离线。**不是 agent 级心跳**
-- **心跳(若有)= 节点相对中心网关的连接状态**, 不是 agent 级
+- **在线 = 节点 ↔ 中心网关(Go 中转)连接活**: 节点挂 hook(长轮询)= 在线;
+  连接断 = 离线
+- **Go↔node 必须保持心跳**(跨机网络层连接保活, 非 agent 级):
+  - Go 中转 `online() = hooking || lastSeen < TTL`(hooking=挂 hook; lastSeen=节点连接心跳)
+  - 桥挂 hook 时 hookNext 自动刷新 lastSeen(连接保活)
+- **本地自洽**: 单机闭环, 收信任务订阅 store = 在线(activeSubscribers), 不需要连接心跳
+  (单机无外部网关); 只有跨机才需要 Go↔node 保活
+- **跨机防护**: 鉴权(cluster secret, 方案 A)——Go 中心化传话 + 保持连接 + 鉴权, 防滥用
+
+## 单机 vs 跨机在线(最终)
+
+| | 在线判定 | 心跳 |
+|---|---|---|
+| **单机(自洽)** | 收信任务订阅 store = 在线(activeSubscribers) | 无(本地闭环) |
+| **跨机** | 节点↔Go 连接活(hooking / lastSeen<ttl) | Go↔node 保活(网络层) |
 
 ## 修正落地(据此)
 
-1. `store.isOnline` / Go 中转在线判定: 改为**节点↔网关连接活**, 去掉 agent 级心跳 TTL
-2. 去掉"忙照收/离线拒"区分: 忙不忙中转不管, agent 层排队(已存在)
-3. Go 中转加**中心运维面板**(纯节点控制, 零对话信息); 需加节点状态 SSE(实时)
-4. Go 中转 `/api/names` 格式统一(node relay 兼容)
+1. 单机 store: isOnline = activeSubscribers(订阅=在线), 去 agent 心跳 ✓
+2. Go 中转: online = hooking || lastSeen<ttl(节点↔网关连接心跳), 恢复跨机保活 ✓
+3. 去掉"忙照收/离线拒"区分: 忙不忙中转不管, agent 层排队(已存在) ✓
+4. Go 中转加**中心运维面板**(纯节点控制, 零对话信息); 需加节点状态 SSE(实时)
+5. Go 中转 `/api/names` 格式统一(node relay 兼容)
 
 ## 待实现
 

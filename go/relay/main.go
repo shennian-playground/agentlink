@@ -127,12 +127,18 @@ func (s *Server) checkSecret(r *http.Request) bool {
 
 // ---------- 在线判定 ----------
 
-// 在线 = 节点相对中心网关的连接活(挂 hook 长轮询)。非 agent 心跳。
-// lastSeen 仅作展示(最后活跃时间), 不作在线判定。
+// 在线 = 节点相对中心网关(Go)的连接活。跨机必须保活(Go↔node 心跳)。
+// hooking(挂 hook 长轮询) 或 lastSeen(节点连接心跳) 未超 TTL 即在线。
+// 这是网络层连接保活, 不是 agent 心跳(agent 忙闲自己排队, 中转不管)。
+const ttl = 120 * time.Second
+
 func (n *node) online(now time.Time) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.hooking
+	if n.hooking {
+		return true
+	}
+	return now.Sub(n.lastSeen) < ttl
 }
 
 // ---------- 注册/注销 ----------
