@@ -47,7 +47,7 @@ before(async () => {
   const r = spawnSync('go', ['build', '-o', out, '.'], { cwd: GO_RELAY, encoding: 'utf8' });
   if (r.status !== 0) throw new Error('go build failed: ' + r.stderr);
   goProc = spawn(out, [], {
-    env: { ...process.env, AGENTLINK_CLUSTER_SECRET: SECRET, AGENTLINK_HOST: '127.0.0.1', AGENTLINK_PORT: String(goPort) },
+    env: { ...process.env, AGENTLINK_CLUSTER_SECRET: SECRET, AGENTLINK_ADMIN_TOKEN: 'admin-tok', AGENTLINK_HOST: '127.0.0.1', AGENTLINK_PORT: String(goPort) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   for (let i = 0; i < 30; i++) {
@@ -206,8 +206,26 @@ describe('权限分级(admin/relay/agent)', () => {
     assert.match(r.json.error, /invalid role/);
   });
 
+  test('非法 role -> 409', async () => {
+    const r = await post(`http://127.0.0.1:${goPort}`, '/api/register', { node: 'macZ', name: 'ghost', role: 'superuser' });
+    assert.equal(r.status, 409);
+    assert.match(r.json.error, /invalid role/);
+  });
+
+  test('节点不能自报 admin(需中心授权 X-Agentlink-Admin)', async () => {
+    // 无 admin token: 自报 admin -> 403(防滥用)
+    const no = await post(`http://127.0.0.1:${goPort}`, '/api/register', { node: 'macX', name: 'imposter', role: 'admin' });
+    assert.equal(no.status, 403);
+    // 带 admin token: 可注册 admin
+    const ok = await fetch(`http://127.0.0.1:${goPort}/api/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-agentlink-secret': SECRET, 'x-agentlink-admin': 'admin-tok' },
+      body: JSON.stringify({ node: 'macAdmin', name: 'boss', role: 'admin' }),
+    });
+    assert.equal(ok.status, 200);
+  });
+
   test('admin 能注销任何节点(权限分级)', async () => {
-    await post(`http://127.0.0.1:${goPort}`, '/api/register', { node: 'macAdmin', name: 'boss', role: 'admin' });
     const r = await post(`http://127.0.0.1:${goPort}`, '/api/unregister', { node: 'macAdmin', name: 'boss' }, 'macAdmin/boss');
     assert.equal(r.status, 200);
     assert.equal(r.json.ok, true);

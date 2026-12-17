@@ -470,6 +470,14 @@ func (s *Server) handler() http.Handler {
 		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 			writeJSON(w, 400, map[string]any{"error": "bad json"}); return
 		}
+		// 防滥用(参照 EasyTier 权限由中心签发): 节点不能自报 admin——
+		// 注册 admin 角色必须带 X-Agentlink-Admin(部署者持有), 否则拒绝。
+		if b.Role == "admin" {
+			got := r.Header.Get("X-Agentlink-Admin")
+			if s.adminTok == "" || got != s.adminTok {
+				writeJSON(w, 403, map[string]any{"error": "forbidden: admin role requires AGENTLINK_ADMIN_TOKEN"}); return
+			}
+		}
 		_, err := s.register(b.Node, b.Name, b.Description, b.Agent, b.SessionID, b.Cwd, b.Status, b.Role)
 		if err != nil {
 			writeJSON(w, 409, map[string]any{"error": err.Error()}); return
