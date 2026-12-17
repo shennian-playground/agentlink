@@ -14,6 +14,7 @@ import MessageDetail from './components/MessageDetail'
 import HandoffModal from './components/HandoffModal'
 import InstructionModal from './components/InstructionModal'
 import SettingsDrawer from './components/SettingsDrawer'
+import NamesDrawer from './components/NamesDrawer'
 import CommandPalette from './components/CommandPalette'
 
 // 默认真对接:live 同源(同端口 relay 伺服面板+API),token 优先页面注入
@@ -41,6 +42,7 @@ export default function App() {
  }) // feed(投递流) | flow(流向) | threads(对话)
  const [filter, setFilter] = useState(null)
  const [settingsOpen, setSettingsOpen] = useState(false)
+ const [namesOpen, setNamesOpen] = useState(false)
  const [paletteOpen, setPaletteOpen] = useState(false)
  const [handoffOpen, setHandoffOpen] = useState(false)
  const [handoffTarget, setHandoffTarget] = useState('')
@@ -241,6 +243,7 @@ export default function App() {
  onOpenHandoff={() => { setHandoffTarget(''); setHandoffOpen(true) }}
  canHandoff={connected && allNames.length >= 2}
  onOpenInstruction={() => setInstrOpen(true)}
+ onOpenNames={() => setNamesOpen(true)}
  nodes={model.onlineCount}
  convos={sessions.data?.sessions?.length ?? 0}
  lastUpdated={feed.lastUpdatedAt}
@@ -292,6 +295,10 @@ export default function App() {
 
  <SettingsDrawer open={settingsOpen} settings={settings} onSave={saveSettings}
  onClose={() => setSettingsOpen(false)} />
+ <NamesDrawer open={namesOpen} api={api}
+ sessions={sessions.data?.sessions ?? []}
+ onChanged={() => loadSnapshot()}
+ onClose={() => setNamesOpen(false)} />
  <HandoffModal open={handoffOpen} names={allNames} api={api} onClose={() => setHandoffOpen(false)}
  target={handoffTarget}
  onSent={() => { convos.refresh?.(); feed.refresh?.() }}

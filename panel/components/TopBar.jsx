@@ -1,7 +1,7 @@
 // TopBar.jsx — 顶栏：品牌 + 连接状态 + 会话计数 + 低频入口（搜索/模板/设置）
 import { C } from '../lib/theme'
 
-export default function TopBar({ connected, health, onOpenSettings, onOpenPalette, onOpenHandoff, canHandoff, onOpenInstruction, nodes = 0, convos = 0, lastUpdated = null }) {
+export default function TopBar({ connected, health, onOpenSettings, onOpenPalette, onOpenHandoff, canHandoff, onOpenInstruction, onOpenNames, nodes = 0, convos = 0, lastUpdated = null }) {
  const online = connected
  return (
  <header className="relative z-30 flex items-center gap-2.5 px-3 sm:px-4 h-12 bg-white border-b shrink-0"
@@ -56,6 +56,13 @@ export default function TopBar({ connected, health, onOpenSettings, onOpenPalett
  className="p-1.5 rounded-[3px] hover:bg-[#f2f3f5]" style={{ color: C.sub }}>
  <svg className="w-4.5 h-4.5" style={{ width: 18, height: 18 }} fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
  <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+ </svg>
+ </button>
+ {/* 节点名字管理(本机注册的 agent 名) */}
+ <button onClick={onOpenNames} aria-label="节点名字"
+ className="p-1.5 rounded-[3px] hover:bg-[#f2f3f5]" style={{ color: C.sub }}>
+ <svg style={{ width: 18, height: 18 }} fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+ <circle cx="12" cy="12" r="3" /><path strokeLinecap="round" d="M12 2v3m0 14v3M2 12h3m14 0h3" />
  </svg>
  </button>
  <button onClick={onOpenInstruction} aria-label="模板"

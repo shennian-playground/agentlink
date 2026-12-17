@@ -33,6 +33,19 @@ export function createApiClient({ mode = 'live', baseUrl = '', token = '' } = {}
     async health() { return j(await fetch(p('/health'))) },
     async names() { return j(await fetch(p('/api/names'), { headers: headers() })) },
     async sessions() { return j(await fetch(p('/api/sessions'), { headers: headers() })) },
+    async register(name, meta = {}) {
+      const r = await fetch(p('/api/register'), {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({ name, ...meta }),
+      })
+      return j(r)
+    },
+    async unregister(name) {
+      const r = await fetch(p('/api/unregister'), {
+        method: 'POST', headers: headers(), body: JSON.stringify({ name }),
+      })
+      return j(r)
+    },
     async all({ limit = 500, acks = true } = {}) {
       const d = await j(await fetch(p(`/api/all?limit=${limit}${acks ? '&acks=1' : ''}`), { headers: headers() }))
       return { ...d, messages: (d.messages ?? []).map(normMsg) }

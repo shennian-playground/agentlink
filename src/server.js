@@ -183,7 +183,14 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       }
 
       // ---- unregister: release this name and vanish from the directory ----
+      // 身份规则: admin 可注销任意名字(body.name); 普通身份只能注销自己(Bearer 名)。
       if (req.method === 'POST' && pathname === '/api/unregister') {
+        if (isAdmin) {
+          const body = JSON.parse(await readBody(req) || '{}');
+          const target = String(body.name || name || '').trim();
+          if (!target) return json(res, 400, { error: 'missing name' });
+          return json(res, 200, store.unregister(target));
+        }
         return json(res, 200, store.unregister(name));
       }
 
