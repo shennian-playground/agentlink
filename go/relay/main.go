@@ -75,6 +75,7 @@ type node struct {
 	sessionID string
 	cwd       string
 	status    string
+	role      string // 节点级授权: admin / relay / agent(参照 EasyTier CredentialGrant)
 	lastSeen  time.Time
 	hooking   bool // 正挂 /hook/next = 在线(长轮询期间也算在线)
 
@@ -153,7 +154,7 @@ func (n *node) online(now time.Time) bool {
 
 // ---------- 注册/注销 ----------
 
-func (s *Server) register(nodeID, name, desc, agent, sessionID, cwd, status string) (*node, error) {
+func (s *Server) register(nodeID, name, desc, agent, sessionID, cwd, status, role string) (*node, error) {
 	name = strings.TrimSpace(name)
 	nodeID = strings.TrimSpace(nodeID)
 	if name == "" {
@@ -167,6 +168,13 @@ func (s *Server) register(nodeID, name, desc, agent, sessionID, cwd, status stri
 	}
 	if !validName(nodeID) {
 		return nil, fmt.Errorf("invalid node id %q (must match [a-zA-Z0-9][a-zA-Z0-9._-]{0,63})", nodeID)
+	}
+	role = strings.TrimSpace(role)
+	if role == "" {
+		role = "agent" // 默认 agent(普通收发)
+	}
+	if !validRole(role) {
+		return nil, fmt.Errorf("invalid role %q (must be admin/relay/agent)", role)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -186,11 +194,22 @@ func (s *Server) register(nodeID, name, desc, agent, sessionID, cwd, status stri
 		sessionID: sessionID,
 		cwd:       cwd,
 		status:    status,
+		role:      role,
 		lastSeen:  time.Now(),
 		signal:    make(chan struct{}, 1),
 	}
 	m[name] = n
 	return n, nil
+}
+
+// validRole 校验节点级授权角色(参照 EasyTier CredentialGrant 的权限位)。
+func validRole(role string) bool {
+	switch role {
+	case "admin", "relay", "agent":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Server) unregister(nodeID, name string) bool {
@@ -222,6 +241,22 @@ func (s *Server) broadcast(ev map[string]any) {
 	}
 }
 
+// canUnregister 鉴权分级: 请求者(身份 nid/name)是 admin 或目标节点本人, 才可注销。
+func (s *Server) canUnregister(nid, name, targetNode, targetName string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// 本人注销(Bearer 身份 = 目标) 或 admin
+	if nid == targetNode && name == targetName {
+		return true
+	}
+	if m, ok := s.machines[nid]; ok {
+		if n, ok := m[name]; ok && n.role == "admin" {
+			return true
+		}
+	}
+	return false
+}
+
 // 节点摘要(SSE 事件 + 目录都用)
 func nodeSummary(n *node, now time.Time) map[string]any {
 	return map[string]any{
@@ -233,6 +268,7 @@ func nodeSummary(n *node, now time.Time) map[string]any {
 		"sessionId":   n.sessionID,
 		"cwd":         n.cwd,
 		"status":      n.status,
+		"role":        n.role,
 		"online":      n.online(now),
 	}
 }
@@ -429,11 +465,12 @@ func (s *Server) handler() http.Handler {
 			SessionID   string `json:"sessionId"`
 			Cwd         string `json:"cwd"`
 			Status      string `json:"status"`
+			Role        string `json:"role"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 			writeJSON(w, 400, map[string]any{"error": "bad json"}); return
 		}
-		_, err := s.register(b.Node, b.Name, b.Description, b.Agent, b.SessionID, b.Cwd, b.Status)
+		_, err := s.register(b.Node, b.Name, b.Description, b.Agent, b.SessionID, b.Cwd, b.Status, b.Role)
 		if err != nil {
 			writeJSON(w, 409, map[string]any{"error": err.Error()}); return
 		}
@@ -449,11 +486,24 @@ func (s *Server) handler() http.Handler {
 		if name == "" {
 			writeJSON(w, 400, map[string]any{"error": "missing name"}); return
 		}
-		ok := s.unregister(nid, name)
-		if ok {
-			s.broadcast(map[string]any{"type": "node_unregister", "addr": nodeAddr(nid, name)})
+		// 鉴权分级(参照 EasyTier grant): 只允许 admin 注销任何节点, 或注销自己(Bearer 身份)。
+		var b struct {
+			Node string `json:"node"`
+			Name string `json:"name"`
 		}
-		writeJSON(w, 200, map[string]any{"name": name, "node": nid, "ok": ok})
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		targetNode, targetName := b.Node, b.Name
+		if targetNode == "" && targetName == "" {
+			targetNode, targetName = nid, name
+		}
+		if !s.canUnregister(nid, name, targetNode, targetName) {
+			writeJSON(w, 403, map[string]any{"error": "forbidden: only admin or the node itself can unregister"}); return
+		}
+		ok := s.unregister(targetNode, targetName)
+		if ok {
+			s.broadcast(map[string]any{"type": "node_unregister", "addr": nodeAddr(targetNode, targetName)})
+		}
+		writeJSON(w, 200, map[string]any{"name": targetName, "node": targetNode, "ok": ok})
 	})
 
 	mux.HandleFunc("/api/names", func(w http.ResponseWriter, r *http.Request) {

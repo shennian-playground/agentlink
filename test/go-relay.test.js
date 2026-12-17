@@ -197,3 +197,28 @@ describe('中心运维面板(纯节点控制) + 节点状态 SSE', () => {
     assert.ok(on.includes('macB/pi-a'), 'macB/pi-a 在线');
   });
 });
+
+// 权限分级(参照 EasyTier CredentialGrant): admin/relay/agent 节点级授权。
+describe('权限分级(admin/relay/agent)', () => {
+  test('非法 role -> 409', async () => {
+    const r = await post(`http://127.0.0.1:${goPort}`, '/api/register', { node: 'macZ', name: 'ghost', role: 'superuser' });
+    assert.equal(r.status, 409);
+    assert.match(r.json.error, /invalid role/);
+  });
+
+  test('admin 能注销任何节点(权限分级)', async () => {
+    await post(`http://127.0.0.1:${goPort}`, '/api/register', { node: 'macAdmin', name: 'boss', role: 'admin' });
+    const r = await post(`http://127.0.0.1:${goPort}`, '/api/unregister', { node: 'macAdmin', name: 'boss' }, 'macAdmin/boss');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ok, true);
+  });
+
+  test('agent 不能注销别人(只能自己)', async () => {
+    // agent(macA/pi-a) 想注销 macB/pi-b(别人) -> 403
+    const r = await post(`http://127.0.0.1:${goPort}`, '/api/unregister', { node: 'macB', name: 'pi-b' }, 'macA/pi-a');
+    assert.equal(r.status, 403);
+    // 注销自己(macA/pi-a 是 agent) -> 200
+    const self = await post(`http://127.0.0.1:${goPort}`, '/api/unregister', {}, 'macA/pi-a');
+    assert.equal(self.status, 200);
+  });
+});
