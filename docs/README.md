@@ -13,6 +13,7 @@
 | [`DECISION-node-name-addressing.md`](DECISION-node-name-addressing.md) | **节点+名字 寻址模型**（用户设计）：寻址=(节点,名字)，名字节点内唯一，节点 ID 持久 |
 | [`DECISION-single-process.md`](DECISION-single-process.md) | **单进程全管**（用户设计）：relay + 收信任务合一，一个进程，零 HTTP 轮询 |
 | [`DECISION-networking-paradigm.md`](DECISION-networking-paradigm.md) | **组网同构**：EasyTier 组 IP 网 / Go 中转组 agent 消息网，三层分工，中心面板纯节点运维 |
+| [`DECISION-term-definitions.md`](DECISION-term-definitions.md) | **术语与字段定义**：node/name/addr/online 前后端一一对应，单机与跨机同字段不同粒度 |
 | [`DECISION-single-machine-first.md`](DECISION-single-machine-first.md) | **主次**：单机内部第一，跨网全部脱离到 `src/remote/` |
 | [`DECISION-mcp-identity-register.md`](DECISION-mcp-identity-register.md) | **MCP 身份**：连接内 `register`，配置零 header，防冒名 |
 | [`DECISION-official-sdk-integration.md`](DECISION-official-sdk-integration.md) | 五家 agent 全走**官方 SDK**（唯一稳定集成路径）；横评 |

@@ -290,7 +290,26 @@ AGENTLINK_REMOTE_URL=http://relay:7777 AGENTLINK_NODE=<本机ID> \
   AGENTLINK_CLUSTER_SECRET=xxx node src/index.js serve
 ```
 
-单进程零改动(只加一个 env)就能连;双节点端到端已跑通(`test/go-relay.test.js`)。详见 [`docs/DECISION-cross-machine-go-relay.md`](docs/DECISION-cross-machine-go-relay.md)。
+单进程零改动(只加一个 env)就能连;双节点端到端已跑通(`test/go-relay.test.js`)。
+
+**Go 中转 = 纯中心化传话 + 保持连接 + 鉴权**(用户 2026-12-17):
+
+| 职责 | 实现 |
+|---|---|
+| **传话** | 同步在线投递(在线才投, 离线 404, 无队列/历史) |
+| **保持连接** | Go↔node 心跳保活(节点挂 hook / lastSeen<ttl) |
+| **鉴权** | 集群密钥 `X-Agentlink-Secret`(方案 A, 防滥用) |
+| **中心运维面板** | `/panel`: 纯节点控制+运维, **零对话信息**(看节点状态, 注销) |
+| **节点状态 SSE** | `/api/events`: snapshot + node_register/unregister(运维面板实时) |
+
+**中心面板不管任何信息, 只纯控制节点和运维; 真能看对话的是各本机面板**(历史本机)。
+
+**名词定义**(详见 [`docs/DECISION-term-definitions.md`](docs/DECISION-term-definitions.md)):
+- `node` = 机器/实例(全局唯一), `name` = agent 收件地址(节点内唯一), `addr` = `node/name`
+- `online` = 节点↔网关连接活(单机 = 收信任务订阅; 跨机 = 挂 hook / Go↔node 心跳)
+- 前后端字段一一对应: `node/name/addr/online/agent/sessionId/cwd/status/description`
+
+详见 [`docs/DECISION-cross-machine-go-relay.md`](docs/DECISION-cross-machine-go-relay.md) 与 [`docs/DECISION-networking-paradigm.md`](docs/DECISION-networking-paradigm.md)。
 
 ---
 

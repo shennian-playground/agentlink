@@ -256,7 +256,7 @@ export class Store extends EventEmitter {
   listSessions(ttlMs = 120_000) {
     const now = Date.now();
     return [...this.sessions.values()]
-      .map((s) => ({ ...s, online: now - s.lastSeen < ttlMs }))
+      .map((s) => ({ ...s, online: this.activeSubscribers.has(String(s.name)) }))
       .sort((a, b) => (b.online - a.online) || (b.lastSeen - a.lastSeen));
   }
 
