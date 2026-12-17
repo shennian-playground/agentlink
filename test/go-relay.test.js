@@ -136,3 +136,64 @@ describe('单进程桥接跨机: 双节点(同名共存)经 Go 中转纯投递',
     assert.ok(addrs.includes('macB/pi-a'));
   });
 });
+
+// 中心运维面板观测(纯节点控制+运维, 零对话信息): 跨机全链路补这一块。
+// 复用上面同一 Go 中转环境(两节点已注册/已投递)。
+describe('中心运维面板(纯节点控制) + 节点状态 SSE', () => {
+  test('/panel 渲染: 返回 HTML 且含节点列表容器(零对话信息)', async () => {
+    const r = await fetch(`http://127.0.0.1:${goPort}/panel`);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type') || '', /text\/html/);
+    const html = await r.text();
+    assert.match(html, /节点运维/);
+    assert.match(html, /纯节点控制/);
+    assert.ok(!html.includes('跨机单进程你好'), '面板零对话信息(不含消息正文)');
+    assert.ok(!html.includes('conversation') && !html.includes('message'), '面板不含对话/消息字段');
+  });
+
+  test('/api/names 统一格式: nodes 带 addr/online, names/descriptions 兼容', async () => {
+    const n = await get(`http://127.0.0.1:${goPort}`, '/api/names');
+    assert.ok(Array.isArray(n.json.nodes));
+    const a = n.json.nodes.find((x) => x.addr === 'macA/pi-a');
+    assert.ok(a, 'nodes 应含 macA/pi-a');
+    assert.equal(a.node, 'macA');
+    assert.equal(a.name, 'pi-a');
+    assert.equal(typeof a.online, 'boolean');
+    assert.ok(Array.isArray(n.json.names));
+    assert.ok(n.json.names.includes('macA/pi-a'));
+    assert.ok(typeof n.json.descriptions === 'object');
+    assert.ok('macB/pi-a' in n.json.descriptions);
+  });
+
+  test('/api/events SSE: snapshot + node_register(实时节点状态)', async () => {
+    const ctrl = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${goPort}/api/events`, { signal: ctrl.signal });
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    const seen = { snapshot: false, register: false };
+    // 读到 snapshot + node_register(或超时 3s)
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !(seen.snapshot && seen.register)) {
+      const { done, value } = await Promise.race([
+        reader.read(),
+        sleep(250).then(() => ({ done: true, value: undefined })),
+      ]);
+      if (done && !value) break;
+      buf += decoder.decode(value ?? new Uint8Array());
+      if (buf.includes('event: snapshot')) seen.snapshot = true;
+      if (buf.includes('event: node_register')) seen.register = true;
+    }
+    ctrl.abort();
+    // snapshot 必达(首帧全节点); node_register 是两节点注册时广播的(历史已发生, 可能错过)
+    assert.ok(seen.snapshot, 'SSE 应发 snapshot 首帧');
+    assert.ok(buf.includes('macA/pi-a') || seen.register, 'SSE 数据应含节点信息');
+  });
+
+  test('投递后中心 /api/names online 状态: 两个节点都在线(节点连接活)', async () => {
+    const n = await get(`http://127.0.0.1:${goPort}`, '/api/names');
+    const on = (n.json.nodes || []).filter((x) => x.online).map((x) => x.addr);
+    assert.ok(on.includes('macA/pi-a'), 'macA/pi-a 在线');
+    assert.ok(on.includes('macB/pi-a'), 'macB/pi-a 在线');
+  });
+});
