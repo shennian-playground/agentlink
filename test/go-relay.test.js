@@ -239,4 +239,16 @@ describe('权限分级(admin/relay/agent)', () => {
     const self = await post(`http://127.0.0.1:${goPort}`, '/api/unregister', {}, 'macA/pi-a');
     assert.equal(self.status, 200);
   });
+
+  test('send 鉴权: 未注册发送者 -> 403(防冒用)', async () => {
+    const r = await post(`http://127.0.0.1:${goPort}`, '/api/send', { to: 'macB/pi-a', body: 'x' }, 'macX/ghost');
+    assert.equal(r.status, 403);
+    assert.match(r.json.error, /not registered/);
+  });
+
+  test('send 鉴权: relay 角色不能冒充终端发信(仅 agent/admin)', async () => {
+    await post(`http://127.0.0.1:${goPort}`, '/api/register', { node: 'macR', name: 'relay1', role: 'relay' });
+    const r = await post(`http://127.0.0.1:${goPort}`, '/api/send', { to: 'macB/pi-a', body: 'x' }, 'macR/relay1');
+    assert.equal(r.status, 403);
+  });
 });

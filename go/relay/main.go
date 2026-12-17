@@ -257,6 +257,18 @@ func (s *Server) canUnregister(nid, name, targetNode, targetName string) bool {
 	return false
 }
 
+// canSend 发送者必须在目录且 role 允许发信(agent/admin 可发信, relay 不冒充终端)。
+func (s *Server) canSend(nid, name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m, ok := s.machines[nid]; ok {
+		if n, ok := m[name]; ok {
+			return n.role == "agent" || n.role == "admin"
+		}
+	}
+	return false
+}
+
 // 节点摘要(SSE 事件 + 目录都用)
 func nodeSummary(n *node, now time.Time) map[string]any {
 	return map[string]any{
@@ -682,6 +694,10 @@ func (s *Server) handler() http.Handler {
 		// from 可能是 "nodeID/name", 剥离成纯名字(消息里只存名字)
 		if i := strings.Index(from, "/"); i >= 0 {
 			from = from[i+1:]
+		}
+		// 发送者必须在目录(防未注册节点冒用发信) + role 允许(agent/admin 可发信)
+		if !s.canSend(senderNode, from) {
+			writeJSON(w, 403, map[string]any{"error": "forbidden: sender not registered or role cannot send"}); return
 		}
 		msgs, err := s.fanout(senderNode, from, targets, b.Body, b.Thread)
 		if err != nil {
