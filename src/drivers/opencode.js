@@ -13,6 +13,8 @@
 
 /** 从 OpenCode 的 SessionMessageAssistant 里抠文本(content 里 type==='text' 的部分)。 */
 import { normalizeModel } from './index.js';
+import { join } from 'node:path';
+import { opencodeSandbox, readJson } from '../isolation.js';
 export function extractText(message) {
   if (!message) return '';
   const content = Array.isArray(message.content) ? message.content : [];
@@ -41,9 +43,20 @@ export default {
 
   // model = 模型 id(如 'fake-model');provider = 该模型所属的 provider id(如 'fake')。
   // opencode sessions.create 要的是 Model.Ref { id, providerID },不是裸字符串。
-  async create({ cwd, model, provider } = {}) {
+  async create({ cwd, model, provider, sandbox } = {}) {
     const { OpenCode } = await import('@opencode/sdk');
-    const opencode = await OpenCode.create();
+    // 配置完全隔离(用户设计 2026-12-17): config 目录/内容/database 全用我们的,
+    // 不读用户 ~/.config/opencode。模型/权限等由 AGENTLINK_OPENCODE_CONFIG(JSON)提供。
+    let createOpts;
+    if (sandbox) {
+      const dir = opencodeSandbox(sandbox);
+      const content = readJson(join(dir, 'config.json'), {}) || {};
+      createOpts = {
+        config: { directory: dir, file: 'opencode.json', content, project: false, claude: false },
+        database: { path: join(dir, 'opencode.db') },
+      };
+    }
+    const opencode = await OpenCode.create(createOpts);
     const modelRef = model && provider ? { id: model, providerID: provider } : undefined;
     const session = await opencode.sessions.create({
       location: { directory: cwd || process.cwd() },

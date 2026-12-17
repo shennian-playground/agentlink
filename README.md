@@ -232,10 +232,28 @@ node src/index.js status / doctor      # 健康 / 查五家 SDK 契约
 | `AGENTLINK_AGENT_<i>_NAME` | — | 第 i 个 agent 的收件名(= 地址 = 凭证) |
 | `AGENTLINK_AGENT_<i>_DRIVER` | `pi` | `pi` / `claude` / `codex` / `dsh` / `opencode` |
 | `AGENTLINK_AGENT_<i>_CWD` | `process.cwd()` | agent 干活目录 |
-| `AGENTLINK_AGENT_<i>_MODEL` | 各驱动默认 | 覆盖模型 |
+| `AGENTLINK_AGENT_<i>_MODEL` | 各驱动默认 | 覆盖模型(我们管模型) |
+| `AGENTLINK_AGENT_<i>_PROVIDER` / `_BASE_URL` / `_API_KEY` | — | 我们的供应商/端点/密钥(自定义端点时用) |
 | `AGENTLINK_INSTRUCTION` / `_FILE` | 内置模板 | 追加/覆盖预设提示词 |
 | `AGENTLINK_REPLY` / `REPLY_MODE` | `0` / `never` | **代发回信(已废除,默认永不发)** |
 | `AGENTLINK_ACK_APPLY` | `0` | 自动代发 applied 标记(已废除) |
+
+**运行时隔离与权限(外围我们包)**
+
+配置/模型/权限全部由 agentlink 自己管, **绝不读/写用户真配置**(`~/.codex/config.toml`、`~/.claude/settings.json`、`~/.pi/agent/*`)。隔离根 = `<dataDir>/sandbox`(`AGENTLINK_SANDBOX` 可改);只继承两样:凭据(复制)+ 会话存储(软链,保证 resume)。
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `AGENTLINK_SANDBOX` | `<dataDir>/sandbox` | 隔离根目录 |
+| `AGENTLINK_CLAUDE_SETTING_SOURCES` | 空(=隔离) | 设 `user,project` 才继承用户 settings |
+| `AGENTLINK_CLAUDE_PERMISSION_MODE` | `bypassPermissions` | default/acceptEdits/bypassPermissions/plan/dontAsk/auto |
+| `AGENTLINK_CLAUDE_ALLOWED_TOOLS` / `_DENIED_TOOLS` | 空 | 工具白/黑名单 |
+| `AGENTLINK_CODEX_SANDBOX` | `workspace-write` | read-only/workspace-write/danger-full-access |
+| `AGENTLINK_CODEX_APPROVAL` | `never` | never/on-request/on-failure/untrusted |
+| `AGENTLINK_PI_TOOLS` / `_EXCLUDE_TOOLS` / `_NO_TOOLS` | 空 | 工具白名单/黑名单/全关(all\|builtin) |
+| `AGENTLINK_OPENCODE_CONFIG` | 空 | JSON(config: model/permissions/…) |
+
+详见 [`docs/DECISION-runtime-isolation.md`](docs/DECISION-runtime-isolation.md)。
 
 **跨机(可选)**
 

@@ -12,6 +12,7 @@ import { extractLastAssistantText, normalizeModel } from './index.js';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { claudeSandbox, envList } from '../isolation.js';
 
 // Claude transcript 根目录:默认 ~/.claude/projects;设 AGENTLINK_CLAUDE_HOME 隔离(测试用)。
 function claudeProjectsRoot() {
@@ -89,13 +90,29 @@ export default {
 
   // create 只建会话描述符,不起 query:query 是常驻流,首轮 drive 时才拉起
   // (与旧行为一致:从没 drive 过的 session 不持有任何子进程)。
-  async create({ cwd, model, settingSources, claudeConfigDir, env } = {}) {
+  async create({ cwd, model, settingSources, claudeConfigDir, env, sandbox } = {}) {
+    // 配置完全隔离(用户设计 2026-12-17): 我们的 CLAUDE_CONFIG_DIR + settingSources 默认 []
+    // (官方 SDK 的「SDK isolation mode」), 不读用户真 settings/扩展。
+    // 凭据 .credentials.json 与 projects(会话存储)继承(见 isolation.js)。
+    const cfgDir = claudeConfigDir || (sandbox ? claudeSandbox(sandbox) : null);
+    // settingSources: 默认隔离([]); AGENTLINK_CLAUDE_SETTING_SOURCES='user,project' 可显式继承。
+    const sources = settingSources !== undefined
+      ? settingSources
+      : (envList(process.env.AGENTLINK_CLAUDE_SETTING_SOURCES) ?? []);
+    // 权限自己配(官方 SDK): permissionMode + allowedTools/disallowedTools
+    //   AGENTLINK_CLAUDE_PERMISSION_MODE: default|acceptEdits|bypassPermissions|plan|dontAsk|auto
+    const permissionMode = process.env.AGENTLINK_CLAUDE_PERMISSION_MODE || 'bypassPermissions';
+    const allowedTools = envList(process.env.AGENTLINK_CLAUDE_ALLOWED_TOOLS);
+    const disallowedTools = envList(process.env.AGENTLINK_CLAUDE_DENIED_TOOLS);
     return {
       cwd: cwd || process.cwd(),
       model: model || undefined,
       sessionId: null,
-      settingSources,
-      claudeConfigDir,
+      settingSources: sources,
+      claudeConfigDir: cfgDir,
+      permissionMode,
+      allowedTools,
+      disallowedTools,
       extraEnv: env,
       __modelSource: model ? 'pin' : 'default',
       _q: null,            // Query 对象(常驻)
@@ -125,6 +142,10 @@ export default {
       ...(session.model ? { model: session.model } : {}),
       ...(session.sessionId ? { resume: session.sessionId } : {}),
       ...(session.settingSources !== undefined ? { settingSources: session.settingSources } : {}),
+      // 权限自己配(官方 SDK): permissionMode / allowedTools / disallowedTools
+      ...(session.permissionMode ? { permissionMode: session.permissionMode } : {}),
+      ...(session.allowedTools ? { allowedTools: session.allowedTools } : {}),
+      ...(session.disallowedTools ? { disallowedTools: session.disallowedTools } : {}),
       ...(session.extraEnv || session.claudeConfigDir
         ? { env: {
             ...process.env,

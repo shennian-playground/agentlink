@@ -23,6 +23,7 @@ import { loadAndProbe } from './driver-contracts.js';
 import { Supervisor } from './supervisor.js';
 import { SupervisorChannel } from './supervisor-channel.js';
 import { Client } from './client.js';
+import { sandboxRoot } from './isolation.js';
 
 // ---------- 收信任务(进程内, 直接订阅 store 事件, 不走 HTTP) ----------
 //
@@ -67,7 +68,7 @@ function internalSessionId(driver, session) {
   return cand ? String(cand) : null;
 }
 
-export async function runAgentSession({ store, name, driverName = 'pi', cwd, model, log = console.error, env = process.env }) {
+export async function runAgentSession({ store, name, driverName = 'pi', cwd, model, provider, baseUrl, apiKey, sandbox, log = console.error, env = process.env }) {
   if (!name) throw new Error('[agent] 需要 name');
   const logName = (...a) => log(`[agent:${name}]`, ...a);
   const driver = await getDriver(driverName);
@@ -77,7 +78,11 @@ export async function runAgentSession({ store, name, driverName = 'pi', cwd, mod
   store.register(name, undefined, { agent: driverName, cwd: cwd || process.cwd() });
   logName(`已注册收件地址 "${name}" (driver=${driver.name})`);
 
-  const session = await driver.create({ cwd: cwd || process.cwd(), model });
+  // 外围我们包: sandbox(配置隔离目录) + 我们自己的模型/供应商配置
+  const session = await driver.create({
+    cwd: cwd || process.cwd(), model, provider, baseUrl, apiKey,
+    ...(sandbox ? { sandbox } : {}),
+  });
   logName(`会话就绪, 订阅 store 消息(进程内, 零 HTTP 轮询)`);
 
   // 感知同步(与 daemon syncConnectionSession 同): 建会话后刷内部会话 id
@@ -282,6 +287,8 @@ export async function startSingle({
 } = {}) {
   const store = new Store(dataDir, { persist, logFile });
   store.ensureAdmin();
+  // 配置隔离根(用户设计 2026-12-17): 运行时外围全 ours, 不吃用户真配置。
+  const sandbox = sandboxRoot(dataDir);
   const { server } = await startServer({ store, host, port, maxWait, logger });
 
   // 跨机桥: 配了 remoteUrl(Go 中转)才启。纯投递, 历史本机记。
@@ -299,6 +306,10 @@ export async function startSingle({
         driverName: a.driver || 'pi',
         cwd: a.cwd,
         model: a.model,
+        provider: a.provider,
+        baseUrl: a.baseUrl,
+        apiKey: a.apiKey,
+        sandbox,
         log: logger,
         env: a.env || process.env,
       });
@@ -333,6 +344,9 @@ export function agentsFromEnv(env = process.env) {
       driver: env[`AGENTLINK_AGENT_${i}_DRIVER`] || 'pi',
       cwd: env[`AGENTLINK_AGENT_${i}_CWD`],
       model: env[`AGENTLINK_AGENT_${i}_MODEL`],
+      provider: env[`AGENTLINK_AGENT_${i}_PROVIDER`],
+      baseUrl: env[`AGENTLINK_AGENT_${i}_BASE_URL`],
+      apiKey: env[`AGENTLINK_AGENT_${i}_API_KEY`],
     });
   }
   return out;

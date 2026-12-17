@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { normalizeModel } from './index.js';
+import { codexSandbox } from '../isolation.js';
 
 // codex 二进制解析(与 dsh 驱动同款优先级):
 //   CODEX_BIN env > 本地 node_modules 的 @openai/codex > PATH 上的 codex。
@@ -113,30 +114,37 @@ async function readSessionModel(threadId) {
 export default {
   name: 'codex',
 
-  async create({ cwd, model, baseUrl, apiKey, provider, env } = {}) {
-    // 假供应商/自定义 endpoint:与旧 SDK 路径同一注入点——往 CODEX_HOME/config.toml
-    // 写 [model_providers.<provider>](app-server 子进程读同一份配置);只传 baseUrl
-    // 时退回 openai_base_url 覆盖。
+  async create({ cwd, model, baseUrl, apiKey, provider, env, sandbox } = {}) {
+    // 配置完全隔离(用户设计 2026-12-17): 永远用我们自己的 CODEX_HOME,
+    // 绝不写用户真 ~/.codex/config.toml。凭据 auth.json 与线程存储 sessions 继承(见 isolation.js)。
+    const codexHome = env?.CODEX_HOME
+      || (sandbox ? codexSandbox(sandbox) : (process.env.CODEX_HOME || join(homedir(), '.codex')));
+    await mkdir(codexHome, { recursive: true });
+    const codexCfg = join(codexHome, 'config.toml');
+    // 权限自己配(官方 SDK 的 SandboxMode / ApprovalMode):
+    //   AGENTLINK_CODEX_SANDBOX: read-only | workspace-write | danger-full-access(默认 workspace-write)
+    //   AGENTLINK_CODEX_APPROVAL: never | on-request | on-failure | untrusted(默认 never)
+    const sandboxMode = process.env.AGENTLINK_CODEX_SANDBOX || 'workspace-write';
+    const approvalPolicy = process.env.AGENTLINK_CODEX_APPROVAL || 'never';
+    const lines = [
+      ...(model ? [`model = "${model}"`] : []),
+      `approval_policy = "${approvalPolicy}"`,
+      `sandbox_mode = "${sandboxMode}"`,
+    ];
     if (provider && baseUrl) {
-      const codexHome = env?.CODEX_HOME || process.env.CODEX_HOME;
-      if (codexHome) {
-        await mkdir(codexHome, { recursive: true });
-        const codexCfg = join(codexHome, 'config.toml');
-        await writeFile(codexCfg, [
-          `model_provider = "${provider}"`,
-          ...(model ? [`model = "${model}"`] : []),
-          'approval_policy = "never"',
-          'sandbox_mode = "danger-full-access"',
-          `[model_providers.${provider}]`,
-          `name = "${provider}"`,
-          `base_url = "${baseUrl}"`,
-          `wire_api = "responses"`,
-          `requires_openai_auth = false`,
-          ...(apiKey ? [`experimental_bearer_token = "${apiKey}"`] : []),
-        ].join('\n') + '\n', 'utf8');
-        env = { ...(env || {}), CODEX_HOME: codexHome };
-      }
+      // 假供应商/自定义 endpoint: 写我们自己的 [model_providers.<provider>]
+      lines.push(
+        `model_provider = "${provider}"`,
+        `[model_providers.${provider}]`,
+        `name = "${provider}"`,
+        `base_url = "${baseUrl}"`,
+        `wire_api = "responses"`,
+        `requires_openai_auth = false`,
+        ...(apiKey ? [`experimental_bearer_token = "${apiKey}"`] : []),
+      );
     }
+    await writeFile(codexCfg, lines.join('\n') + '\n', 'utf8');
+    env = { ...(env || {}), CODEX_HOME: codexHome };
     const childEnv = env ? { ...process.env, ...env } : process.env;
     const bin = resolveCodexBin();
     const isJs = bin.endsWith('.js');

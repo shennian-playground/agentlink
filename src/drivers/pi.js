@@ -12,6 +12,7 @@ import { extractLastAssistantText, normalizeModel } from './index.js';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { piSandbox, envList } from '../isolation.js';
 
 // Pi 会话根目录:默认 ~/.pi/agent/sessions;设 AGENTLINK_PI_HOME 隔离到临时目录(测试用)。
 function piSessionsRoot() {
@@ -74,7 +75,7 @@ async function findRecentSessionFile(cwd) {
 export default {
   name: 'pi',
 
-  async create({ cwd, model } = {}) {
+  async create({ cwd, model, sandbox } = {}) {
     const SDK = await importPiSdk();
     const { createAgentSession, ModelRuntime, resolveCliModel } = SDK;
     const workDir = cwd || process.cwd();
@@ -98,7 +99,13 @@ export default {
       }
     }
 
-    const modelRuntime = await ModelRuntime.create({ allowModelNetwork: true });
+    // 配置完全隔离(用户设计 2026-12-17): agentDir(配置/扩展/settings)用我们的;
+    // 凭据 auth.json 与模型目录 models.json 复制进隔离目录(见 isolation.js)。
+    const agentDir = sandbox ? piSandbox(sandbox) : null;
+    const modelRuntime = await ModelRuntime.create({
+      allowModelNetwork: true,
+      ...(agentDir ? { authPath: join(agentDir, 'auth.json'), modelsPath: join(agentDir, 'models.json') } : {}),
+    });
     const picked = resolveCliModel({
       cliProvider: effectiveModel?.provider || process.env.PI_PROVIDER,
       cliModel: effectiveModel?.id,
@@ -130,7 +137,18 @@ export default {
         `（确需首建请显式 AGENTLINK_PI_NEW_SESSION=1，或用 AGENTLINK_PI_SESSION_FILE 指定旧文件）`);
     }
     const expectId = sessionManager.getSessionId();
-    const wrapper = await createAgentSession({ model: m, cwd: workDir, sessionManager });
+    // 工具权限自己配(官方 SDK): tools 白名单 / excludeTools 黑名单 / noTools 全关
+    //   AGENTLINK_PI_TOOLS='read,bash'  AGENTLINK_PI_EXCLUDE_TOOLS='bash'  AGENTLINK_PI_NO_TOOLS='all|builtin'
+    const tools = envList(process.env.AGENTLINK_PI_TOOLS);
+    const excludeTools = envList(process.env.AGENTLINK_PI_EXCLUDE_TOOLS);
+    const noTools = process.env.AGENTLINK_PI_NO_TOOLS || '';
+    const wrapper = await createAgentSession({
+      model: m, cwd: workDir, sessionManager,
+      ...(agentDir ? { agentDir } : {}),
+      ...(tools ? { tools } : {}),
+      ...(excludeTools ? { excludeTools } : {}),
+      ...(noTools === 'all' || noTools === 'builtin' ? { noTools } : {}),
+    });
     const session = wrapper.session ?? wrapper;
     // 铁律断言：续会话后的 id 必须和打开的一致，否则就是又新开了，立即停机
     const gotId = session?.sessionId || sessionManager.getSessionId();
