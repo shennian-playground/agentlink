@@ -1,4 +1,4 @@
-// Central relay. A name IS the address and the credential.
+// Central relay. A name IS the address and the sender identity.
 // Pure HTTP: JSON API + MCP endpoint (/mcp) + plugin queue (/plugin/next) + Claude hooks + web console.
 // No subprocess is ever spawned; MCP clients POST JSON-RPC to /mcp.
 import http from 'node:http';
@@ -42,7 +42,7 @@ function readBody(req, limitBytes = 4 * 1024 * 1024) {
 export async function startServer({ store, host = '127.0.0.1', port = 7777, maxWait = 300, logger = console.error } = {}) {
   // 插件取件等待: 先从该名字的待投队列取; 没有则挂 store 的 'pending' 事件等,
   // 直到有消息或超时。消息到达即刻被截取(FIFO, limit 截断, 超出部分留给下次)。
-  // 没有"在线"概念: 插件挂了消息就留在队列里, 下次 /plugin/next 立刻取到。
+  // 没有在线状态: 消息就留在该名字的待投队列里, 下次 /plugin/next 立刻取到。
   async function waitFor(name, { wait = 0, limit = 10 } = {}) {
     const started = Date.now();
     const take = () => store.takePending(name, limit);
@@ -85,8 +85,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
     store.on(type, (payload) => broadcast(type, payload));
   }
 
-  // MCP 身份在线 = 注册即在线, 本地自洽(同机器不 TTL 下线, 无心跳/定时器);
-  // 下线只发生在 unregister 或进程重启。跨机保活由 Go 中转的心跳负责, 与本层无关。
+  // 身份 = 控制台登记的名字(发消息时显式 from); 没有在线/心跳/连接态概念。
 
 
   const server = http.createServer(async (req, res) => {
@@ -158,7 +157,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { name: out.name, unbound: out.unregistered });
       }
 
-      // ---- 撤销名字（= token）：admin only；连启动项一起清 ----
+      // ---- 撤销名字：admin only；连启动项一起清 ----
       if (req.method === 'POST' && pathname === '/api/unregister') {
         if (!isAdmin) return json(res, 403, { error: 'admin only: names are removed from the console or CLI' });
         const body = JSON.parse(await readBody(req) || '{}');
@@ -204,7 +203,6 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
           descriptions: names.reduce((a, n) => { a[n] = store.description(n); return a }, {}),
         });
       }
-      // (I17 同步在线) /hook/next 长轮询已废除 —— 投递由 agentlink 起的agent 任务直接注入, 不经长轮询。
 
       // ---- 插件取件: 进程内插件(如 Pi extension/Codex 桥)长轮询它名字的待投队列 ----
       // POST/GET /plugin/next {name, wait?, limit?} → 取走并返回待投消息(FIFO)。
@@ -335,10 +333,10 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { thread: msgs[0].thread, to: msgs.map((m) => m.to), count: msgs.length, from });
       }
 
-      // I17: /api/unread 与 /api/inbox 已废除(无未读集,同步在线:消息只经事件到达
-      // 正在等待的 /hook/next)。保留 410 明确拒绝,避免旧客户端静默误判。
+      // 旧取信端点已移除: 消息进待投队列, 由插件走 /plugin/next 取件。
+      // 保留 410 明确拒绝, 避免旧客户端静默误判。
       if (req.method === 'GET' && (pathname === '/api/unread' || pathname === '/api/inbox')) {
-        return json(res, 410, { error: 'gone: messages are pushed into subscribed agent sessions; there is no unread set' });
+        return json(res, 410, { error: 'gone: messages are queued for names (data/pending.json); plugins pull them via /plugin/next' });
       }
 
       if (req.method === 'GET' && pathname === '/api/all') {
@@ -353,7 +351,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       if (req.method === 'GET' && pathname === '/api/message') {
         const id = url.searchParams.get('id');
         const m = id ? store.getMessage(id) : null;
-        if (!m) return json(res, 404, { error: 'message not found or already reclaimed' });
+        if (!m) return json(res, 404, { error: 'message not found in history window' });
         return json(res, 200, m);   // 公开读
       }
 
@@ -408,7 +406,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { acked: store.ack(isAdmin ? 'admin' : claimed, ids) });
       }
 
-      // 面板发起的交接(handoff): 调度台一步把「发指令 + 开会话 + 命名 + 要求回 applied」做完。
+      // 面板发起的交接(handoff): 调度台一步把「发指令 + 建对话 + 命名 + 要求回 applied」做完。
       // 只发一条指令消息(消息列表 1:1 投递不变), 消息体里写明 thread 与「做完请回 applied 标记」约定;
       // 接收方 agent 的提示词会据此 send 一条 ack 指向本消息的 applied 标记(双 ACK 闭环)。
       // 面板拿到 thread 后在时间轴上看这条线怎么长完。
@@ -425,7 +423,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         // 会话: 复用已有 thread(同线交接), 或新开一条(默认给个可读 thread 键)
         const threadId = String(body.thread || '').trim() || `ch_${to}_${Date.now().toString(36)}`;
         if (title) store.titleThread(threadId, title);
-        // 预设 id 并嵌入 body: 接收方读完做完了, ack-apply 用这个 id 指回本条
+        // 预设 id 并嵌入 body: 接收方做完后, ack-apply 用这个 id 指回本条
         const id = crypto.randomBytes(6).toString('hex');
         const msg = store.addMessage({
           from, to, thread: threadId,

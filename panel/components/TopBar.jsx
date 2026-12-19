@@ -2,7 +2,7 @@
 import { C } from '../lib/theme'
 
 export default function TopBar({ connected, health, onOpenSettings, onOpenPalette, onOpenHandoff, canHandoff, onOpenInstruction, onOpenNames, convos = 0, lastUpdated = null }) {
- const online = connected
+ const isConnected = connected
  return (
  <header className="relative z-30 flex items-center gap-2.5 px-3 sm:px-4 h-12 bg-white border-b shrink-0"
  style={{ borderColor: C.border }}>
@@ -23,9 +23,9 @@ export default function TopBar({ connected, health, onOpenSettings, onOpenPalett
 
  {/* 连接状态 */}
  <span className="flex items-center gap-1.5 px-2 py-1 rounded-[3px] text-[12px]"
- style={{ background: online ? '#e8f6fd' : '#fff1f0', color: online ? '#0e9ed4' : '#e5484d' }}>
- <span className="w-1.5 h-1.5 rounded-full" style={{ background: online ? '#2ecc71' : '#e5484d' }} />
- {online ? '已连接' : '未连接'}
+ style={{ background: isConnected ? '#e8f6fd' : '#fff1f0', color: isConnected ? '#0e9ed4' : '#e5484d' }}>
+ <span className="w-1.5 h-1.5 rounded-full" style={{ background: isConnected ? '#2ecc71' : '#e5484d' }} />
+ {isConnected ? '已连接' : '未连接'}
  </span>
 
  <div className="flex-1 min-w-0" />

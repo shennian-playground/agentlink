@@ -117,7 +117,7 @@ describe('send / 投递与历史', () => {
     const r = await post('/api/send', { to: 'pi-b', body: 'x' });
     assert.equal(r.status, 401);
   });
-  test('投递成功;/api/unread 与 /api/inbox 已废除(410)', async () => {
+  test('投递成功;旧取信端点 /api/unread 与 /api/inbox 已移除(410)', async () => {
     const r = await post('/api/send', { from: 'pi-a', to: 'pi-b', body: 'hello' });
     assert.equal(r.status, 200);
     assert.equal(r.json.from, 'pi-a');
@@ -131,7 +131,7 @@ describe('send / 投递与历史', () => {
     assert.equal(r.status, 401);
     assert.match(r.json.error, /unknown name/i);
   });
-  test('扇出 -> 收件人各一份;未登记混入整批拒(404)', async () => {
+  test('扇出 -> 目标名字各一份;未登记混入整批拒(404)', async () => {
     await issue('c1');
     await issue('c2');
     const ok = await post('/api/send', { from: 'pi-a', to: ['c1', 'c2'], body: 'fan' });

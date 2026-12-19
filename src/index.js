@@ -300,25 +300,6 @@ async function main() {
     return;
   }
 
-  if (cmd === 'unread' || cmd === 'inbox') {
-    console.error('已废除(I17 同步在线): 没有未读集。接收消息靠 daemon 挂 /hook/next；调试用 watch/next。');
-    process.exit(2);
-  }
-
-  if (cmd === 'next') {
-    const client = new Client(loadClientConfig(process.env));
-    const wait = Number(argValue(argv, '--wait') || 60);
-    const r = await client.next({ wait });
-    if (!r.continue) {
-      console.log(JSON.stringify({ continue: false, waited: r.waited }));
-      return;
-    }
-    console.log(JSON.stringify(r, null, 2));
-    return;
-  }
-
-
-
   if (cmd === 'mcp') {
     // Debug: pipe one JSON-RPC line to the HTTP MCP endpoint.
     const line = argv[1] || (await new Promise((resolve) => {

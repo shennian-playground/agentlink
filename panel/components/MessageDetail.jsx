@@ -40,7 +40,7 @@ export default function MessageDetail({ msg, messages, onBack, onJumpToThread })
  <section className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 border border-dashed border-[#e3e5e8]/60 rounded-[4px] bg-white px-6 text-center">
  <div className="text-[14px] text-[#1f2329] font-medium">这条消息找不到了</div>
  <p className="text-[12px] text-[#8a8f99] max-w-[420px]">
- 它可能已经被接收方读走销账（信箱是 1:1 投递，读后即焚），或不在当前拉取窗口内。
+ 它可能已不在当前历史窗内（历史默认只留内存环，重启会清空；--log 才落盘）。
  </p>
  <button onClick={onBack}
  className="mt-1 px-3.5 py-1.5 border border-[#e3e5e8] text-[13px] text-[#1f2329] hover:text-[#0e9ed4] hover:border-[#12b7f5] transition-colors" style={{ borderRadius: 4 }}>
@@ -100,7 +100,7 @@ export default function MessageDetail({ msg, messages, onBack, onJumpToThread })
  const a = ackDots(msg)
  if (!a) return null
  return (
- <span className="flex items-center gap-1.5" title="双 ACK: 收到=落地到收件人信箱, 做完=收件方回发了 applied 标记">
+ <span className="flex items-center gap-1.5" title="双 ACK: 收到=消息已进入对方待投队列, 做完=接收方回发了 applied 标记">
  <span className={`text-[11px] px-1.5 py-px rounded-[3px] border ${a.received ? 'border-[#12b7f5] text-[#0e9ed4]' : 'border-[#e3e5e8] text-[#8a8f99]'}`}>
  收到 {a.received ? '✓' : '…'}
  </span>

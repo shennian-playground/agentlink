@@ -1,4 +1,4 @@
-// Minimal HTTP client for the agentlink relay. Used by the CLI and the watcher.
+// Minimal HTTP client for the agentlink relay. Used by the CLI and the cross-machine bridge.
 // The MCP protocol is served over HTTP POST /mcp by the same server; see
 // src/mcp-protocol.js for the JSON-RPC handler.
 // Identity: a name is the address; the console binds name ↔ session; every send
@@ -48,8 +48,8 @@ export class Client {
   }
 
   health() { return this._req('GET', '/health'); }
-  // 兼容旧调用（Go 中转/冻结链路）：POST /api/register。
-  // 本机 relay 的 /api/register 是 admin-only 签发名字，管理请用 issueName/revokeName。
+  // 跨机 Go 中转桥协议用: POST /api/register(注册 node/name)。
+  // 本机 relay 的 /api/register 是 admin-only 登记名字，管理请用 issueName/revokeName。
   register(name, description, meta = {}) {
     const body = { name, ...(description ? { description } : {}), ...meta };
     if (this.node) body.node = this.node;
@@ -67,26 +67,18 @@ export class Client {
   revokeName(name) { return this._req('POST', '/api/unregister', { body: { name }, admin: true }); }
   // 控制台管理（admin）：解绑名字
   unbindName(name) { return this._req('POST', '/api/unbind', { body: { name }, admin: true }); }
-  // Check whether a peer name is registered/reachable.
+  // 查名字是否已登记。
   lookup(name) { return this._req('GET', '/api/lookup?name=' + encodeURIComponent(name)); }
-  // List registered names (directory: how an agent learns peers' names).
+  // 名字目录。
   names() { return this._req('GET', '/api/names'); }
   // `to` is a peer name, or an array of peer names to fan out into independent 1:1s.
   // `from` = sender's name.
   send({ from, to, body, thread }) {
     return this._req('POST', '/api/send', { body: { from, to, body, thread } });
   }
-  unread() { return this._req('GET', '/api/unread'); }
-  inbox({ since = 0, wait = 0, limit = 100 } = {}) {
-    const q = new URLSearchParams({ since: String(since), wait: String(Math.max(0, Math.floor(wait))), limit: String(limit) });
-    return this._req('GET', '/api/inbox?' + q, { timeoutMs: (wait + 20) * 1000 });
-  }
   message(id) { return this._req('GET', '/api/message?id=' + encodeURIComponent(id)); }
   thread(id) { return this._req('GET', '/api/thread?id=' + encodeURIComponent(id)); }
-  ack(ids, from) { return this._req('POST', '/api/ack', { body: { ids, from } }); }
-  // Hook wake (I17 同步在线): long-poll the live event stream; resolves with the
-  // first message that lands while waiting. No backlog — if nobody is waiting
-  // when a message is sent, it is not stored for later.
+  // 跨机 Go 中转桥协议用: 长轮询中转 /hook/next 取远程消息(不是本机插件队列)。
   next({ wait = 60, limit = 1 } = {}) {
     return this._req('POST', '/hook/next', { body: { wait, limit }, timeoutMs: (wait + 20) * 1000 });
   }

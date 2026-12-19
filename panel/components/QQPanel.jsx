@@ -136,7 +136,7 @@ export default function QQPanel({ model, sessionsByName, onSend, show = {} }) {
 
  {/* ===== 右栏：当前会话 ===== */}
  <div className="flex-1 min-w-0 flex flex-col">
- {/* 顶栏：会话名 + 在线 + 对话切换 */}
+ {/* 顶栏：会话名 + 已连接状态 + 对话切换 */}
  <div className="flex items-center gap-2.5 px-4 py-2.5 bg-white border-b shrink-0" style={{ borderColor: C.border }}>
  <div className="min-w-0 flex-1">
  <div className="truncate text-[14px] font-semibold" style={{ color: C.text }}>

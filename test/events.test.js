@@ -69,7 +69,7 @@ describe('SSE /api/events + hook 即时唤醒', () => {
 });
 
 describe('禁同步代发（I15 回归）', () => {
-  test('Pi 插件只注入不代发，回信靠 agent 自己调 send_message', async () => {
+  test('Pi 插件只注入不代发，回复靠 agent 自己调 send_message', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../plugins/pi/agentlink.js', import.meta.url), 'utf8');
     assert.match(src, /想回就自己调 send_message/, '只提醒 agent 自己回，不代发');

@@ -29,7 +29,7 @@ agentlink store
 
 - **没打开**：没有插件在取，消息留在队列里；下次会话打开/插件启动立即补投。
 - **不写文件**：agentlink 不碰任何 `sessionFile`，不会出现多写者、陈旧 leaf、对话回退。
-- **没有"在线"**：没有在线状态字段、没有在线门禁；只有待投队列的取出/积压。
+- **没有连接态字段**：不判在线/离线，不设门禁；只有待投队列的取出/积压。
 - **回复**：收到消息的模型正常用 agentlink MCP 的 `send_message` 回复（`from` = 自己的名字）。
 
 ## 安装
@@ -144,8 +144,8 @@ node --test --experimental-test-module-mocks test/plugin-agents.test.js
 |---|---|
 | `loop/agentqueue`（Pi 扩展） | 队列项 claim 后由拥有进程注入；`pi.sendMessage(..., { triggerTurn: true })`；session_start/shutdown 生命周期 |
 | `loop/pi-session-mail` | 运行中记录 pid/start/idle；延迟首扫；`followUp` 不打断工具轮 |
-| `loop/pi-mailbox` | Claude Code hooks 的 `UserPromptSubmit` / `Stop` / `SessionStart` 语义：turn 开始给 digest、Stop 拦停、门禁 |
-| `loop/a2a-mailbox` | 按铃模型：入队=送达、注入=按铃；DSH web host `/connect?token` → cookie → `session/prompt`（running=steer, idle=queue）、按 cwd 选会话；不屏幕取证 |
+| `loop/pi-mailbox`（参考项目名） | Claude Code hooks 的 `UserPromptSubmit` / `Stop` / `SessionStart` 语义：turn 开始给 digest、Stop 拦停、门禁 |
+| `loop/a2a-mailbox`（参考项目名） | 按铃模型：入队=送达、注入=按铃；DSH web host `/connect?token` → cookie → `session/prompt`（running=steer, idle=queue）、按 cwd 选会话；不屏幕取证 |
 | `loop/harness-summit` | 各 agent 的原生投递能力对照（Codex `queue --thread --message`、OpenCode `opencode api session.prompt`、Claude hook） |
 | `loop/agentmbx` | OpenCode 2.x 服务态/独立进程边界、`delivery: "queue"` 语义；同会话不能被第二个服务重复驱动 |
 | `agentlink-ref/ATalk` | 双 ACK（received/applied）与幂等思路；存储用事务/唯一约束而非依赖文件锁 |

@@ -42,8 +42,8 @@ export const validName = (n) => typeof n === 'string' && NAME_RE.test(n);
  * Persistence: the directory (registered names) is small and always mirrored to
  * disk so a session keeps its identity across a relay restart. Message history
  * is in-memory by default (bounded, ring); `logFile=true` additionally appends
- * to disk. There is no persisted unread set any more (I17): nothing waits for
- * an offline node across a restart, by design.
+ * to disk. Message delivery is the durable pending queue (pending.json);
+ * transcript is the observation history window.
  */
 export class Store extends EventEmitter {
   constructor(dataDir, { persist = false, logFile = false, historyLimit = 5000 } = {}) {
@@ -54,7 +54,7 @@ export class Store extends EventEmitter {
     //   thread    {threadId, title}            对话改名
     // waitFor 订阅 message 集，不再忙轮询；面板订 /api/events 后只收这三种。
     this.setMaxListeners(0);
-    this.persist = Boolean(persist); // I17: 不再有未读集落盘;保留参数仅兼容旧构造
+    this.persist = Boolean(persist); // 兼容旧构造参数(名字目录始终落盘; 待投队列见 pending.json)
     this.logFile = Boolean(logFile);
     this.historyLimit = Math.max(100, Number(historyLimit) || 5000);
     this.dir = dataDir;
@@ -73,12 +73,11 @@ export class Store extends EventEmitter {
     this.threadTitlesPath = path.join(this.dir, 'thread-titles.json');
     this.threadTitles = {};      // threadId → human title (first-class conversation)
     this.descriptions = {};      // name → 能力描述 (agent 卡片)
-    // 概念三层(勿混):
-    //  1) 模板 agent: 程序类型(pi/claude/codex/dsh/opencode/admin=本系统), 只是"用什么程序"。
-    //  2) 内部会话: agent 框架自己的会话(claude 的 sessionId/resume, pi 的 AgentSession)—— agentlink 不拥有, 只在注册时记下它的 id。
-    //  3) 连接会话(节点): 一个内部会话连上 relay 的实例 —— 注册名(name)是它在我们这边的地址,
-    //     有 cwd/状态/心跳。最小通信单位是它: 两个连接会话之间发消息。
-    //  对话(thread): 两个连接会话之间的一串消息, 不是会话本身。
+    // 名词(插件主线):
+    //  名字 name: 地址/发件人; 控制台维护「名字 ↔ 会话(sessionId/sessionFile)」绑定。
+    //  agent: 程序类型(pi/claude/codex/dsh/opencode/admin=本系统)。
+    //  对话 thread: 两个名字之间的一串消息(消息按 thread 归组), 不是会话本身。
+    //  待投队列 pending: 发给某名字等待插件取走的消息(data/pending.json)。
     this.sessions = new Map();   // name → {name, agent, sessionId, sessionFile, cwd, status, description, registeredAt, lastSeen}
     this._load();
   }
@@ -111,7 +110,7 @@ export class Store extends EventEmitter {
     for (const rec of this._readLines(this.transcriptPath)) {
       if (rec?.id) { this.transcript.push(rec); this.seqCursor = Math.max(this.seqCursor, rec.seq || 0) }
     }
-    // I17: 旧 messages.jsonl(未读集落盘)已废除——不读、不恢复,同步在线模型下离线消息不跨重启等候。
+    // 交付只认待投队列 data/pending.json; 旧消息集文件不再读取。
     if (fs.existsSync(this.adminPath)) {
       try {
         this.adminToken = JSON.parse(fs.readFileSync(this.adminPath, 'utf8')).admin || '';
@@ -148,7 +147,7 @@ export class Store extends EventEmitter {
             });
           }
         }
-        // 恢复名字记录; lastSeen 重设为 0
+        // 恢复名字记录; lastSeen 只是最近活动时间(排序用), 重载后置 0
         if (Array.isArray(raw?.sessions)) {
           for (const s of raw.sessions) {
             if (s && validName(String(s.name))) {
@@ -285,10 +284,8 @@ export class Store extends EventEmitter {
   }
 
   /**
-   * Refresh an existing connection session: internal sessionId / template / cwd +
-   * heartbeat. Called by the daemon after driver.create() and after each drive()
-   * round, when the framework's内部会话 id first becomes known (claude init / dsh run).
-   * Only updates fields actually provided; unknown name is a no-op (returns null).
+   * 更新已登记名字的元数据(sessionId/sessionFile/agent/cwd/status/description)。
+   * 只更新传入的字段; 未登记名字是 no-op(返回 null)。
    */
   touch(name, meta = {}) {
     const s = this.sessions.get(name);
@@ -305,19 +302,7 @@ export class Store extends EventEmitter {
     return { ...s };
   }
 
-  /** 任何活动(收/发/查询)都刷新心跳;超过 TTL 视为离线。节流避免每请求写盘。 */
-  heartbeat(name) {
-    if (name && this.sessions.has(name)) {
-      const s = this.sessions.get(name);
-      const now = Date.now();
-      if (now - s.lastSeen > 15_000) {
-        s.lastSeen = now;
-        this._saveNames();
-      }
-    }
-  }
-
-  /** 会话列表: 每个 = 一个已登记名字绑定的会话实例(模板/内部会话id/sessionFile)。 */
+  /** 会话列表: 每个 = 一个已登记名字绑定的会话(agent 类型/sessionId/sessionFile)。 */
   listSessions() {
     return [...this.sessions.values()]
       .map((s) => ({ ...s }))
@@ -385,7 +370,7 @@ export class Store extends EventEmitter {
       this.transcript.splice(0, this.transcript.length - this.historyLimit);
     }
     this._appendTranscript(msg);
-    // 插件队列: 只排"工作消息"; ack/received 标记只是观测层标记,不触发注入。
+    // 待投队列: 只排真正的工作消息; ack/received 标记只是观测层标记, 不触发注入。
     if (!msg.ack && !msg.received) this._enqueuePending(msg);
     this.emit('message', { message: msg });
     return msg;
@@ -448,9 +433,8 @@ export class Store extends EventEmitter {
 
   /**
    * Fan out one body to N recipient names; returns the N created messages.
-   * Every target must be a registered name; offline-but-registered names are
-   * still accepted (message lands in the transcript; a live subscriber gets it
-   * pushed by the 'message' event).
+   * Every target must be a registered name. Each message enters the target's
+   * durable pending queue (and the transcript history window).
    */
   fanout({ from, to, body, thread }) {
     const targets = Array.isArray(to) ? to : [to];
@@ -467,9 +451,8 @@ export class Store extends EventEmitter {
   }
 
   /**
-   * Every message ever delivered, newest last — read from the append-only
-   * transcript, NOT the unread set. So "the panel sees history even after the
-   * recipient has acked and the message was reclaimed". Bounded by the window.
+   * 历史窗(transcript)快照: 消息按 seq 递增, 有界(默认 5000 条)。
+   * 面板只读观测用; 与待投队列(pending)是两回事。
    */
   all({ limit = 500 } = {}) {
     const t = this.transcript;
@@ -477,7 +460,7 @@ export class Store extends EventEmitter {
   }
 
   getMessage(id) {
-    // I17: 无未读集,直接查历史窗(面板详情页看已读消息靠它)。
+    // 从历史窗按 id 取消息(面板详情/ACK 指向用)。
     return this.transcript.find((m) => m.id === id) || null;
   }
 
@@ -509,8 +492,7 @@ export class Store extends EventEmitter {
   }
 
   /**
-   * @deprecated I17 起无未读集可销账:保留空实现仅兼容旧调用方(ACK 标记本身是一条消息,
-   * 不是销账动作)。新代码请勿调用。
+   * @deprecated 兼容旧调用(空实现): ACK 标记本身是一条带 ack 字段的消息。新代码不要调用。
    */
   ack(_name, _ids) {
     return 0;

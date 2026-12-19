@@ -1,6 +1,6 @@
-// NamesDrawer.jsx — 本机 agent 的 session 注册名字管理。
-// 名字 = agent 收件地址 = 凭证(节点内唯一)。这里管的是「本机注册了哪些 agent 名」。
-// 写操作(注册/注销)需要 admin 凭证或该名字身份; 只看不用填。
+// NamesDrawer.jsx — 控制台名字管理。
+// 名字 = agent 的地址/发件人(控制台登记, 与 sessionId/sessionFile 一一绑定)。
+// 写操作(登记/撤销)需要 admin 凭证; 只看不用填。
 import { useState } from 'react'
 import { C } from '../lib/theme'
 
@@ -23,13 +23,13 @@ export default function NamesDrawer({ open, onClose, api, sessions = [], onChang
  return run(async () => {
  await api.register(n)
  setName('')
- setMsg({ kind: 'ok', text: `已注册 "${n}"` })
+ setMsg({ kind: 'ok', text: `已登记 "${n}"` })
  })
  }
 
  const doUnregister = (n) => run(async () => {
  await api.unregister(n)
- setMsg({ kind: 'ok', text: `已注销 "${n}"` })
+ setMsg({ kind: 'ok', text: `已撤销 "${n}"` })
  })
 
  return (
@@ -38,9 +38,9 @@ export default function NamesDrawer({ open, onClose, api, sessions = [], onChang
  style={{ borderColor: C.border }} onClick={(e) => e.stopPropagation()}>
  <div className="flex items-start justify-between mb-5">
  <div>
- <h2 className="text-[16px] font-semibold" style={{ color: C.text }}>节点名字</h2>
+ <h2 className="text-[16px] font-semibold" style={{ color: C.text }}>名字</h2>
  <p className="text-[12px] mt-1" style={{ color: C.sub }}>
- 控制台登记的名字（名字 = agent 的地址）。登记/撤销需要 admin 凭证。
+ 控制台登记的名字（名字 = agent 的地址/发件人，与 sessionId/sessionFile 绑定）。登记/撤销需要 admin 凭证。
  </p>
  </div>
  <button onClick={onClose} className="p-1.5 rounded-[4px]" style={{ color: C.sub }}>
@@ -50,7 +50,7 @@ export default function NamesDrawer({ open, onClose, api, sessions = [], onChang
  </button>
  </div>
 
- {/* 注册新名字 */}
+ {/* 登记新名字 */}
  <div className="flex gap-2 mb-4">
  <input value={name} onChange={(e) => setName(e.target.value)}
  onKeyDown={(e) => { if (e.key === 'Enter') doRegister() }}
@@ -60,7 +60,7 @@ export default function NamesDrawer({ open, onClose, api, sessions = [], onChang
  <button onClick={doRegister} disabled={busy}
  className="px-3.5 py-2 rounded-[4px] text-white text-[13px] font-medium disabled:opacity-50"
  style={{ background: C.blue }}>
- 注册
+ 登记
  </button>
  </div>
 
@@ -71,12 +71,12 @@ export default function NamesDrawer({ open, onClose, api, sessions = [], onChang
  </div>
  )}
 
- {/* 已注册名字 */}
+ {/* 已登记名字 */}
  <div className="text-[12px] font-medium uppercase tracking-wider mb-2" style={{ color: C.sub }}>
- 已注册({sessions.length})
+ 已登记({sessions.length})
  </div>
  {sessions.length === 0 && (
- <div className="text-[12px] py-6 text-center" style={{ color: C.sub }}>本机还没有注册的名字</div>
+ <div className="text-[12px] py-6 text-center" style={{ color: C.sub }}>还没有登记的名字</div>
  )}
  <div className="flex flex-col gap-2">
  {sessions.map((s) => (
@@ -92,7 +92,7 @@ export default function NamesDrawer({ open, onClose, api, sessions = [], onChang
  <button onClick={() => doUnregister(s.name)} disabled={busy}
  className="px-2.5 py-1 rounded-[4px] text-[12px] disabled:opacity-50"
  style={{ background: '#fff1f0', color: '#e5484d' }}>
- 注销
+ 撤销
  </button>
  </div>
  ))}

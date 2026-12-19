@@ -1,6 +1,6 @@
 // static-serve.js — 静态文件伺服:优先伺服 React 面板构建产物 panel/dist,
 // 没有 dist(没装/没构建)则回退到 src/ui/index.html 单文件面板。
-// relay(server.js) 和单机 --http(agentlink-cli.js) 共用,两处行为一致。
+// relay(server.js) 面板同源伺服。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

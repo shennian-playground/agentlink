@@ -1,59 +1,79 @@
-# DECISION: 术语与字段定义(前后端标准)
+# DECISION: 术语与字段定义(现行标准)
 
-**日期**: 2026-12-17
-**状态**: 用户要求「名词定义标准了没, 前端对应好定义了吗」——前后端字段/术语统一
+**日期**: 2026-12-19(插件主线重定稿;取代 2026-12-17 的 node/online 版本)
+**适用范围**: 单机插件主线(relay + 面板 + 各 agent 进程内插件)。
+跨机 Go 中转是独立实验层,它的 `node/addr` 协议不在本文定义范围。
 
-## 核心概念(术语)
+## 核心术语
 
-| 术语 | 定义 | 单机(自洽) | 跨机 |
-|---|---|---|---|
-| **node** | 节点 = 一台机器/一个实例, 服务器认领, 全局唯一 | `local`(退化, 无前缀) | `macA`/`macB`... |
-| **name** | 名字 = agent 收件地址 = 凭证, **节点内唯一** | 纯名 `pi-a` | `pi-a`(节点内唯一) |
-| **addr** | 完整地址 = `node/name`(多机显示/寻址) | `pi-a`(无节点前缀) | `macA/pi-a` |
-| **online** | 在线 = 节点↔网关连接活 | 收信任务订阅 store | 挂 hook / Go↔node 心跳 |
-| **agent** | 驱动类型: pi/claude/codex/dsh/opencode | 同 | 同 |
-
-## 字段定义(前后端一一对应)
-
-### 单机 store `listSessions` / `/api/sessions`
-
-```json
-{ "name":"pi-a", "agent":"pi", "sessionId":"s1", "cwd":"/tmp", "status":"",
-  "description":"", "online":true, "registeredAt":..., "lastSeen":... }
-```
-
-### Go 中转 `nodeSummary`(node + addr + online) / `/api/names.nodes`
-
-```json
-{ "node":"macA", "name":"pi-a", "addr":"macA/pi-a", "description":"",
-  "agent":"pi", "sessionId":"s1", "cwd":"/tmp", "status":"", "online":true }
-```
-
-### `/api/names`(Go 统一格式)
-
-```json
-{ "nodes":[{node,name,addr,description,agent,sessionId,cwd,status,online}],
-  "names":["macA/pi-a", ...],
-  "descriptions":{"macA/pi-a":"", ...} }
-```
-
-- `nodes`: 中心运维面板(多机目录, 带 node/addr/online)
-- `names`/`descriptions`: 兼容 node relay 单机面板(聚合 addr)
-
-## 前端对应
-
-| 面板 | 数据源 | 字段 |
+| 术语 | 定义 | 备注 |
 |---|---|---|
-| **单机面板**(本机) | `/api/names` + `/api/sessions` | `name/agent/sessionId/cwd/status/online/description` |
-| **中心运维面板**(Go) | `/api/names.nodes` + `/api/events` | `node/name/addr/online/agent/sessionId/cwd/status` |
+| **名字 name** | agent 的**地址**,也是发消息时的**发件人身份**(`from`)。控制台/CLI 登记,目录内唯一,撤销即消失 | 可读、可复制;不是 token;没有"名字即凭证"那套说法 |
+| **模板 template / agent** | 程序类型:pi / claude / codex / dsh / opencode(admin=本系统) | 对应字段 `agent`;决定面板头像与用哪个插件 |
+| **会话 session** | agent 框架自己的会话(Claude `sessionId`、Pi `sessionFile`、Codex thread 等) | agentlink **不拥有、不打开、不写**;只在控制台绑定表里记下 `sessionId`/`sessionFile` |
+| **名字 ↔ 会话绑定** | 控制台维护 1:1 关系:一个名字对应一个会话标识;同一 sessionId 不能绑两个名字,同名重新绑定替换旧会话 | 管理动作:登记(add/register)、绑定(bind)、撤销(unregister/unbind) |
+| **对话 thread** | 两个名字之间一串消息的归组键,可起标题;不是 agent 会话,也不是群聊房间 | 字段 `thread`;消息仍是一条条 1:1 投递 |
+| **消息 message** | 一次 `from → to` 投递:一条记录 + 一条进入目标待投队列的待投项 | 只 pairwise,无群聊/广播;`to` 数组 = N 个独立 1:1 |
+| **待投队列 pending** | `data/pending.json`:发给某名字、尚未被对方插件取走的消息队列(FIFO) | 对方插件不在就留在队列里;没有在线/离线概念 |
+| **插件 plugin** | 跑在各个 agent 进程内的小模块/桥:长轮询 `/plugin/next` 取队列,再用该 agent 自己的原生入口注入会话 | 不写 sessionFile;不替 agent 回复 |
+| **投递 receipt / 双 ACK 标记** | `received` = 消息进入待投队列的观测标记;`applied` = 接收方事后用 `/api/ack-apply` 回发的一条带 `ack` 指向源消息的标记消息 | 只是观测层,不触发注入、不构成销账 |
+| **历史窗 transcript** | 内存中最近消息的有界窗口(默认 5000 条,`--log` 时落 `data/transcript.jsonl`) | 只供面板观测与查询;不参与投递 |
+| **指令模板 instruction template** | 附在注入消息前的回复/交接约定文本,`data/instruction-template.json` | 可被控制台编辑 |
+| **交接 handoff** | 调度台发起:发一条带交接约定的指令消息 + 建对话 + 命名,要求接收方做完回 applied 标记 | admin only |
+| **admin 凭证** | 控制台写操作(登记/绑定/撤销/改名/模板/handoff)用的管理口令 | 与 agent 身份无关;agent 发消息只看 `from` |
+| **投递拓扑** | 面板呈现:节点 = 名字,有向边 = 投递方向/量 | 不把 1:1 投递伪装成群聊气泡 |
 
-**字段名前后端完全一致**(node/name/addr/online/agent/sessionId/cwd/status/description)。
-单机面板读纯 `name`, 中心面板读 `addr`(node/name)——按单机/跨机语境, 同字段不同粒度。
+### 已废弃并移除的旧术语(不要再使用)
+
+旧线(见 `archive/old/`)的"信箱 / 邮箱 / 收信任务 / 收件 / 发件 / 未读集 / 已读 `read` / 销账 /
+在线 / 离线 / 心跳 / 种子 / mailbox / daemon 代驱动 / 名字即 token 凭证"全部废止。
+对应旧端点只保留明确拒绝:`/api/unread`、`/api/inbox` → 410 Gone;旧 MCP 工具
+(`register`/`unregister`/`whoami`/`unread_count`/`listen`/`read`)已删除。
+`status` / `lastSeen` 字段为兼容而保留:`status` 只是控制台标签(默认 `active`),`lastSeen` 只是
+最近活动时间(排序用),**都不表示在线**。
+
+## 字段定义
+
+### 会话记录(`store.listSessions` / `GET /api/sessions`)
+
+```json
+{ "name":"pi-a", "agent":"pi", "sessionId":"...", "sessionFile":"...",
+  "cwd":"/work", "status":"active", "description":"",
+  "registeredAt":1700000000000, "lastSeen":1700000000000 }
+```
+
+- `name` 唯一;`agent` ∈ pi/claude/codex/dsh/opencode
+- `sessionId` / `sessionFile` 是绑定到该名字的 agent 会话标识(可为空字符串)
+- 没有 `online` 字段;没有连接态/心跳字段
+
+### 消息记录(`/api/all`、`/api/thread`、`/api/message`)
+
+```json
+{ "seq":42, "id":"msg_...", "ts":"2026-12-19T...", "from":"pi-a", "to":"pi-b",
+  "body":"...", "thread":"th_...", "ack":null, "received":null }
+```
+
+- `seq` 单调递增;`id` 全局唯一;`from`/`to` 都必须是已登记名字(`admin` 可代发)
+- 可选 `ack`(指向源消息 id 的 applied 标记)/`received`;读接口附 `ackState:{received,applied}`
+- 待投项在消息基础上多 `pendingSince`;插件 `takePending` 取走后从 `data/pending.json` 移除
+
+### 名字目录(`GET /api/names`)
+
+```json
+{ "names":["pi-a","claude-b"], "descriptions":{"pi-a":"..."} }
+```
+
+### 面板四词(UI 固定用词)
+
+**模板(template) / 会话(session) / 对话(thread) / 消息(message)**。
+面板数据源:`/api/names`、`/api/sessions`、`/api/all`、`/api/threads`、`/api/thread`、`/api/message`、
+`/api/instruction-template`、`/api/events`(SSE);写操作走 admin 凭证。
 
 ## 关键约定
 
-1. **online 定义唯一**: 单机 = activeSubscribers(收信任务订阅), 跨机 = 挂 hook / Go↔node 心跳。
-   `listSessions` 与 `isOnline` 必须同源(不能用旧心跳 TTL)。
-2. **name 节点内唯一**, addr 全局唯一(跨机用 addr 寻址, 单机用 name)。
-3. **零对话信息**: 中心面板/`/api/names`/`/api/events` 不含消息正文/历史(对话各本机)。
-4. **字段名固定**, 前端不加前缀改语义; 改字段要同步后端+前端+文档。
+1. **身份 = 显式 `from`**:`send_message` 带 `from` = 自己的名字;没有身份 header、没有 token、
+   没有 sessionId-in-header。
+2. **控制台独占名字管理**:agent 不能登记/绑定/撤销名字;MCP 只有 `list_names` + `send_message`。
+3. **单写者**:一个 sessionFile 只有拥有它的 agent 进程能写;agentlink 只排队 + 插件走原生入口注入。
+4. **无在线门禁**:消息发给已登记名字即入待投队列;未登记名字当场报错,零投递。
+5. **字段名固定**:前后端同名同义;改字段必须同步后端 + 面板 + 本文档。

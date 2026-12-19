@@ -17,10 +17,12 @@ agentlink 不再打开/驱动任何会话。
 | `src/agentlink.js` / `src/index.js` / `src/config.js` | 同名快照 | 撤下 SDK 前一刻的旧文件全文（含 `runAgentSession`、`--sdk`、sandbox/permissions/providers 配置） |
 | `test/` | `test/` | 旧 SDK 驱动/监工/隔离/单进程/远程等测试与 helpers（已不在 `npm test` 里） |
 | `package.json` | 根 `package.json` 快照 | 旧 SDK 依赖（claude-agent-sdk、codex-sdk、opencode/sdk、dsh-sdk-client、pi-coding-agent 等） |
+| `docs/` | `docs/` | 旧线决策/经验/SOP/参考调研文档全文(同步在线、SDK 直驱、跨机 Go、旧拓扑呈现、refs 等;含 `frozen/`、`old/`) |
+| `DESIGN.md` | 根 `DESIGN.md` | 归档前旧设计文档快照 |
 
 ## 说明
 
 - 归档文件不参与现行构建/测试，也不要在现行 `src/` 里 import 它们。
 - 旧测试原样保留相对导入（`../src/...`、`./helpers/...`），是历史快照；要重新启用需按原位置
   还原源码 + 依赖（参考 `package.json`）并从 git 历史恢复配合改动。
-- 旧 SDK 决策/经验文档仍在 `docs/`（SDK 升级 SOP、经验记录等），未随代码移动。
+- 旧线决策/经验文档已全部移到本目录 `docs/`（现行文档见根 `docs/README.md`）。

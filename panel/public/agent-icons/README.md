@@ -14,4 +14,4 @@
 
 admin/未知模板无图标 → 首字母徽标兜底(AgentAvatar.jsx)。
 加新模板: 放文件到此目录 + 在 AgentAvatar.jsx 的 AGENT_TEMPLATES 加一行(键与后端 session.agent 对齐)。
-| admin.svg | agentlink 系统(admin 调度台) | 本仓自制: 蓝底白屋/信箱, 与 favicon 同源 |
+| admin.svg | agentlink 系统(admin 调度台) | 本仓自制: 蓝底白屋, 与 favicon 同源 |

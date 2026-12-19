@@ -167,7 +167,7 @@ export default function App() {
  return list.filter((m) => m.to === filter || m.from === filter)
  }, [feed.data, filter])
 
- // 当前详情页要看的那条(在已拉全量窗口里按 id 找;找不到 = 已被读走销账)
+ // 当前详情页要看的那条(在已拉历史窗口里按 id 找;找不到 = 已超出历史窗或不在当前窗口)
  const detailMsg = detailId
  ? (feed.data?.messages ?? []).find((m) => m.id === detailId) ?? null
  : null

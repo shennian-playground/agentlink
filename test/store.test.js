@@ -1,7 +1,7 @@
 // store.test.js — Store 单元测试（纯逻辑，不碰网络）。
 // 断言按 src/store.js 的实际行为：
 //   register -> {name, registered:true}；重复/非法 THROWS
-//   unregister -> {name, unregistered:true}，并丢弃该名未读邮件
+//   unregister -> {name, unregistered:true}，并丢弃该名待投队列与绑定
 //   fanout -> 消息对象数组（取 .length 当 count）
 //   thread(id) -> 消息对象数组
 import { test, describe, beforeEach } from 'node:test';
@@ -61,16 +61,16 @@ describe('register / unregister', () => {
 const delivered = (st, name) => st.all({ limit: 1000 }).filter((m) => m.to === name);
 const deliveredCount = (st, name) => delivered(st, name).length;
 
-describe('send / 同步在线投递(I17)', () => {
+describe('send / 消息投递与待投队列', () => {
   let s;
   beforeEach(() => { s = tmp(); s.register('a'); s.register('b'); });
 
-  test('一对一：只有收件人收到', () => {
+  test('一对一：只有目标名字收到', () => {
     s.fanout({ from: 'a', to: 'b', body: 'hi' });
     assert.equal(deliveredCount(s, 'b'), 1);
     assert.equal(deliveredCount(s, 'a'), 0);
   });
-  test('扇出：N 个独立一对一，每个收件人各一份', () => {
+  test('扇出：N 个独立一对一，每个目标名字各一份', () => {
     s.register('c'); s.register('d');
     const msgs = s.fanout({ from: 'a', to: ['b', 'c', 'd'], body: 'fan' });
     assert.equal(msgs.length, 3);
@@ -83,9 +83,9 @@ describe('send / 同步在线投递(I17)', () => {
     const msgs = s.fanout({ from: 'a', to: ['b', 'c'], body: 'fan' });
     assert.equal(msgs[0].thread, msgs[1].thread);
   });
-  test('无 ack 回收(I17):投递即落地 transcript,ack 是 no-op', () => {
+  test('无 ack 回收:投递即进历史窗+待投队列,ack 是 no-op', () => {
     const m = s.fanout({ from: 'a', to: 'b', body: 'once' })[0];
-    assert.equal(s.ack('b', [m.id]), 0, 'I17 无销账');
+    assert.equal(s.ack('b', [m.id]), 0, 'ack 为空实现');
     assert.equal(deliveredCount(s, 'b'), 1, '历史窗里仍在(面板可见)');
   });
   test('投递只看自己的线', () => {
@@ -105,18 +105,18 @@ describe('send / 同步在线投递(I17)', () => {
     assert.equal(t.length, 3);
     assert.ok(t.every((m) => m.thread === th));
   });
-  test('未登记收件人拒绝；已登记但未订阅（离线）仍可投递', () => {
+  test('未登记名字拒绝；已登记名字即可投递', () => {
     assert.throws(() => s.fanout({ from: 'a', to: 'zzz', body: 'blind' }), /unknown name/);
     assert.equal(deliveredCount(s, 'zzz'), 0, '不投递不留痕');
     // 未登记混入扇出: 整批拒绝
     assert.throws(() => s.fanout({ from: 'a', to: ['b', 'zzz'], body: 'x' }), /unknown name/);
     assert.equal(deliveredCount(s, 'b'), 0, '全量预检, 零投递');
-    // 已登记但无订阅 (markInactive) 仍投递, 进 transcript
+    // 已登记名字即可投递, 进历史窗+待投队列
     s.register('off');
     s.fanout({ from: 'a', to: 'off', body: 'stored' });
-    assert.equal(deliveredCount(s, 'off'), 1, '登记名字离线也收进历史');
+    assert.equal(deliveredCount(s, 'off'), 1, '已登记名字即进入待投队列与历史');
   });
-  test('已登记名字不依赖心跳/在线标记: 随时可投递到历史', () => {
+  test('已登记名字不依赖 lastSeen 活动时间: 随时可投递', () => {
     const sess = s.sessions.get('b');
     sess.lastSeen = Date.now() - 200_000;
     s.fanout({ from: 'a', to: 'b', body: 'delivered anyway' });
@@ -125,8 +125,8 @@ describe('send / 同步在线投递(I17)', () => {
   });
 });
 
-describe('unregister(I17)', () => {
-  test('注销后节点离线不可达(不影响历史窗)', () => {
+describe('unregister / 撤销名字', () => {
+  test('撤销后名字从目录消失(不影响历史窗)', () => {
     const s = tmp(); s.register('a'); s.register('b');
     s.fanout({ from: 'a', to: 'b', body: 'for b' });
     assert.equal(deliveredCount(s, 'b'), 1);
@@ -136,15 +136,15 @@ describe('unregister(I17)', () => {
 });
 
 describe('append-only transcript(观察层)', () => {
-  test('all() 读历史窗:ack 销账后仍能查全历史(默认内存)', () => {
+  test('all() 读历史窗:ack 为空实现,全量历史仍可查(默认内存)', () => {
     const s = tmp(); s.register('a'); s.register('b');
     const m = s.fanout({ from: 'a', to: 'b', body: 'hi' })[0];
-    s.ack('b', [m.id]);            // I17 no-op
+    s.ack('b', [m.id]);            // 兼容空实现
     assert.equal(deliveredCount(s, 'b'), 1);
     // 但内存历史窗里还在,面板全量可见
     assert.equal(s.all().length, 1);
     assert.equal(s.all()[0].id, m.id);
-    // getMessage 回退到历史窗(详情页能开已读消息)
+    // getMessage 从历史窗取消息(详情页可开)
     assert.ok(s.getMessage(m.id));
   });
   test('默认内存-only:重启后历史清空(不落盘)', () => {
@@ -161,9 +161,9 @@ describe('append-only transcript(观察层)', () => {
     const s1 = new Store(dir, { logFile: true }); s1.register('a'); s1.register('b');
     const m1 = s1.fanout({ from: 'a', to: 'b', body: 'first' })[0];
     const m2 = s1.fanout({ from: 'a', to: 'b', body: 'second' })[0];
-    s1.ack('b', [m1.id, m2.id]);   // 销账后未读集清空
+    s1.ack('b', [m1.id, m2.id]);   // 兼容空实现
     const s2 = new Store(dir, { logFile: true });   // 模拟重启(开日志)
-    assert.equal(s2.all().length, 2); // 单进程语义: 收信任务订阅才在线(非心跳)
+    assert.equal(s2.all().length, 2); // --log: 历史窗落盘重启仍在
     const m3 = s2.fanout({ from: 'a', to: 'b', body: 'third' })[0];
     assert.equal(m3.seq, 3, '落盘重启: seq 接着旧最大值, 不撞号');
   });
@@ -187,7 +187,7 @@ describe('双 ACK(received / applied)', () => {
     const s = tmp(); s.register('a'); s.register('b');
     const m = s.fanout({ from: 'a', to: 'b', body: 'task' })[0];
     const st = s.ackState(m);
-    assert.equal(st.received, true, '落地到收件人信箱 = 收到');
+    assert.equal(st.received, true, '消息落地即视为 received');
     assert.equal(st.applied, false);
   });
   test('接收方回发 applied 标记后,源消息 applied=true', () => {
@@ -199,7 +199,7 @@ describe('双 ACK(received / applied)', () => {
     assert.equal(st.applied, true);
     assert.ok(st.ackMsg && st.ackMsg.ack === m.id);
   });
-  test('received 显式标记(比落地更强)', () => {
+  test('received 显式标记', () => {
     const s = tmp(); s.register('a'); s.register('b');
     const m = s.fanout({ from: 'a', to: 'b', body: 'task' })[0];
     s.addMessage({ from: 'b', to: 'a', body: '', thread: m.thread, received: m.id });

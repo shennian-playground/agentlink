@@ -1,6 +1,6 @@
 // mcp.test.js — MCP endpoint tests (name as identity: `from` = your name).
 // 覆盖：initialize、tools/list（list_names/send_message）、
-// 显式 from 发消息、未登记名字报错、缺 from 报错、下线收件人报错、旧工具已移除。
+// 显式 from 发消息、未登记名字报错、缺 from 报错、旧工具已移除。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -90,8 +90,8 @@ describe('MCP 身份：from = 自己的名字（控制台绑定，显式传参�
     assert.match(toolText(fake), /unknown name/i);
   });
 
-  test('send_message: 收件人未登记 → 报 unknown name；已登记但未订阅仍可投递', async () => {
-    const r = await toolCall('send_message', { from: 'bob', to: 'nobody-online', body: 'x' });
+  test('send_message: 目标名字未登记 → 报 unknown name；已登记名字即可投递', async () => {
+    const r = await toolCall('send_message', { from: 'bob', to: 'nobody', body: 'x' });
     assert.equal(r.result.isError, true, JSON.stringify(r));
     assert.match(toolText(r), /unknown name/i);
     issue('carol'); // 已登记但没 markActive（未订阅）

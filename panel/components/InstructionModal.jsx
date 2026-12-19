@@ -1,6 +1,6 @@
 // InstructionModal.jsx — 在面板控制台里编辑「接收方 agent 的预设提示词模板」。
-// 人类不用开 vim: 顶栏点「模板」→ 这里改 → 存 → daemon 重启(或下轮)即生效。
-// 语义: 存到 data/instruction-template.json(daemon 优先读它); 没改过则回读仓内默认。
+// 人类不用开 vim: 顶栏点「模板」→ 这里改 → 存盘 → 下一次注入读取新模板。
+// 语义: 存到 data/instruction-template.json(控制台改过的版本); 没改过则回读仓内默认。
 import { useEffect, useState } from 'react'
 
 export default function InstructionModal({ open, api, onClose }) {
@@ -46,7 +46,7 @@ export default function InstructionModal({ open, api, onClose }) {
  {/* 头 */}
  <div className="px-4 py-3 border-b border-[#eceef0] flex items-center gap-2 shrink-0">
  <span className="text-[14px] font-semibold text-[#1f2329]">预设提示词模板</span>
- <span className="text-[11px] text-[#8a8f99]">接收方 agent 启动时注入 · 改完存盘, daemon 重启即生效</span>
+ <span className="text-[11px] text-[#8a8f99]">随注入消息附带的回复/交接约定 · 改完存盘即生效</span>
  <button onClick={onClose} aria-label="关闭" className="ml-auto text-[#8a8f99] hover:text-[#0e9ed4]">
  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" d="M6 6l12 12M18 6 6 18"/></svg>
  </button>
@@ -55,7 +55,7 @@ export default function InstructionModal({ open, api, onClose }) {
  {/* 可编辑区 */}
  <div className="flex-1 min-h-0 overflow-auto p-4 space-y-2.5">
  <p className="text-[11.5px] text-[#8a8f99] leading-relaxed">
- 这是喂给每个接收方 agent 的「信箱操作契约」。改完点「保存」, 写入 <code className="text-[#0e9ed4]">data/instruction-template.json</code>;
+ 这是喂给每个接收方 agent 的「回复与交接约定」指令模板。改完点「保存」, 写入 <code className="text-[#0e9ed4]">data/instruction-template.json</code>;
  没改过就显示仓内默认 <code className="text-[#8a8f99]">templates/receiver-instruction.md</code>。
  想整份换成自己的, 直接在这里改写; 想追加一条, 末尾加行即可。
  </p>
