@@ -132,8 +132,8 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     assert.match(calls[0].msg.content, /来自 claude-a/);
     assert.match(calls[0].msg.content, /pi injection test/);
     assert.match(calls[0].msg.content, /thread=th_pi/);
-    assert.match(calls[0].msg.content, /^\[agentlink pi-a: 想回就自己调 send_message\(from:"pi-a",to,body\)/);
-    assert.doesNotMatch(calls[0].msg.content, / id=msg_/);
+    assert.match(calls[0].msg.content, /^\[来自 claude-a thread=th_pi\]\npi injection test$/);
+    assert.doesNotMatch(calls[0].msg.content, / id=msg_|agentlink pi-a:|send_message/);
     assert.deepEqual(calls[0].opts, { triggerTurn: true, deliverAs: 'followUp' });
     // 队列已被取走
     const next = await post(base, '/plugin/next', { name: 'pi-a', wait: 0 });
@@ -167,7 +167,7 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
       await sleep(150);
       await send('claude-a', 'pi-auto', 'auto-resolved injection');
       await waitFor(() => calls.length > 0, { label: 'pi auto-resolve sendMessage' });
-      assert.match(calls[0].msg.content, /^\[agentlink pi-auto:/);
+      assert.match(calls[0].msg.content, /^\[来自 claude-a thread=th_[^\]]+\]\nauto-resolved injection$/);
       assert.match(calls[0].msg.content, /auto-resolved injection/);
       assert.deepEqual(calls[0].opts, { triggerTurn: true, deliverAs: 'followUp' });
       const next = await post(base, '/plugin/next', { name: 'pi-auto', wait: 0 });
@@ -211,16 +211,16 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
       await handlers.agent_settled({});
       await waitFor(() => calls.length > 0, { label: 'pi settled sendMessage' });
       assert.equal(calls.length, 1);
-      assert.match(calls[0].msg.content, /^\[agentlink pi-a:/);
-      assert.match(calls[0].msg.content, /arrived mid-turn/);
+      assert.match(calls[0].msg.content, /^\[来自 claude-a thread=th_busy\]\narrived mid-turn$/);
+      assert.doesNotMatch(calls[0].msg.content, /agentlink|send_message/);
       assert.deepEqual(calls[0].opts, { triggerTurn: true, deliverAs: 'followUp' });
-      // 同一会话后续注入不再重复提醒头, 也不带随机消息 id
+      // 后续消息同样只带来源+正文, 不带随机消息 id/提醒头
       await handlers.agent_settled({});
       await sleep(100);
       await send('claude-a', 'pi-a', 'second turn', 'th_busy');
       await waitFor(() => calls.length > 1, { label: 'pi second sendMessage' });
       assert.match(calls[1].msg.content, /^\[来自 claude-a thread=th_busy\]\nsecond turn$/);
-      assert.doesNotMatch(calls[1].msg.content, /\[agentlink pi-a:| id=msg_/);
+      assert.doesNotMatch(calls[1].msg.content, /agentlink|send_message| id=msg_/);
       await handlers.session_shutdown();
     } finally {
       process.env.AGENTLINK_URL = prevUrl;

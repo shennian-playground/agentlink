@@ -49,10 +49,8 @@ agentlink store
   deliverAs: "followUp" })` 立刻起一轮。`agent_start`→`agent_settled` 期间不取新件；若轮询在忙切换瞬间
   已把消息取回，就留在扩展内存里，等 `agent_settled` 再注入（不塞 agent 进程内的易失 followUp 队列——
   pi-web 跑多轮/重载时那条队列可能丢）。`session_shutdown` 停止。
-- 注入格式尽量小：首次注入带一条短提醒 `[agentlink <name>: 想回就自己调 send_message(from:"<name>",to,body)，不回就不用管]`，
-  之后不再重复；每条消息只有 `[来自 <from> thread=<thread>]
-<body>`，**不注入随机消息 id**（交接需要的 id 已写在消息体里）。
-  其余桥（Codex/OpenCode/DSH）同样只带 `[来自 ... thread=...]`。
+- 注入格式尽量小：不加提醒头、不加规则说明；每条消息只有 `[来自 <from> thread=<thread>]` + 换行 + 正文（thread 仅用于回信归组）。
+  **不注入随机消息 id**（交接需要的 id 已写在消息体里）。其余桥（Codex/OpenCode/DSH/Claude）同样只带 `[来自 ... thread=...]`。
 - 需要 Node 20+（全局 `fetch`）。名字还没绑定时每 2s 重查一次绑定表，不打扰。
 - 可选环境变量：`AGENTLINK_URL`（默认 `http://127.0.0.1:7777`）、`AGENTLINK_WAIT`（默认 30s）。
 

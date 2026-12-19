@@ -61,10 +61,7 @@ export function createHandler(api, _opts = {}) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.7.0' },
         instructions:
-          'agentlink：控制台登记名字并绑定会话；你只负责 list_names / send_message(显式传 from=自己的名字)。 ' +
-          '消息只 pairwise；to 可传名字数组扇出为各自独立 1:1。 ' +
-          '发给已登记名字的消息：对端空闲即注入其会话，忙或未打开则留在 relay 待投队列，稍后补投。 ' +
-          '回复也只能由你自己调 send_message 发。',
+          'agentlink：名字=地址+发送者。send_message 显式传 from=自己的名字；消息只 pairwise，to 可传数组扇出；回复由自己发。',
       };
     },
 
