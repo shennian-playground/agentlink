@@ -260,11 +260,14 @@ mock HTTP/CLI)。覆盖核心 store/server、MCP 2 工具面、插件队列、�
 
 ---
 
-## 跨机实验层(保留,非单机插件主线)
+## 跨机实验层(同一套队列语义)
 
-`go/relay/`(Go 单二进制中转)与 `src/agentlink.js` 的 `attachRemoteBridge` 保留为可选的跨机实验层,
-用于在两台机器之间按 `node/name` 地址转递消息;它沿用独立的 node 连接态协议,不是单机插件队列主线的一部分。
-单机协作用插件主线即可。
+`go/relay/`(Go 单二进制中转)与 `src/agentlink.js` 的 `attachRemoteBridge` 是可选跨机实验层,
+语义与单机主线一致: **目录 + 待投队列 + `/plugin/next` 取件**,没有在线/离线、心跳或 hook 订阅。
+跨机地址带机器前缀 `addr = node/name`;发给已登记地址即入中转待投队列,本机桥长轮询取走后
+`store.addMessage` 进本地队列(历史各本机记)。中转可选设置 `AGENTLINK_DATA_DIR` 把目录+队列
+持久化到 `relay-state.json`。本机 relay 用 `AGENTLINK_REMOTE_URL` / `AGENTLINK_NODE` /
+`AGENTLINK_CLUSTER_SECRET` 接入。细节见 [`go/README.md`](go/README.md)。
 
 ---
 

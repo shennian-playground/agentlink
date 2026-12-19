@@ -1,25 +1,28 @@
 // agentlink 跨机中转服务器(单二进制, 零第三方依赖, 无头纯后端)。
 //
-// 兼容 node 侧现有 HTTP 协议, 使 node daemon/client 零改动(只加
-// AGENTLINK_CLUSTER_SECRET)就能连过来。这是"drop-in 替换" node relay 的跨机版。
+// 与单机插件主线同一套语义: 名字目录 + 待投队列 + /plugin/next 取件。
+// 区别只是跨机地址带机器前缀: addr = node/name(节点内名字唯一)。
 //
-// 用途: 多台机器上的 node daemon 各注册一个名字, 经本中转互发消息。
-//   信令 = 注册 + 在线目录 + 路由;  鉴权 = 集群共享密钥(方案 A)。
-//   投递 = 同步在线(对方在线才投, 离线当场 404), 与单机 I17 一致。
+//	信令 = 目录登记 + 路由; 鉴权 = 集群共享密钥;
+//	投递 = 发给已登记地址即入该地址待投队列, 对方插件长轮询取走;
+//	没有在线/离线判定、没有心跳、没有 hook/next。
+//	历史仍由各本机 relay 记(Go 中转只排队, 不存放历史/不推消息正文给面板)。
 //
 // 启动:
-//   AGENTLINK_CLUSTER_SECRET=xxx AGENTLINK_HOST=0.0.0.0 go run ./go/relay
-//   (不设 secret = 不鉴权, 单机兼容; 不设 host = 0.0.0.0 默认跨机)
+//
+//	AGENTLINK_CLUSTER_SECRET=xxx AGENTLINK_HOST=0.0.0.0 go run ./go/relay
+//	(不设 secret = 不鉴权, 单机兼容; 不设 host = 0.0.0.0 默认跨机)
 //
 // 协议(均 JSON):
-//   GET  /health             -> {"ok":true,"uptime":N}
-//   POST /api/register       -> {"name":...}   ; 重名 409
-//   POST /api/unregister     -> {"name":...}
-//   GET  /api/names          -> {"names":[...],"descriptions":{...}}
-//   GET  /api/lookup?name=X  -> {"name":"X","registered":bool}
-//   POST /api/heartbeat      -> {"name":...,"online":bool}
-//   POST /hook/next          -> 长轮询 {"continue":bool,"waited":N,"thread":?,"message":?,"messages":[...]}
-//   POST /api/send           -> {"thread":...,"to":[...],"count":N} ; 离线收件人 404
+//
+//	GET  /health             -> {"ok":true,"uptime":N}
+//	POST /api/register       -> {"name":...}   ; 重名 409
+//	POST /api/unregister     -> {"name":...}
+//	GET  /api/names          -> {"nodes":[...],"names":[...],"descriptions":{...}}
+//	GET  /api/lookup?name=X  -> {"name":"X","registered":bool}
+//	POST /plugin/next        -> 长轮询 {"continue":bool,"waited":N,"messages":[...]}
+//	POST /api/send           -> {"thread":...,"to":[...],"count":N} ; 未登记地址 404
+//	(旧 /hook/next、/api/heartbeat 已移除 -> 410 Gone)
 package main
 
 import (
@@ -33,6 +36,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -68,7 +72,7 @@ func validName(s string) bool {
 }
 
 type node struct {
-	nodeID    string // 节点(机器/实例)标识, 全局唯一(服务器登记, 机器持久)
+	nodeID    string // 机器/实例前缀(跨机地址 node/name 的 node 段)
 	name      string // 节点内唯一
 	desc      string
 	agent     string
@@ -76,20 +80,18 @@ type node struct {
 	cwd       string
 	status    string
 	role      string // 节点级授权: admin / relay / agent(参照 EasyTier CredentialGrant)
-	lastSeen  time.Time
-	hooking   bool // 正挂 /hook/next = 在线(长轮询期间也算在线)
 
 	mu      sync.Mutex
 	pending []Message
-	signal  chan struct{} // 有信唤醒等待者(容量 1, 非阻塞发)
+	signal  chan struct{} // 有新待投消息时唤醒等待中的 /plugin/next(容量 1, 非阻塞发)
 }
 
-// addr 返回完整地址 "nodeID/name"(多机显示/寻址用)。
+// addr 返回跨机地址 "nodeID/name"(目录显示/寻址用)。
 func (n *node) addr() string {
 	return nodeAddr(n.nodeID, n.name)
 }
 
-// nodeAddr 拼接完整地址 "nodeID/name"。单机退化(local/空) 无节点前缀。
+// nodeAddr 拼接跨机地址 "nodeID/name"。单机退化(local/空) 无节点前缀。
 func nodeAddr(nodeID, name string) string {
 	if nodeID == "" || nodeID == "local" {
 		return name
@@ -100,12 +102,13 @@ func nodeAddr(nodeID, name string) string {
 // ---------- 服务器 ----------
 
 type Server struct {
-	mu          sync.Mutex
-	machines    map[string]map[string]*node // nodeID -> {name -> node}; 名字节点内唯一
-	secret      []byte                      // 集群共享密钥; nil = 不鉴权(单机兼容)
-	started     time.Time
-	adminTok    string
-	sseClients  map[chan map[string]any]struct{} // 节点状态 SSE(中心运维面板实时)
+	mu         sync.Mutex
+	machines   map[string]map[string]*node // nodeID -> {name -> node}; 名字节点内唯一
+	secret     []byte                      // 集群共享密钥; nil = 不鉴权(单机兼容)
+	started    time.Time
+	adminTok   string
+	sseClients map[chan map[string]any]struct{} // 目录变化 SSE(跨机中转面板实时)
+	statePath  string                           // 可选持久化: AGENTLINK_DATA_DIR/relay-state.json
 }
 
 func NewServer(secret string) *Server {
@@ -120,7 +123,101 @@ func NewServer(secret string) *Server {
 	if t := os.Getenv("AGENTLINK_ADMIN_TOKEN"); t != "" {
 		s.adminTok = t
 	}
+	// 待投队列持久化(可选): 设 AGENTLINK_DATA_DIR 时目录+队列存 relay-state.json, 重启不丢;
+	// 不设则只在进程内存(测试/临时中转)。
+	if dir := strings.TrimSpace(os.Getenv("AGENTLINK_DATA_DIR")); dir != "" {
+		s.statePath = filepath.Join(dir, "relay-state.json")
+		s.loadState()
+	}
 	return s
+}
+
+// ---------- 可选持久化(目录 + 待投队列) ----------
+
+type diskNode struct {
+	Description string    `json:"description,omitempty"`
+	Agent       string    `json:"agent,omitempty"`
+	SessionID   string    `json:"sessionId,omitempty"`
+	Cwd         string    `json:"cwd,omitempty"`
+	Status      string    `json:"status,omitempty"`
+	Role        string    `json:"role,omitempty"`
+	Pending     []Message `json:"pending,omitempty"`
+}
+
+type diskState struct {
+	Nodes map[string]map[string]diskNode `json:"nodes"`
+}
+
+func (s *Server) loadState() {
+	b, err := os.ReadFile(s.statePath)
+	if err != nil {
+		return
+	}
+	var st diskState
+	if err := json.Unmarshal(b, &st); err != nil {
+		log.Printf("relay state load failed: %v", err)
+		return
+	}
+	for nid, m := range st.Nodes {
+		if s.machines[nid] == nil {
+			s.machines[nid] = make(map[string]*node)
+		}
+		for name, dn := range m {
+			role := dn.Role
+			if role == "" {
+				role = "agent"
+			}
+			s.machines[nid][name] = &node{
+				nodeID: nid, name: name, desc: dn.Description, agent: dn.Agent,
+				sessionID: dn.SessionID, cwd: dn.Cwd, status: dn.Status, role: role,
+				pending: append([]Message(nil), dn.Pending...),
+				signal:  make(chan struct{}, 1),
+			}
+		}
+	}
+}
+
+// saveLocked 在持有 s.mu 时调用; 先写临时文件再 rename(原子替换)。
+func (s *Server) saveLocked() {
+	if s.statePath == "" {
+		return
+	}
+	st := diskState{Nodes: make(map[string]map[string]diskNode)}
+	for nid, m := range s.machines {
+		st.Nodes[nid] = make(map[string]diskNode)
+		for name, n := range m {
+			n.mu.Lock()
+			pending := append([]Message(nil), n.pending...)
+			n.mu.Unlock()
+			st.Nodes[nid][name] = diskNode{
+				Description: n.desc, Agent: n.agent, SessionID: n.sessionID,
+				Cwd: n.cwd, Status: n.status, Role: n.role, Pending: pending,
+			}
+		}
+	}
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		log.Printf("relay state encode failed: %v", err)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(s.statePath), 0o755); err != nil {
+		log.Printf("relay state mkdir failed: %v", err)
+		return
+	}
+	tmp := s.statePath + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		log.Printf("relay state write failed: %v", err)
+		return
+	}
+	if err := os.Rename(tmp, s.statePath); err != nil {
+		log.Printf("relay state rename failed: %v", err)
+	}
+}
+
+func (s *Server) persist() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.saveLocked()
 }
 
 // ---------- 鉴权 ----------
@@ -134,22 +231,6 @@ func (s *Server) checkSecret(r *http.Request) bool {
 		return false
 	}
 	return hmac.Equal(got, s.secret) && subtle.ConstantTimeCompare(got, s.secret) == 1
-}
-
-// ---------- 在线判定 ----------
-
-// 在线 = 节点相对中心网关(Go)的连接活。跨机必须保活(Go↔node 心跳)。
-// hooking(挂 hook 长轮询) 或 lastSeen(节点连接心跳) 未超 TTL 即在线。
-// 这是网络层连接保活, 不是 agent 心跳(agent 忙闲自己排队, 中转不管)。
-const ttl = 120 * time.Second
-
-func (n *node) online(now time.Time) bool {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.hooking {
-		return true
-	}
-	return now.Sub(n.lastSeen) < ttl
 }
 
 // ---------- 注册/注销 ----------
@@ -195,10 +276,10 @@ func (s *Server) register(nodeID, name, desc, agent, sessionID, cwd, status, rol
 		cwd:       cwd,
 		status:    status,
 		role:      role,
-		lastSeen:  time.Now(),
 		signal:    make(chan struct{}, 1),
 	}
 	m[name] = n
+	s.saveLocked()
 	return n, nil
 }
 
@@ -226,10 +307,11 @@ func (s *Server) unregister(nodeID, name string) bool {
 	if len(m) == 0 {
 		delete(s.machines, nodeID)
 	}
+	s.saveLocked()
 	return true
 }
 
-// broadcast 把节点状态变化推给中心运维面板(SSE)。非阻塞, 面板挂就发。
+// broadcast 把目录变化推给跨机目录面板(SSE)。非阻塞, 面板挂就发。
 func (s *Server) broadcast(ev map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -241,11 +323,11 @@ func (s *Server) broadcast(ev map[string]any) {
 	}
 }
 
-// canUnregister 鉴权分级: 请求者(身份 nid/name)是 admin 或目标节点本人, 才可注销。
+// canUnregister 鉴权分级: 调用方(显式 from 解析出的 nid/name)是 admin 或目标本人, 才可撤销。
 func (s *Server) canUnregister(nid, name, targetNode, targetName string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// 本人注销(Bearer 身份 = 目标) 或 admin
+	// 本人撤销(from = 目标) 或 admin
 	if nid == targetNode && name == targetName {
 		return true
 	}
@@ -269,8 +351,8 @@ func (s *Server) canSend(nid, name string) bool {
 	return false
 }
 
-// 节点摘要(SSE 事件 + 目录都用)
-func nodeSummary(n *node, now time.Time) map[string]any {
+// 目录条目摘要(SSE 事件 + /api/names 都用; 不含在线字段, 零在线概念)
+func nodeSummary(n *node) map[string]any {
 	return map[string]any{
 		"node":        n.nodeID,
 		"name":        n.name,
@@ -281,7 +363,6 @@ func nodeSummary(n *node, now time.Time) map[string]any {
 		"cwd":         n.cwd,
 		"status":      n.status,
 		"role":        n.role,
-		"online":      n.online(now),
 	}
 }
 
@@ -305,96 +386,72 @@ func (s *Server) parseAddr(addr, senderNode string) (string, string) {
 	return senderNode, addr
 }
 
-// listNodes 返回全部节点(带 nodeID/online 字段), 供多机目录 + 中心运维面板展示。
+// listNodes 返回全部目录条目(跨机地址目录 + 中转面板展示; 无在线字段)。
 func (s *Server) listNodes() []map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]map[string]any, 0)
-	now := time.Now()
 	for _, m := range s.machines {
 		for _, n := range m {
-			out = append(out, nodeSummary(n, now))
+			out = append(out, nodeSummary(n))
 		}
 	}
 	return out
 }
 
-// ---------- 心跳 ----------
+// ---------- 投递(待投队列) ----------
 
-func (s *Server) touch(nodeID, name, agent, sessionID, cwd, status, desc string) *node {
-	n := s.get(nodeID, name)
-	if n == nil {
-		return nil
-	}
-	n.mu.Lock()
-	n.lastSeen = time.Now()
-	if agent != "" {
-		n.agent = agent
-	}
-	if sessionID != "" {
-		n.sessionID = sessionID
-	}
-	if cwd != "" {
-		n.cwd = cwd
-	}
-	if status != "" {
-		n.status = status
-	}
-	if desc != "" {
-		n.desc = desc
-	}
-	n.mu.Unlock()
-	return n
-}
-
-// ---------- 投递(同步在线) ----------
-
-var ErrOffline = errors.New("recipient is not online (node unreachable); message not delivered")
-
-// fanout 按 (nodeID,name) 寻址投递。to 数组每一项是 "nodeID/name" 或纯名字(同 senderNode)。
+// fanout 按跨机地址 (nodeID/name) 寻址: 先全量校验目标均已登记(任一未登记整批拒绝零投递),
+// 然后把消息追加到每个目标地址的待投队列(FIFO); 对方插件不在时消息留在队列里等取走。
+// From 保留发送方完整跨机地址(node/name), 便于接收方直接回信路由。
 func (s *Server) fanout(senderNode, senderName string, to []string, body, thread string) ([]Message, error) {
 	now := time.Now()
-	msgs := make([]Message, 0, len(to))
+	type resolved struct {
+		target string
+		n      *node
+	}
+	rs := make([]resolved, 0, len(to))
 	for _, target := range to {
 		tNode, tName := s.parseAddr(target, senderNode)
 		n := s.get(tNode, tName)
 		if n == nil {
-			return nil, fmt.Errorf("recipient %q is not online (node unreachable); message not delivered", target)
+			return nil, fmt.Errorf("unknown address %q (not registered); message not delivered", target)
 		}
-		if !n.online(now) {
-			return nil, fmt.Errorf("recipient %q is not online (node unreachable); message not delivered", n.addr())
-		}
+		rs = append(rs, resolved{target: target, n: n})
+	}
+	fromAddr := nodeAddr(senderNode, senderName)
+	msgs := make([]Message, 0, len(rs))
+	for _, r := range rs {
 		m := Message{
 			ID:     newID(),
-			From:   senderName,
-			To:     n.addr(),
+			From:   fromAddr,
+			To:     r.n.addr(),
 			Thread: thread,
 			Body:   body,
 			TS:     now.UnixMilli(),
 		}
-		n.mu.Lock()
-		n.pending = append(n.pending, m)
-		n.mu.Unlock()
+		r.n.mu.Lock()
+		r.n.pending = append(r.n.pending, m)
+		r.n.mu.Unlock()
 		select {
-		case n.signal <- struct{}{}:
+		case r.n.signal <- struct{}{}:
 		default:
 		}
 		msgs = append(msgs, m)
 	}
+	s.persist()
 	return msgs, nil
 }
 
-// ---------- 长轮询收信 ----------
+// ---------- /plugin/next 长轮询取件 ----------
 
-func (n *node) hookNext(wait time.Duration, limit int) ([]Message, bool) {
+func (s *Server) pluginNext(n *node, wait time.Duration, limit int) ([]Message, bool) {
 	n.mu.Lock()
-	n.hooking = true
-	n.lastSeen = time.Now()
 	if len(n.pending) > 0 {
 		msgs := take(n.pending, limit)
-		n.pending = nil
-		n.hooking = false
+		n.pending = n.pending[len(msgs):]
 		n.mu.Unlock()
+		s.persist()
 		return msgs, true
 	}
 	sig := n.signal
@@ -408,11 +465,11 @@ func (n *node) hookNext(wait time.Duration, limit int) ([]Message, bool) {
 	}
 
 	n.mu.Lock()
-	n.hooking = false
 	if len(n.pending) > 0 {
 		msgs := take(n.pending, limit)
-		n.pending = nil
+		n.pending = n.pending[len(msgs):]
 		n.mu.Unlock()
+		s.persist()
 		return msgs, true
 	}
 	n.mu.Unlock()
@@ -448,7 +505,7 @@ func (s *Server) handler() http.Handler {
 		writeJSON(w, 200, map[string]any{"ok": true, "uptime": time.Since(s.started).Seconds()})
 	})
 
-	// 中心运维面板(纯节点控制+运维, 零对话信息): 静态 HTML + /api/names + /api/events
+	// 跨机目录面板(纯目录+撤销, 零对话信息): 静态 HTML + /api/names + /api/events
 	mux.HandleFunc("/panel", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(panelHTML))
@@ -464,10 +521,12 @@ func (s *Server) handler() http.Handler {
 
 	mux.HandleFunc("/api/register", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			writeJSON(w, 405, map[string]any{"error": "POST only"}); return
+			writeJSON(w, 405, map[string]any{"error": "POST only"})
+			return
 		}
 		if !s.checkSecret(r) {
-			writeJSON(w, 401, map[string]any{"error": "cluster secret required"}); return
+			writeJSON(w, 401, map[string]any{"error": "cluster secret required"})
+			return
 		}
 		var b struct {
 			Name        string `json:"name"`
@@ -480,19 +539,22 @@ func (s *Server) handler() http.Handler {
 			Role        string `json:"role"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
-			writeJSON(w, 400, map[string]any{"error": "bad json"}); return
+			writeJSON(w, 400, map[string]any{"error": "bad json"})
+			return
 		}
 		// 防滥用(参照 EasyTier 权限由中心签发): 节点不能自报 admin——
 		// 注册 admin 角色必须带 X-Agentlink-Admin(部署者持有), 否则拒绝。
 		if b.Role == "admin" {
 			got := r.Header.Get("X-Agentlink-Admin")
 			if s.adminTok == "" || got != s.adminTok {
-				writeJSON(w, 403, map[string]any{"error": "forbidden: admin role requires AGENTLINK_ADMIN_TOKEN"}); return
+				writeJSON(w, 403, map[string]any{"error": "forbidden: admin role requires AGENTLINK_ADMIN_TOKEN"})
+				return
 			}
 		}
 		_, err := s.register(b.Node, b.Name, b.Description, b.Agent, b.SessionID, b.Cwd, b.Status, b.Role)
 		if err != nil {
-			writeJSON(w, 409, map[string]any{"error": err.Error()}); return
+			writeJSON(w, 409, map[string]any{"error": err.Error()})
+			return
 		}
 		s.broadcast(map[string]any{"type": "node_register", "addr": nodeAddr(b.Node, b.Name)})
 		writeJSON(w, 200, map[string]any{"name": b.Name, "node": b.Node})
@@ -500,24 +562,32 @@ func (s *Server) handler() http.Handler {
 
 	mux.HandleFunc("/api/unregister", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkSecret(r) {
-			writeJSON(w, 401, map[string]any{"error": "cluster secret required"}); return
+			writeJSON(w, 401, map[string]any{"error": "cluster secret required"})
+			return
 		}
-		nid, name := identity(r)
-		if name == "" {
-			writeJSON(w, 400, map[string]any{"error": "missing name"}); return
-		}
-		// 鉴权分级(参照 EasyTier grant): 只允许 admin 注销任何节点, 或注销自己(Bearer 身份)。
+		// 撤销名字: 显式 from = 调用方跨机地址(node/name); 默认撤销自己, 或 admin 撤销任意。
 		var b struct {
+			From string `json:"from"`
 			Node string `json:"node"`
 			Name string `json:"name"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&b)
+		if strings.TrimSpace(b.From) == "" {
+			writeJSON(w, 400, map[string]any{"error": `missing "from" (caller addr node/name)`})
+			return
+		}
+		nid, name := s.parseAddr(strings.TrimSpace(b.From), "local")
 		targetNode, targetName := b.Node, b.Name
 		if targetNode == "" && targetName == "" {
 			targetNode, targetName = nid, name
 		}
+		if targetName == "" {
+			writeJSON(w, 400, map[string]any{"error": "missing name"})
+			return
+		}
 		if !s.canUnregister(nid, name, targetNode, targetName) {
-			writeJSON(w, 403, map[string]any{"error": "forbidden: only admin or the node itself can unregister"}); return
+			writeJSON(w, 403, map[string]any{"error": "forbidden: only admin or the node itself can unregister"})
+			return
 		}
 		ok := s.unregister(targetNode, targetName)
 		if ok {
@@ -535,15 +605,16 @@ func (s *Server) handler() http.Handler {
 			names = append(names, addr)
 			descriptions[addr] = n["description"].(string)
 		}
-		// 兼容 node relay 的 /api/names(单机面板读 names/descriptions);
-		// 中心运维面板读 nodes(带 node/addr/online, 多机目录)。
+		// 跨机目录: nodes 带 node/name/addr/...; names/descriptions 兼容单机面板(聚合 addr)。
+		// 没有 online/连接态字段。
 		writeJSON(w, 200, map[string]any{"nodes": nodes, "names": names, "descriptions": descriptions})
 	})
 
 	mux.HandleFunc("/api/lookup", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("name")
 		if q == "" {
-			writeJSON(w, 400, map[string]any{"error": "missing name"}); return
+			writeJSON(w, 400, map[string]any{"error": "missing name"})
+			return
 		}
 		// q 是 "nodeID/name" 或纯名字(单机, node=local)
 		nid, name := s.parseAddr(q, "local")
@@ -551,35 +622,18 @@ func (s *Server) handler() http.Handler {
 		writeJSON(w, 200, map[string]any{"name": q, "registered": n != nil})
 	})
 
+	// 旧心跳/连接态端点已移除: 没有在线判定。
 	mux.HandleFunc("/api/heartbeat", func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkSecret(r) {
-			writeJSON(w, 401, map[string]any{"error": "cluster secret required"}); return
-		}
-		nid, name := identity(r)
-		if name == "" {
-			writeJSON(w, 400, map[string]any{"error": "missing name"}); return
-		}
-		var b struct {
-			Agent       string `json:"agent"`
-			SessionID   string `json:"sessionId"`
-			Cwd         string `json:"cwd"`
-			Status      string `json:"status"`
-			Description string `json:"description"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&b)
-		n := s.touch(nid, name, b.Agent, b.SessionID, b.Cwd, b.Status, b.Description)
-		if n == nil {
-			writeJSON(w, 200, map[string]any{"name": name, "node": nid, "online": false}); return
-		}
-		writeJSON(w, 200, map[string]any{"name": name, "node": nid, "online": true})
+		writeJSON(w, 410, map[string]any{"error": "gone: no online/heartbeat concept; names stay registered until withdrawn"})
 	})
 
-	// 节点状态 SSE: 中心运维面板实时看节点注册/注销/在线变化。
+	// 目录变化 SSE: 跨机中转面板实时看名字登记/撤销。
 	// 公开读(与 node relay /api/events 一致), 但只推节点状态, 零对话信息。
 	mux.HandleFunc("/api/events", func(w http.ResponseWriter, r *http.Request) {
 		fl, ok := w.(http.Flusher)
 		if !ok {
-			writeJSON(w, 500, map[string]any{"error": "streaming unsupported"}); return
+			writeJSON(w, 500, map[string]any{"error": "streaming unsupported"})
+			return
 		}
 		w.Header().Set("content-type", "text/event-stream")
 		w.Header().Set("cache-control", "no-cache")
@@ -612,122 +666,122 @@ func (s *Server) handler() http.Handler {
 		}
 	})
 
+	// 旧 hook/next 已移除: 跨机桥与单机插件一致, 走 /plugin/next 取待投队列。
 	mux.HandleFunc("/hook/next", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			writeJSON(w, 405, map[string]any{"error": "POST only"}); return
+		writeJSON(w, 410, map[string]any{"error": "gone: use /plugin/next (queue pull); no online/hook subscription"})
+	})
+
+	mux.HandleFunc("/plugin/next", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost && r.Method != http.MethodGet {
+			writeJSON(w, 405, map[string]any{"error": "GET or POST only"})
+			return
 		}
 		if !s.checkSecret(r) {
-			writeJSON(w, 401, map[string]any{"error": "cluster secret required"}); return
-		}
-		nid, name := identity(r)
-		if name == "" {
-			writeJSON(w, 400, map[string]any{"error": "missing name"}); return
-		}
-		n := s.get(nid, name)
-		if n == nil {
-			writeJSON(w, 404, map[string]any{"error": "not registered"}); return
+			writeJSON(w, 401, map[string]any{"error": "cluster secret required"})
+			return
 		}
 		var b struct {
-			Wait  int `json:"wait"`
-			Limit int `json:"limit"`
+			Name  string `json:"name"`
+			Wait  int    `json:"wait"`
+			Limit int    `json:"limit"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&b)
+		if r.Method == http.MethodPost {
+			_ = json.NewDecoder(r.Body).Decode(&b)
+		} else {
+			b.Name = r.URL.Query().Get("name")
+			if v := r.URL.Query().Get("wait"); v != "" {
+				_, _ = fmt.Sscanf(v, "%d", &b.Wait)
+			}
+			if v := r.URL.Query().Get("limit"); v != "" {
+				_, _ = fmt.Sscanf(v, "%d", &b.Limit)
+			}
+		}
+		// 显式 name = 要取件的跨机地址(node/name); 纯名字退化到 local。
+		addr := strings.TrimSpace(b.Name)
+		if addr == "" {
+			writeJSON(w, 400, map[string]any{"error": `missing "name" (addr node/name)`})
+			return
+		}
+		nid, name := s.parseAddr(addr, "local")
+		n := s.get(nid, name)
+		if n == nil {
+			writeJSON(w, 404, map[string]any{"error": "unknown address (not registered)"})
+			return
+		}
 		wait := time.Duration(b.Wait) * time.Second
 		if wait <= 0 {
 			wait = 60 * time.Second
 		}
 		limit := b.Limit
 		if limit <= 0 {
-			limit = 1
+			limit = 10
 		}
-		msgs, got := n.hookNext(wait, limit)
+		msgs, got := s.pluginNext(n, wait, limit)
 		if !got {
 			writeJSON(w, 200, map[string]any{"continue": false, "waited": b.Wait})
 			return
 		}
-		text := ""
-		parts := make([]string, len(msgs))
-		for i, m := range msgs {
-			parts[i] = fmt.Sprintf("[from %s] %s", m.From, m.Body)
-		}
-		text = strings.Join(parts, "\n")
 		writeJSON(w, 200, map[string]any{
 			"continue": true,
 			"waited":   b.Wait,
-			"thread":   msgs[0].Thread,
-			"message":  text,
 			"messages": msgs,
 		})
 	})
 
 	mux.HandleFunc("/api/send", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			writeJSON(w, 405, map[string]any{"error": "POST only"}); return
+			writeJSON(w, 405, map[string]any{"error": "POST only"})
+			return
 		}
 		if !s.checkSecret(r) {
-			writeJSON(w, 401, map[string]any{"error": "cluster secret required"}); return
+			writeJSON(w, 401, map[string]any{"error": "cluster secret required"})
+			return
 		}
 		var b struct {
+			From   string `json:"from"`
 			To     any    `json:"to"`
 			Body   string `json:"body"`
 			Thread string `json:"thread"`
-			From   string `json:"from"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
-			writeJSON(w, 400, map[string]any{"error": "bad json"}); return
+			writeJSON(w, 400, map[string]any{"error": "bad json"})
+			return
+		}
+		if strings.TrimSpace(b.From) == "" {
+			writeJSON(w, 400, map[string]any{"error": `missing "from" (your addr node/name)`})
+			return
 		}
 		targets := parseTargets(b.To)
 		if len(targets) == 0 {
-			writeJSON(w, 400, map[string]any{"error": `missing "to" (a peer name or an array)`}); return
+			writeJSON(w, 400, map[string]any{"error": `missing "to" (a peer name or an array)`})
+			return
 		}
 		if b.Body == "" {
-			writeJSON(w, 400, map[string]any{"error": `missing "body"`}); return
+			writeJSON(w, 400, map[string]any{"error": `missing "body"`})
+			return
 		}
-		from := bearer(r)
-		if from == "" {
-			from = b.From
-		}
-		senderNode := "local"
-		if nid, _ := identity(r); nid != "" {
-			senderNode = nid
-		}
-		// from 可能是 "nodeID/name", 剥离成纯名字(消息里只存名字)
-		if i := strings.Index(from, "/"); i >= 0 {
-			from = from[i+1:]
-		}
+		// 身份 = 显式 from(跨机地址 node/name); 集群密钥另走 X-Agentlink-Secret 传输鉴权。
+		from := strings.TrimSpace(b.From)
+		senderNode, fromName := s.parseAddr(from, "local")
 		// 发送者必须在目录(防未注册节点冒用发信) + role 允许(agent/admin 可发信)
-		if !s.canSend(senderNode, from) {
-			writeJSON(w, 403, map[string]any{"error": "forbidden: sender not registered or role cannot send"}); return
+		// 目标未登记整批拒绝零投递; 已登记即入对方待投队列(不看在线)。
+		if !s.canSend(senderNode, fromName) {
+			writeJSON(w, 403, map[string]any{"error": "forbidden: sender not registered or role cannot send"})
+			return
 		}
-		msgs, err := s.fanout(senderNode, from, targets, b.Body, b.Thread)
+		msgs, err := s.fanout(senderNode, fromName, targets, b.Body, b.Thread)
 		if err != nil {
-			writeJSON(w, 404, map[string]any{"error": err.Error()}); return
+			writeJSON(w, 404, map[string]any{"error": err.Error()})
+			return
 		}
-		writeJSON(w, 200, map[string]any{"thread": msgs[0].Thread, "to": msgs[0].To, "count": len(msgs)})
+		tos := make([]string, len(msgs))
+		for i, m := range msgs {
+			tos[i] = m.To
+		}
+		writeJSON(w, 200, map[string]any{"thread": msgs[0].Thread, "to": tos, "count": len(msgs)})
 	})
 
 	return mux
-}
-
-func bearer(r *http.Request) string {
-	a := r.Header.Get("Authorization")
-	if strings.HasPrefix(a, "Bearer ") {
-		return strings.TrimSpace(a[7:])
-	}
-	return ""
-}
-
-// identity 解析 Bearer 头为 (nodeID, name)。
-// 跨机 Bearer = "nodeID/name"; 单机 Bearer = "name"(node 默认 "local")。
-func identity(r *http.Request) (string, string) {
-	b := bearer(r)
-	if b == "" {
-		return "", ""
-	}
-	if i := strings.Index(b, "/"); i >= 0 {
-		return b[:i], b[i+1:]
-	}
-	return "local", b
 }
 
 func parseTargets(to any) []string {
@@ -763,7 +817,7 @@ func main() {
 	secret := os.Getenv("AGENTLINK_CLUSTER_SECRET")
 	s := NewServer(secret)
 	addr := host + ":" + port
-	log.Printf("agentlink relay (go) listening on %s (secret: %v)", addr, secret != "")
+	log.Printf("agentlink relay (go) listening on %s (secret: %v, state: %s)", addr, secret != "", s.statePath)
 	if err := http.ListenAndServe(addr, s.handler()); err != nil {
 		log.Fatal(err)
 	}

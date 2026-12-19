@@ -9,12 +9,12 @@ export class Client {
     this.name = name || '';
     this.admin = admin || '';
     this.clusterSecret = clusterSecret || process.env.AGENTLINK_CLUSTER_SECRET || '';
-    // 节点 ID(机器/实例)。跨机(设了 node)时身份 = "nodeID/name"; 单机不设 = 纯名字(兼容 Go 中转)。
+    // 跨机地址前缀(机器/实例)。设了 node 时跨机身份 = "nodeID/name"; 单机不设 = 纯名字。
     this.node = node || process.env.AGENTLINK_NODE || '';
   }
 
-  _cred() {
-    // 跨机(Go 中转)凭据 = nodeID/name; 单机 = 名字。
+  _ident() {
+    // 跨机(Go 中转)身份 = nodeID/name; 单机 = 纯名字(集群密钥另走 X-Agentlink-Secret 传输鉴权)。
     return this.node ? `${this.node}/${this.name}` : this.name;
   }
 
@@ -23,7 +23,7 @@ export class Client {
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     try {
       const h = { 'content-type': 'application/json', accept: 'application/json' };
-      const cred = admin ? (this.admin || this._cred()) : this._cred();
+      const cred = admin ? (this.admin || this._ident()) : this._ident();
       if (cred) h.authorization = 'Bearer ' + cred;
       if (this.clusterSecret) h['x-agentlink-secret'] = this.clusterSecret;
       const res = await fetch(this.url + pathname, {
@@ -78,9 +78,13 @@ export class Client {
   }
   message(id) { return this._req('GET', '/api/message?id=' + encodeURIComponent(id)); }
   thread(id) { return this._req('GET', '/api/thread?id=' + encodeURIComponent(id)); }
-  // 跨机 Go 中转桥协议用: 长轮询中转 /hook/next 取远程消息(不是本机插件队列)。
+  // 跨机 Go 中转桥协议用: 长轮询中转 /plugin/next 取指向本地址的待投消息(显式 name=node/name)。
   next({ wait = 60, limit = 1 } = {}) {
-    return this._req('POST', '/hook/next', { body: { wait, limit }, timeoutMs: (wait + 20) * 1000 });
+    return this._req('POST', '/plugin/next', { body: { name: this._ident(), wait, limit }, timeoutMs: (wait + 20) * 1000 });
+  }
+  // 跨机 Go 中转桥退出: 从 Go 目录撤销本地址(node/name), 需集群密钥 + 显式 from。
+  unregisterRemote() {
+    return this._req('POST', '/api/unregister', { body: { from: this._ident() } });
   }
 }
 

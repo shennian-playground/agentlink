@@ -111,8 +111,17 @@ Thread   一组消息的归组键 + 可命名标题(thread-titles.json)
 
 ---
 
-## 7. 跨机 Go 中转(独立实验层,非主线)
+## 7. 跨机 Go 中转(实验层,与主线同队列语义)
 
-`go/relay/` + `src/agentlink.js:attachRemoteBridge` 保留为跨机实验,使用独立的
-`node/name` 与连接协议;不与单机插件队列主线混用。主线演进不受它约束。
+`go/relay/` + `src/agentlink.js:attachRemoteBridge` 是可选跨机实验层,不再用在线/心跳/hook 模型:
+
+- 跨机地址 `addr = node/name`(机器前缀保证同名可跨机共存);显式 `from` 为发送方跨机地址。
+- 中转只做目录 + 每地址 FIFO 待投队列:`/api/send` 校验目标已登记即入队;`/plugin/next` 长轮询取走。
+  未登记地址整批拒绝 404;没有在线/离线门禁。
+- 本机桥对本机每个名字各起一个 `/plugin/next` 循环,取到后 `store.addMessage` 进本地待投队列
+  (`from` 保留远程完整地址,`to` 剥成纯本地名);出向发非本地地址经 `/api/send` 交中转。
+- 历史仍由各本机 relay 记;Go 中转不带历史、目录面板零对话信息。可选 `AGENTLINK_DATA_DIR`
+  把目录+待投队列持久化到 `relay-state.json`(原子写),未设则仅进程内存。
+- 旧 `/hook/next`、`/api/heartbeat` 返回 410;旧在线/心跳代码已删。
+
 说明见 [`go/README.md`](go/README.md)。

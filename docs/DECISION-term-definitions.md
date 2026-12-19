@@ -1,8 +1,8 @@
 # DECISION: 术语与字段定义(现行标准)
 
 **日期**: 2026-12-19(插件主线重定稿;取代 2026-12-17 的 node/online 版本)
-**适用范围**: 单机插件主线(relay + 面板 + 各 agent 进程内插件)。
-跨机 Go 中转是独立实验层,它的 `node/addr` 协议不在本文定义范围。
+**适用范围**: 单机插件主线(relay + 面板 + 各 agent 进程内插件)与跨机 Go 中转实验层。
+跨机只多 `node` 地址前缀与中转侧待投队列,语义与单机一致(无在线/心跳/hook)。
 
 ## 核心术语
 
@@ -22,12 +22,16 @@
 | **交接 handoff** | 调度台发起:发一条带交接约定的指令消息 + 建对话 + 命名,要求接收方做完回 applied 标记 | admin only |
 | **admin 凭证** | 控制台写操作(登记/绑定/撤销/改名/模板/handoff)用的管理口令 | 与 agent 身份无关;agent 发消息只看 `from` |
 | **投递拓扑** | 面板呈现:节点 = 名字,有向边 = 投递方向/量 | 不把 1:1 投递伪装成群聊气泡 |
+| **节点 node(仅跨机)** | 机器/实例前缀段,如 `macA`;单机不出现 | 跨机地址的第一段;不是在线状态 |
+| **跨机地址 addr** | `addr = node/name`,单机退化为纯 `name` | 跨机目录/路由用 `node/name`;名字仍节点内唯一,同名可在不同节点共存 |
+| **中转待投队列(跨机)** | Go 中转按每个 `addr` 维护 FIFO 待投队列;可选 `AGENTLINK_DATA_DIR/relay-state.json` 持久化 | 消息只由本机桥 `/plugin/next` 取走;Go 中转不存历史、无在线/心跳 |
 
 ### 已废弃并移除的旧术语(不要再使用)
 
 旧线(见 `archive/old/`)的"信箱 / 邮箱 / 收信任务 / 收件 / 发件 / 未读集 / 已读 `read` / 销账 /
 在线 / 离线 / 心跳 / 种子 / mailbox / daemon 代驱动 / 名字即 token 凭证"全部废止。
-对应旧端点只保留明确拒绝:`/api/unread`、`/api/inbox` → 410 Gone;旧 MCP 工具
+对应旧端点只保留明确拒绝:`/api/unread`、`/api/inbox` → 410 Gone(跨机中转的 `/hook/next`、
+`/api/heartbeat` → 410 Gone);旧 MCP 工具
 (`register`/`unregister`/`whoami`/`unread_count`/`listen`/`read`)已删除。
 `status` / `lastSeen` 字段为兼容而保留:`status` 只是控制台标签(默认 `active`),`lastSeen` 只是
 最近活动时间(排序用),**都不表示在线**。
@@ -63,6 +67,17 @@
 { "names":["pi-a","claude-b"], "descriptions":{"pi-a":"..."} }
 ```
 
+跨机 Go 中转 `/api/names` 另带目录条目 `nodes`(无在线字段):
+
+```json
+{ "nodes":[{"node":"macA","name":"pi-a","addr":"macA/pi-a",
+  "description":"","agent":"pi","sessionId":"","cwd":"","status":"","role":"agent"}],
+  "names":["macA/pi-a"], "descriptions":{"macA/pi-a":""} }
+```
+
+跨机消息:`from = 发送方 addr`(如 `macA/pi-a`),`to = 目标 addr`;本机桥入本地 store 时
+`to` 剥成纯本地名,`from` 保留完整 addr 便于直接回信。
+
 ### 面板四词(UI 固定用词)
 
 **模板(template) / 会话(session) / 对话(thread) / 消息(message)**。
@@ -71,9 +86,10 @@
 
 ## 关键约定
 
-1. **身份 = 显式 `from`**:`send_message` 带 `from` = 自己的名字;没有身份 header、没有 token、
-   没有 sessionId-in-header。
+1. **身份 = 显式 `from`**:`send_message` 带 `from` = 自己的名字(跨机为 `node/name`);没有身份 header、
+   没有身份 token、没有 sessionId-in-header。跨机传输鉴权另用集群共享密钥 `X-Agentlink-Secret`。
 2. **控制台独占名字管理**:agent 不能登记/绑定/撤销名字;MCP 只有 `list_names` + `send_message`。
+   跨机中转侧本地桥的登记/撤销由控制台启停的桥代做(cluster secret + 显式 `from`)。
 3. **单写者**:一个 sessionFile 只有拥有它的 agent 进程能写;agentlink 只排队 + 插件走原生入口注入。
 4. **无在线门禁**:消息发给已登记名字即入待投队列;未登记名字当场报错,零投递。
 5. **字段名固定**:前后端同名同义;改字段必须同步后端 + 面板 + 本文档。

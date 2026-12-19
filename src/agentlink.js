@@ -20,14 +20,14 @@ import { Client } from './client.js';
 
 // ---------- 跨机桥(store <-> Go 中转) ----------
 //
-// 单进程连 Go 中转(纯投递)。两个方向:
-//   出: 本地 agent 发信给「非本地」名字 -> 经 Go 中转 send(nodeId/name)
-//   入: 挂 Go 中转 hook/next -> 收到远程消息 -> store.addMessage
-// 本地名字注册到 Go 中转(register node/name, 集群密钥)。
-// 历史: 各本机 store 记(Go 中转纯投递不存)。
+// 单进程连 Go 中转(目录 + 待投队列, 与单机插件主线同一套语义)。两个方向:
+//   出: 本地 agent 发信给「非本地」地址 node/name -> 经 Go 中转 /api/send 入对方待投队列
+//   入: 每个本地名走 Go 中转 /plugin/next 长轮询取待投消息 -> store.addMessage 进本地队列
+// 本地名字登记到 Go 中转(register node/name, 集群密钥); 撤销时注销。
+// 没有在线/离线判定; 历史: 各本机 store 记(Go 中转只排队, 不存历史)。
 export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', clusterSecret, log = console.error }) {
   let stopping = false;
-  const clients = new Map(); // name -> Client(nodeId/name), 每本地名一个 hook 循环
+  const clients = new Map(); // name -> Client(nodeId/name), 每本地名一个 /plugin/next 长轮询循环
 
   // 出: 包装 store.fanout, 目标非本地则经中转
   const origFanout = store.fanout.bind(store);
@@ -36,22 +36,25 @@ export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', cluster
     const localTargets = targets.filter((t) => store.registered.has(String(t)));
     const remoteTargets = targets.filter((t) => !store.registered.has(String(t)));
     if (remoteTargets.length === 0) return origFanout({ from, to: localTargets, body, thread });
-    // 远程: 目标已含 '/' (nodeId/name) 直接用, 否则拼本机 nodeId
+    // 远程: 目标已含 '/' (nodeId/name) 直接用, 否则拼本机 nodeId。
+    // 发送方客户端必须对应 from; 中转按显式 from=nodeId/from 校验登记与 role。
     const th = thread;
-    const promises = remoteTargets.map(async (t) => {
-      const target = String(t).includes('/') ? String(t) : `${nodeId}/${t}`;
-      const sender = clients.get(String(t)) || clients.values().next().value;
-      return sender.send({ to: target, body, thread: th });
-    });
-    return Promise.all(promises).then((rs) => {
-      const all = [...rs];
+    const fromName = String(from).includes('/') ? String(from).split('/').slice(1).join('/') : String(from);
+    const sender = clients.get(fromName);
+    if (!sender) return Promise.reject(new Error(`no local bridge client for from="${from}"`));
+    const fromAddr = `${nodeId}/${fromName}`;
+    // 一次调用把远程目标数组交给 Go 中转: 中转全量预检, 任一地址未登记整批拒绝零投递。
+    const remoteAddrs = remoteTargets.map((t) => (String(t).includes('/') ? String(t) : `${nodeId}/${t}`));
+    return sender.send({ from: fromAddr, to: remoteAddrs, body, thread: th }).then((r) => {
+      const tos = Array.isArray(r?.to) ? r.to : [r?.to];
+      const all = tos.map((to) => ({ thread: r?.thread || th || '', to }));
       if (localTargets.length) all.push(...origFanout({ from, to: localTargets, body, thread: th }));
       return all;
     });
   };
 
-  // 入: 每本地名一个中转 hook 循环, 收远程信 -> 本地 store
-  const loop = async (c, name) => {
+  // 入: 每本地名一个中转 /plugin/next 长轮询, 取到待投消息 -> 本地 store 队列
+  const loop = async (c) => {
     while (!stopping) {
       try {
         const r = await c.next({ wait: 60, limit: 20 });
@@ -59,6 +62,7 @@ export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', cluster
         for (const m of r.messages) {
           const localTo = String(m.to || '').includes('/') ? String(m.to).split('/').slice(1).join('/') : String(m.to);
           if (store.registered.has(localTo)) {
+            // from 保留远程完整地址 node/name, 本机 agent 可直接回信路由
             store.addMessage({ from: m.from, to: localTo, body: m.body, thread: m.thread, id: m.id });
           }
         }
@@ -80,9 +84,12 @@ export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', cluster
       } catch (e) {
         log('[bridge] 注册到中转失败:', e.message || e);
       }
-      loop(c, name);
+      loop(c);
     },
-    async dispose() { stopping = true; },
+    async dispose() {
+      stopping = true;
+      await Promise.all([...clients.values()].map((c) => c.unregisterRemote().catch(() => {})));
+    },
   };
 }
 
