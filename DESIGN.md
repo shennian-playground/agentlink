@@ -62,6 +62,7 @@
 | 名字注册/注销/查号暴露为 MCP 工具 | 低频管理动作;占每轮工具 schema;交给控制台 |
 | 名字放进配置 header/token | 配置写死身份不可复用;显式 `from` 即可 |
 | 会话内自动回复/自动 ACK | 制造假对话;回复和 applied 标记只由 agent 自己发 |
+| 插件取件租约/ACK 重投、按名字持久游标 | 聊天消息可重发;引入队列状态、超时/重试、重复注入,消耗额外注意力/token;权衡见 [`docs/DECISION-plugin-delivery-reliability.md`](docs/DECISION-plugin-delivery-reliability.md) |
 
 ---
 

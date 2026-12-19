@@ -11,6 +11,7 @@
 |---|---|
 | [`../DESIGN.md`](../DESIGN.md) | **现行设计**:只登记名字 + 排队;单写者原则;各 agent 进程内插件原生注入 |
 | [`DECISION-term-definitions.md`](DECISION-term-definitions.md) | **术语与字段定义**:名字 / 绑定 / 会话 / 对话 / 模板 / 消息 / 待投队列;前后端字段对照 |
+| [`DECISION-plugin-delivery-reliability.md`](DECISION-plugin-delivery-reliability.md) | **取件可靠性权衡**:为何保持取走即出队,不引入租约/ACK 重投;注意力/token/侵入性成本与残余风险 |
 | [`../plugins/README.md`](../plugins/README.md) | 五种 agent 的注入插件/桥安装与协议(Pi / Claude / Codex / OpenCode / DSH) |
 | [`../go/README.md`](../go/README.md) | 跨机 Go 中转实验层(同队列语义:`node/name` 地址 + `/plugin/next`;无在线/心跳) |
 
