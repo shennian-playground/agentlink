@@ -207,7 +207,7 @@ handoff 都在控制台/CLI 做(admin only),不占 agent 上下文、不暴露�
 - `agents[]` 是启动清单:启动时只登记名字,不打开/不驱动会话文件;名字 ↔ sessionId/sessionFile 由控制台绑定。
 - `--log` 时消息历史落盘到 `data/transcript.jsonl`,面板历史重启仍在;否则历史只在内存窗口(默认 5000 条)。
 - admin 凭证:启动时自动生成/读取 `data/admin.json`,或用 `AGENTLINK_ADMIN_TOKEN` 固定;`node src/index.js admin` 可打印。
-- 环境变量:`AGENTLINK_HOST`、`AGENTLINK_PORT`、`AGENTLINK_DATA_DIR`、`AGENTLINK_ADMIN_TOKEN`、`AGENTLINK_AGENTS`(JSON 数组,覆盖留空配置)。
+- 环境变量:`AGENTLINK_HOST`、`AGENTLINK_PORT`、`AGENTLINK_DATA`(数据目录；Go 中转用 `AGENTLINK_DATA_DIR`)、`AGENTLINK_ADMIN_TOKEN`、`AGENTLINK_AGENTS`(JSON 数组,覆盖留空配置)。
 - 其他无关开关:`AGENTLINK_MODE=sdk` 或 `--sdk` 已被明确拒绝(SDK 直驱在 `archive/old/`)。
 
 ---
@@ -215,18 +215,22 @@ handoff 都在控制台/CLI 做(admin only),不占 agent 上下文、不暴露�
 ## CLI 速查
 
 ```bash
-node src/index.js serve [--config <file>] [--port 7777] [--log]
-node src/index.js admin
-node src/index.js add-name <name> [--agent pi] [--description ...]
-node src/index.js bind <name> --session-file <file> [--session-id <id>] [--agent pi] [--cwd ...]
+node src/index.js serve [--log]                      # host/port/data 用 AGENTLINK_HOST / AGENTLINK_PORT / AGENTLINK_DATA
+node src/index.js admin                              # 打印/生成控制台凭证
+node src/index.js add-name <name> [--desc "..."] [--agent pi] [--session-file <file>] [--cwd <dir>]
+node src/index.js bind <name> [--session <sessionId>] [--session-file <file>] [--agent pi] [--desc "..."] [--cwd <dir>]
 node src/index.js unbind <name>
 node src/index.js remove-name <name>
 node src/index.js names
 node src/index.js lookup <name>
 node src/index.js send --from <name> --to <name|a,b> --body "..." [--thread <id>]
-node src/index.js config <show|set|validate> ...
+node src/index.js mcp '<jsonrpc>'                     # 往 /mcp 打一条 JSON-RPC(调试)
+node src/index.js config <show|path|get|set|unset|check> ...
 node src/index.js status
 ```
+
+- `bind` 的会话 id 也可用 `AGENTLINK_SESSION` 环境变量传；admin 凭证依次取 `AGENTLINK_ADMIN_TOKEN` → `data/admin.json`。
+- `send` 的 `from` 缺省取 `AGENTLINK_NAME`；`--to` 逗号分隔时逐个 1:1 扇出。
 
 `agentlink` / `doctor` / `version` / `--sdk` / `unread` / `inbox` / `next` 子命令已归档或移除,执行会报错退出。
 
