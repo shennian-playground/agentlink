@@ -178,6 +178,48 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     }
   });
 
+  test('Pi: 忙时取回的消息不丢(不塞 followUp 队列), 缓冲到 agent_settled 再注入', async () => {
+    const prevUrl = process.env.AGENTLINK_URL;
+    const prevName = process.env.AGENTLINK_NAME;
+    const prevWait = process.env.AGENTLINK_WAIT;
+    process.env.AGENTLINK_URL = base;
+    process.env.AGENTLINK_NAME = 'pi-a';
+    process.env.AGENTLINK_WAIT = '2';
+    try {
+      const mod = await import('../plugins/pi/agentlink.js?busy=1');
+      const handlers = {};
+      const calls = [];
+      const pi = {
+        on: (ev, fn) => { handlers[ev] = fn; },
+        sendMessage: (msg, opts) => { calls.push({ msg, opts }); },
+      };
+      mod.default(pi);
+      let busy = false;
+      const ctx = { isIdle: () => !busy };
+      await handlers.session_start({ reason: 'startup' }, ctx);
+      await sleep(100); // 轮询请求已在路上
+      busy = true;
+      await handlers.agent_start({});
+      await send('claude-a', 'pi-a', 'arrived mid-turn', 'th_busy');
+      await sleep(200);
+      assert.equal(calls.length, 0, 'agent 忙时绝不调用 pi.sendMessage');
+      const next = await post(base, '/plugin/next', { name: 'pi-a', wait: 0 });
+      assert.equal(next.json.continue, false, '消息已被插件取回并缓冲, 不在 relay 队列里');
+      busy = false;
+      await handlers.agent_settled({});
+      await waitFor(() => calls.length > 0, { label: 'pi settled sendMessage' });
+      assert.equal(calls.length, 1);
+      assert.match(calls[0].msg.content, /pi-a/);
+      assert.match(calls[0].msg.content, /arrived mid-turn/);
+      assert.deepEqual(calls[0].opts, { triggerTurn: true, deliverAs: 'followUp' });
+      await handlers.session_shutdown();
+    } finally {
+      process.env.AGENTLINK_URL = prevUrl;
+      process.env.AGENTLINK_NAME = prevName;
+      process.env.AGENTLINK_WAIT = prevWait;
+    }
+  });
+
   const claudeHook = join(ROOT, 'plugins', 'claude', 'agentlink-hook.mjs');
   const hook = (event, name, extra = {}) =>
     runCommandCollect(process.execPath, [claudeHook], {

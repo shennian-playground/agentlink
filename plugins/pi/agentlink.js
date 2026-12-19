@@ -91,8 +91,69 @@ async function resolveName(ctx, signal) {
 
 export default function agentlinkPlugin(pi) {
   let abort = null;
+  let current = null;
 
-  async function loop(ctx, ctl) {
+  const idleNow = (ctx, fallback) => {
+    try {
+      return typeof ctx?.isIdle === "function" ? Boolean(ctx.isIdle()) : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
+  function wake(state) {
+    for (const fn of state.waiters) fn();
+    state.waiters.clear();
+  }
+
+  function waitForIdle(state, signal) {
+    if (signal.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        state.waiters.delete(done);
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      state.waiters.add(done);
+      signal.addEventListener("abort", done, { once: true });
+    });
+  }
+
+  // 只在会话空闲时调用 pi.sendMessage(triggerTurn): 空闲状态下它会立刻起一轮。
+  // 忙时不把消息丢进 agent 的易失 followUp 队列, 而是留在插件内存; agent_settled
+  // (Pi 彻底停止自动续跑) 后再注入。极端情况下轮询在忙切换瞬间已取回消息, 也能缓冲补投。
+  function trySend(state) {
+    if (!current || current !== state || !state.idle || state.hold.length === 0) return;
+    if (!idleNow(state.ctx, state.idle)) {
+      state.idle = false;
+      return;
+    }
+    const batch = state.hold[0];
+    try {
+      pi.sendMessage(
+        {
+          customType: MESSAGE_TYPE,
+          content: render(batch.name, batch.messages),
+          display: true,
+          details: { messages: batch.messages },
+        },
+        { triggerTurn: true, deliverAs: "followUp" },
+      );
+      state.hold.shift();
+      // 触发的新一轮由 agent_start/agent_settled 驱动; 这里先标忙, 防止同一 tick 发第二条。
+      state.idle = false;
+    } catch {
+      // 发送失败: 保留 batch, 稍后重试(不丢已取出的消息)。
+      setTimeout(() => {
+        if (current !== state) return;
+        state.idle = idleNow(state.ctx, state.idle);
+        trySend(state);
+        wake(state);
+      }, RECONNECT_MS);
+    }
+  }
+
+  async function loop(ctx, state, ctl) {
     let name = "";
     try {
       while (!ctl.signal.aborted) {
@@ -103,22 +164,17 @@ export default function agentlinkPlugin(pi) {
             continue;
           }
         }
+        // 忙或还有已取回待补投的消息时, 不继续取件(队列本身持久留在 relay)。
+        if (!state.idle || state.hold.length > 0) {
+          await waitForIdle(state, ctl.signal);
+          continue;
+        }
         let messages = null;
         try {
           messages = await fetchNext(name, Math.max(0, Math.min(WAIT, 300)), ctl.signal);
           if (messages && messages.length > 0 && !ctl.signal.aborted) {
-            const content = render(name, messages);
-            // 空闲 → triggerTurn 立刻起一轮; 正在跑 → followUp 等本轮工具跑完再喂。
-            // 不写 session 文件, 只是往本进程自己的会话上下文里加一条消息。
-            pi.sendMessage(
-              {
-                customType: MESSAGE_TYPE,
-                content,
-                display: true,
-                details: { messages },
-              },
-              { triggerTurn: true, deliverAs: "followUp" },
-            );
+            state.hold.push({ name, messages });
+            trySend(state);
           }
         } catch {
           if (ctl.signal.aborted) break;
@@ -133,16 +189,37 @@ export default function agentlinkPlugin(pi) {
     }
   }
 
+  pi.on("agent_start", async () => {
+    if (!current) return;
+    current.idle = false;
+  });
+
+  pi.on("agent_settled", async () => {
+    const state = current;
+    if (!state) return;
+    state.idle = true;
+    trySend(state);
+    wake(state);
+  });
+
   pi.on("session_start", async (_event, ctx) => {
     abort?.abort();
     const ctl = new AbortController();
     abort = ctl;
+    const state = {
+      ctx,
+      idle: idleNow(ctx, true),
+      hold: [],
+      waiters: new Set(),
+    };
+    current = state;
     // 让 session_start 先返回, 再开始认名/轮询/注入(避免在启动钩子里同步塞消息)。
-    setTimeout(() => void loop(ctx, ctl), 0);
+    setTimeout(() => void loop(ctx, state, ctl), 0);
   });
 
   pi.on("session_shutdown", async () => {
     abort?.abort();
     abort = null;
+    current = null;
   });
 }

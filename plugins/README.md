@@ -45,8 +45,10 @@ agentlink store
   对照 relay 只读接口 `GET /api/sessions` 里控制台维护的 `名字 ↔ 会话` 绑定表自动认名
   （所以 pi-web 多会话也不需要把名字写进进程环境；repack/重启不需要重配名字）。
   绑好会话后 `/reload` 或新开 Pi 即可。
-- 行为：`session_start` 后台开始认名+轮询循环；收到消息调 `pi.sendMessage(..., { triggerTurn: true,
-  deliverAs: "followUp" })`（空闲立即起一轮，忙时等本轮工具跑完再喂）；`session_shutdown` 停止。
+- 行为：`session_start` 后台开始认名+轮询循环；**只在空闲时**调 `pi.sendMessage(..., { triggerTurn: true,
+  deliverAs: "followUp" })` 立刻起一轮。`agent_start`→`agent_settled` 期间不取新件；若轮询在忙切换瞬间
+  已把消息取回，就留在扩展内存里，等 `agent_settled` 再注入（不塞 agent 进程内的易失 followUp 队列——
+  pi-web 跑多轮/重载时那条队列可能丢）。`session_shutdown` 停止。
 - 需要 Node 20+（全局 `fetch`）。名字还没绑定时每 2s 重查一次绑定表，不打扰。
 - 可选环境变量：`AGENTLINK_URL`（默认 `http://127.0.0.1:7777`）、`AGENTLINK_WAIT`（默认 30s）。
 
