@@ -14,7 +14,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { startSingle } from '../src/agentlink.js';
 
 const ROOT = resolve(join(fileURLToPath(import.meta.url), '..', '..'));
-const MOCK_SDK = join(ROOT, 'test', 'helpers', 'mock-sdk.mjs');
 const GO_RELAY = join(ROOT, 'go', 'relay');
 const SECRET = 'test-cluster-secret';
 
@@ -40,8 +39,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'agentlink-go-'));
   goPort = 19000 + Math.floor(Math.random() * 1000);
-  process.env.PI_SDK_PATH = MOCK_SDK;
-  process.env.AGENTLINK_PI_NEW_SESSION = '1';
   // 起 Go 中转
   const out = join(dir, 'agentlink-go-relay');
   const r = spawnSync('go', ['build', '-o', out, '.'], { cwd: GO_RELAY, encoding: 'utf8' });
@@ -58,6 +55,7 @@ before(async () => {
   // 两台机器: 各一个单进程(relay+收信任务+桥), 连 Go 中转
   const mk = async (nodeId, port) => {
     const s = await startSingle({
+      mode: 'plugin',
       agents: [{ name: 'pi-a', driver: 'pi', cwd: dir }],
       host: '127.0.0.1', port, dataDir: join(dir, nodeId),
       remoteUrl: `http://127.0.0.1:${goPort}`, nodeId, clusterSecret: SECRET,

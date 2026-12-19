@@ -11,9 +11,6 @@ import { startServer } from './server.js';
 import { startSingle, agentsFromEnv } from './agentlink.js';
 import { loadConfig } from './config.js';
 import { Client, loadClientConfig, formatMessage } from './client.js';
-import { REQUIRED_API, REQUIRED_SESSION_API, probeSdk, readSdkVersion, sdkPkgPath, resolveSdkPath, BINDING } from './sdk-contract.js';
-import { probeAllDrivers } from './driver-contracts.js';
-import { getDriver } from './drivers/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -32,33 +29,32 @@ function usage() {
                                      控制台手写绑定：名字 ↔ 会话（同名改绑替换旧会话）
   node src/index.js unbind <name>    撤销名字（同时清启动项）
   node src/index.js remove-name <name>  同 unbind
-  node src/index.js lookup <name>    查名字是否已登记/在线
+  node src/index.js lookup <name>    查名字是否已登记
   node src/index.js names           列出已登记的名字（目录）
   node src/index.js send --from <name> --to <name|name,...> --body "..." [--thread <id>]
                                      发消息（from = 自己的名字；默认读 $AGENTLINK_NAME）
   node src/index.js mcp <jsonrpc>    POST one JSON-RPC line to /mcp (debug)
-  node src/index.js doctor           check all five driver SDKs (installed? API contract ok?)
-  (单机旧链路已冻结到 src/remote/，主链不再提供 agentlink 子命令)
+  (SDK 直驱链已归档到 archive/old/；仅支持插件模式)
   node src/index.js status           server health
   node src/index.js config show      打印生效配置(密钥打码)
   node src/index.js config path      配置文件路径
   node src/index.js config get <key> 取一个配置项(dot path, 如 server.port)
   node src/index.js config set <key> <value>  写配置(原子写, 落盘 agentlink.json)
   node src/index.js config unset <key>        删一个配置项
-  node src/index.js config check     校验配置(结构 + provider 引用)
+  node src/index.js config check     校验配置(结构 + agents 重名/未知 driver)
 
 server env:
   AGENTLINK_HOST         default 127.0.0.1 (0.0.0.0 = 跨网,已冻结方向)
   AGENTLINK_PORT         default 7777
   AGENTLINK_DATA         default ./data
-  AGENTLINK_MAX_WAIT     default 300 (seconds, /hook/next 的等待上限；事件推送不靠它)
+  AGENTLINK_MAX_WAIT     default 300 (seconds, waitFor 长轮询等待上限)
   AGENTLINK_ADMIN_TOKEN  optional: pin the console/admin credential
 
 The directory (registered names) is mirrored to disk so names survive a restart.
 Message HISTORY is in-memory only by default (ring buffer); pass --log to also
 append it to data/transcript.jsonl.
-Messages are pushed into subscribed agent sessions; the transcript is memory-only
-unless --log is passed.
+Messages are queued in data/pending.json and pulled by in-process plugins via /plugin/next;
+the transcript is memory-only unless --log is passed.
 
 client env:
   AGENTLINK_URL          default http://127.0.0.1:7777
@@ -174,13 +170,16 @@ async function main() {
     const port = config.server.port;
     const maxWait = config.server.maxWait;
 
-    // 单进程模式(用户设计): 配置了 agents 时, 一个进程全管
-    // (relay + 每 agent 一个agent 任务, 进程内直接订阅 store, 零 HTTP 轮询)。
-    // 未配置 agents = 纯 relay(兼容旧用法, 面板/观测照常)。
+    // 插件主线: 配置了 agents 时, serve 只起 relay + 登记名字/排队; 未配置 agents = 纯 relay。
     const agents = config.agents?.length ? config.agents : agentsFromEnv(process.env);
-    // 插件支线默认 plugin 模式: relay 只登记名字 + 排队; agent 进程内的插件(/plugin/next)自取注入。
-    // 想回到 SDK 进程内驱动: 加 --sdk 或 AGENTLINK_MODE=sdk (支线保留, 方便与主线合并/对照)。
-    const mode = String(process.env.AGENTLINK_MODE || (argv.includes('--sdk') ? 'sdk' : 'plugin')).toLowerCase() === 'sdk' ? 'sdk' : 'plugin';
+    // 插件主线: relay 只登记名字 + 排队; agent 进程内的插件(/plugin/next)自取注入。
+    // 旧 SDK 进程内直驱已整体归档到 archive/old/。
+    const requestedMode = String(process.env.AGENTLINK_MODE || (argv.includes('--sdk') ? 'sdk' : 'plugin')).toLowerCase();
+    if (requestedMode === 'sdk') {
+      console.error('[agentlink] SDK 直驱模式已撤下并归档到 archive/old/；现在只有插件模式(plugin)。');
+      process.exit(1);
+    }
+    const mode = 'plugin';
     if (agents.length > 0) {
       const { server } = await startSingle({
         agents, mode, host, port, dataDir: config.server.dataDir, persist, logFile, maxWait,
@@ -343,80 +342,9 @@ async function main() {
     return;
   }
 
-  // ---- version: agentlink 版本 ↔ 绑定的 Pi SDK 版本 ----
-  if (cmd === 'version' || cmd === '-v' || cmd === '--version') {
-    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    const bound = pkg.agentlink?.sdk ?? { package: BINDING.sdkPackage, expected: BINDING.expectedVersion };
-    // 探测实际装的 SDK（用 sdk-contract 同款解析，不碰 daemon）
-    let actual = null;
-    let sdkPath = null;
-    try {
-      sdkPath = resolveSdkPath(process.env);
-      if (sdkPath) actual = readSdkVersion(sdkPkgPath(sdkPath));
-    } catch { /* ignore */ }
-    const match = actual === bound.expected;
-    console.log(`agentlink   ${pkg.version}`);
-    console.log(`pi-sdk 绑定  ${bound.package} ${bound.expected}`);
-    console.log(`pi-sdk 实装  ${actual ?? '未找到'}`);
-    console.log(`匹配        ${actual == null ? '?' : match ? '✅ 是' : '⚠️  否（跑 npm test 确认 API 契约）'}`);
-    if (sdkPath) console.log(`sdk 路径    ${sdkPath}`);
-    return;
-  }
-
-  // ---- doctor: 诊断 SDK 契约（API 符号是否都在）----
-  if (cmd === 'doctor') {
-    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    console.log(`agentlink   ${pkg.version}`);
-    console.log('');
-    console.log('驱动 SDK 状态（五家官方 SDK）：');
-    const rows = await probeAllDrivers();
-    for (const r of rows) {
-      const mark = r.installed ? (r.ok ? '✅' : '⛔') : '—';
-      console.log(`  ${mark} ${r.name.padEnd(9)} ${r.pkg}`);
-      if (!r.ok && r.installed) console.log(`      ${r.missing.join('; ')}`);
-      if (!r.installed) console.log(`      未安装（npm install ${r.pkg}）`);
-    }
-    console.log('');
-
-    // 模型信号:各驱动的实际模型解析结果(沿用优先)
-    console.log('模型信号(沿用 > pin > 默认,见 DECISION-model-signal.md):');
-    for (const name of ['pi', 'claude', 'codex', 'dsh', 'opencode']) {
-      try {
-        const drv = await getDriver(name);
-        // 不实际建会话(太重),只打印该驱动的模型策略
-        console.log(`  ${name.padEnd(9)} 沿用原会话模型,显式 pin 才覆盖;描述方式: ${typeof drv.describeModel === 'function' ? '✅' : '—'}`);
-      } catch (e) {
-        console.log(`  ${name.padEnd(9)} ⚠️ ${e.message || e}`);
-      }
-    }
-    console.log('');
-    const bound = pkg.agentlink?.sdk ?? { package: BINDING.sdkPackage, expected: BINDING.expectedVersion };
-    const sdkPath = resolveSdkPath(process.env);
-    if (sdkPath) {
-      const sdk = await import(sdkPath);
-      const c = probeSdk(sdk);
-      const actual = readSdkVersion(sdkPkgPath(sdkPath));
-      console.log(`pi-sdk      ${actual ?? '?'}（期望 ${bound.expected}）`);
-      console.log(`路径        ${sdkPath}`);
-      console.log(`API 契约    ${c.ok ? '✅ 完整' : '⛔ 破裂'}`);
-      console.log(`  需要符号  ${REQUIRED_API.join(', ')}`);
-      console.log(`  session   ${REQUIRED_SESSION_API.join(', ')}`);
-      if (!c.ok) {
-        console.error(`  缺少      ${c.missing.join(', ')}`);
-        console.error('⛔ SDK 与本 agentlink 不兼容。降级 SDK 或升级 agentlink。');
-        process.exit(1);
-      }
-    } else {
-      console.log('pi-sdk      找不到（可选；用 AGENTLINK_DRIVER 选其他驱动）');
-    }
-    console.log('');
-    console.log('✅ 检查完成。');
-    return;
-  }
-
-  // ---- agentlink 单机多 agent 子命令已冻结(src/remote/agentlink-cli.js),主链不再提供 ----
-  if (cmd === 'agentlink') {
-    console.error('已冻结: 单机旧链路在 src/remote/（跨设备/旁路链，非主链）');
+  // ---- 单机旧链路与 SDK 直驱均已归档到 archive/old/ ----
+  if (cmd === 'agentlink' || cmd === 'doctor' || cmd === 'version' || cmd === '-v' || cmd === '--version') {
+    console.error('已归档: SDK 直驱/单机旧链路在 archive/old/（主链只保留插件模式）');
     process.exit(2);
   }
 

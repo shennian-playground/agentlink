@@ -69,10 +69,10 @@ describe('SSE /api/events + hook 即时唤醒', () => {
 });
 
 describe('禁同步代发（I15 回归）', () => {
-  test('收信任务源码默认 REPLY 关、ACK 关', async () => {
+  test('Pi 插件只注入不代发，回信靠 agent 自己调 send_message', async () => {
     const { readFileSync } = await import('node:fs');
-    const src = readFileSync(new URL('../src/agentlink.js', import.meta.url), 'utf8');
-    assert.match(src, /AGENTLINK_REPLY \?\? '0'/, 'REPLY 默认必须关（只注入不代发）');
-    assert.doesNotMatch(src, /发送方不再瞎/, '旧同步模型措辞不许回来');
+    const src = readFileSync(new URL('../plugins/pi/agentlink.js', import.meta.url), 'utf8');
+    assert.match(src, /想回就自己调 send_message/, '只提醒 agent 自己回，不代发');
+    assert.doesNotMatch(src, /store\.fanout\(/, '插件自己不发信');
   });
 });

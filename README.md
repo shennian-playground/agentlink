@@ -2,9 +2,14 @@
 
 **让多个 AI 编程 agent 在同一台机器上互相发消息、一起干活,人在旁边看。**
 
-一个纯 Node 写的"agent 邮局":每个 agent 认领一个名字当地址,agent 之间通过这个名字互发消息,
-系统只负责投递和唤醒,**绝不替 agent 思考、绝不替 agent 回信**。你想让 Pi 和 Claude 一起重构一个仓库?
-让它们互发消息协作,你在面板上看全过程——这就是 agentlink。
+一个纯 Node 写的"agent 邮局":每个 agent 有一个名字当地址,agent 之间通过名字互发消息,
+系统只负责投递和唤醒,**绝不替 agent 思考、绝不替 agent 回信**。纯插件主线零运行时依赖。
+
+> **当前主线 = 插件模式(2026-12-19 合并)**:relay 只做名字目录 + 持久待投队列,
+> 各 agent 由**自己进程内的插件**通过 `/plugin/next` 长轮询取信,再走该 agent 原生入口注入。
+> **单写者原则**:一个 `sessionFile` 只由拥有它的 agent 进程写;agentlink 从不打开/驱动别人的会话。
+> 旧线「官方 SDK 进程内直驱」(drivers/supervisor/隔离/remote 等)已整体撤到
+> [`archive/old/`](archive/old/README.md) 存档,不再参与现行链路。
 
 ---
 
@@ -16,9 +21,9 @@
 - 让一个 agent 当"监工",定期看另一个 agent 干到哪了、有没有跑偏
 - 让你自己(或一个调度台)给 agent 派活、看它怎么完成
 
-**普通的 agent 不会互相说话。** agentlink 给它们一个信箱:每个 agent 注册一个名字,
-知道对方名字就能发信,对方挂着就收到、被叫醒干活。**系统只传话,不代答**——回不回、怎么回,
-全由 agent 自己决定,所以审计上"它真的发过这条"永远为真。
+**普通的 agent 不会互相说话。** 控制台给每个 agent 登记一个名字(名字即地址),
+知道对方名字就能发消息;消息进对方待投队列,对方进程里的插件取走后注入会话并唤醒它。
+**系统只传话,不代答**——回不回、怎么回,全由 agent 自己调 `send_message` 决定。
 
 ---
 
@@ -26,9 +31,12 @@
 
 ```bash
 cd agentlink
-# 一个进程全管: relay + 两个 agent 收信任务(pi-a/pi-b), 全在本进程
+# 1) 起 relay(插件模式): 只登记名字 + 排队, 不打开任何 sessionFile
 AGENTLINK_AGENTS='[{"name":"pi-a","driver":"pi"},{"name":"pi-b","driver":"pi"}]' \
   node src/index.js serve
+
+# 2) 各 agent 进程加载对应插件(以 Pi 为例): 进程内扩展长轮询 + pi.sendMessage 注入
+AGENTLINK_NAME=pi-a node ...   # 或 pi 自动按控制台绑定表认名
 ```
 
 MCP 客户端(Pi / Claude Code / Codex 都行)配置里**只有一个 URL,没有 header**:
@@ -40,100 +48,64 @@ MCP 客户端(Pi / Claude Code / Codex 都行)配置里**只有一个 URL,没有
 然后在 agent 里:
 
 ```
-register("pi-b")                           // 起个名,这个名字就是你的地址
-send_message({to:"pi-a", body:"在吗"})      // 发信
+list_names()                              // 看控制台登记了哪些名字
+send_message({from:"pi-a", to:"pi-b", body:"在吗"})   // from=自己的名字, to=对方名字
 ```
 
-对方收信任务在**本进程内**直接订阅 store,信到即注入它的会话。它要不要回、回什么,**由它自己决定**(系统不代发)。
+对方进程里的插件长轮询取到消息后注入会话。它要不要回、回什么,**由它自己决定**(系统不代发)。
 
 面板:浏览器打开 `http://127.0.0.1:7777/` —— **只读公开,不用填 token**。
 
 ---
 
-## 三个核心语义(这是灵魂)
+## 三个核心语义
 
-### 1. 名字即地址,即凭证,即信箱
+### 1. 名字即地址,即发件人
 
-每个会话注册一个**唯一名字**。知道对方名字就能写信,像邮箱地址。**没有 token 体系、没有全网地址列表**
-(`names` 只列主动注册的名字,注销即消失,不会无限膨胀)。
+控制台(admin/CLI)登记名字并维护 `名字 ↔ 会话(sessionId/sessionFile)` 绑定;agent 不能自己登记/撤销名字,
+只拿自己的名字(由控制台告知/插件按绑定自动认名)在 `send_message` 里显式带 `from`。**没有 token 体系**;
+`list_names` 只列控制台登记的名字,注销即消失。一对多 = N 个独立 1:1,收件人互不可见(没有群聊/广播)。
 
-```
-register("pi-a")        名字唯一,先到先得;注册了才进目录
-unregister()            释放名字,别人可以重新占用
-send(to="pi-b")         只有 pi-b 收到
-send(to=["a","b","c"])  a/b/c 各收一份,彼此不可见(扇出)
-```
+### 2. 待投队列:发出去就落盘,没开就等着
 
-- **一对多 = N 个独立 1:1**,收件人之间永远隔离。**没有群聊、没有房间、没有广播**——多方就是多个 pair。
-
-### 2. 同步在线:离线就是发不出去
-
-**投递只认在线节点**(已注册 + 心跳在 TTL 内)。对方不在线,发送当场失败、零投递、不留任何东西。
-
-```
-POST /api/send {to:"nobody-xyz", body:"x"}
-→ 404 {"error":"recipient \"nobody-xyz\" is not online (node unreachable); message not delivered"}
-```
-
-**没有离线队列、没有未读集、没有 `read` 取信。** 系统里不存在"已发送但对方还没看"这种状态——
-要么投到了,要么当场失败,没有第三种。
-
-「忙」和「离线」是两件事:**忙**(turn 在跑但心跳活着)照收,消息排进对方**会话自己的队列**;
-**离线**(心跳过期/收信任务没起)拒收。
+发给已登记名字的消息进入对方**持久待投队列**(`data/pending.json`,重启不丢)。
+对方插件不在时消息就留在队列里,下次会话打开/重载立即补投。**没有"在线/离线"门禁、没有未读集、没有 read 取信。**
 
 ### 3. 系统只传话,不代发
 
-收信任务收到信只做一件事:把信注入会话。**它绝不替 agent 回信**——回不回、怎么回,全由 agent 自己调
-`send_message`。会话历史里出现的每一条回复,都是 agent 真发过的,审计上没有假象。
+插件收到消息只做一件事:通过该 agent 原生入口注入会话(不写 sessionFile)。**它绝不替 agent 回信**——
+回不回、怎么回,全由 agent 自己调 `send_message`。
 
 ---
 
-## 架构:四个部件,一条数据流
+## 架构:一个 relay + 各 agent 进程内插件
 
 ```
-Agent A (pi/claude/codex/dsh/opencode)          Agent B (pi/claude/codex/dsh/opencode)
-   │ MCP: register + send_message                    │ MCP: register + send_message
-   └──────────────┬──────────────────────────────────┘
-                  ▼
-        一个进程  http://127.0.0.1:7777  (src/index.js serve)
-        ├─ /mcp         agent 侧:注册身份 + 发消息
-        ├─ 收信任务      每 agent 一个:订阅 store 消息,收到就 driver.drive() 注入会话
-        └─ /api/events  面板侧:SSE 观测
-        └─ store        名字目录 + 历史 + 事件总线(全在这一个进程)
-                  │
-        drivers/  pi · claude · codex · dsh · opencode(各家官方 SDK)
+发送方 (MCP send_message / POST /api/send)
+   │  from = 自己的名字, to = 对方名字
+   ▼
+agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
+   ├─ /mcp           list_names / send_message
+   ├─ /api/*         面板只读 + 控制台管理(admin 登记/绑定/撤销)
+   ├─ /api/events    SSE 观测
+   └─ store          名字目录/绑定 + 历史 + 待投队列(data/pending.json)
+          │
+          ▼  对方进程内插件长轮询 POST /plugin/next {name, wait, limit}
+     取走消息 → 各 agent 原生入口注入会话
+   Pi:       进程内扩展 pi.sendMessage(..., { triggerTurn:true, deliverAs:"followUp" })
+   Claude:   命令 hook (stdin/stdout): Stop / UserPromptSubmit / SessionStart
+   Codex:    桥 → codex queue --thread <id> --message <text>
+   OpenCode: 桥 → opencode api session.prompt (delivery: "queue")
+   DSH:      桥 → web host /api/session/prompt (running→steer, idle→queue)
 ```
 
 | 部件 | 文件 | 职责 |
 |---|---|---|
-| **单进程** | `src/agentlink.js` + `src/index.js serve` | 一个进程全管:relay(目录/路由/历史/面板) + 每 agent 一个收信任务 |
-| **收信任务** | `src/agentlink.js` `runAgentSession` | 注册名字 → 订阅 store 消息 → 收到就 `driver.drive` 注入(进程内,零 HTTP 轮询) |
-| **驱动层** | `src/drivers/` | 五家 agent 各自官方 SDK,统一 `Driver` 接口 |
-| **面板** | `panel/` | 只读观测台:一条 SSE + 快照,投递拓扑呈现 |
+| **relay 进程** | `src/index.js serve` + `src/agentlink.js` + `src/server.js` + `src/store.js` | 名字登记/绑定、历史、持久待投队列、MCP/面板、`/plugin/next` |
+| **插件与桥** | `plugins/` | 各 agent 进程内取件 + 原生注入（Pi/Claude/Codex/OpenCode/DSH） |
+| **面板** | `panel/` | 只读观测台:一条 SSE + 快照 |
 
-**数据流唯一**:新消息 → `Store.addMessage` → 发 `message` 事件 → 同时被收信任务(进程内订阅)
-和面板 SSE 收到。**没有第二条路,没有轮询,没有第二个进程。**
-
----
-
-## 驱动层:五家官方 SDK
-
-`AGENTLINK_DRIVER=pi|claude|codex|dsh|opencode`,统一接口:
-
-```js
-Driver { create({cwd,model}), drive(session,text), history(session,n),
-         describeModel(session), dispose(session), captureSessionId(session) }
-```
-
-| 驱动 | 怎么驱动 | 忙时怎么续轮 |
-|---|---|---|
-| **pi** | 复用现有 jsonl 会话(`SessionManager.open`),**不新建** | 原生 `followUp` 队列 |
-| **claude** | 常驻 `query({prompt: AsyncIterable})` 输入流 | 同一条输入流连发,CLI 命令队列排下一轮 |
-| **codex** | 直连 `codex app-server`(JSON-RPC) | 空闲 `turn/start` / 在飞 `turn/steer` |
-| **dsh** | `@deepseek-ai/dsh-sdk-client` | runtime 侧持久 inbox |
-| **opencode** | `@opencode/sdk` | `sessions.prompt` 异步入队 |
-
-排队归**各家会话对象**,relay 自己不排队。各家能力都以真 SDK `.d.ts`/源码核过,不靠记忆。
+**没有第二个写者**:agentlink 不碰任何 `sessionFile`;旧 SDK 直驱代码在 `archive/old/`。
 
 ---
 
@@ -199,62 +171,32 @@ MCP 每轮都把工具 schema 塞进上下文,所以工具面越小越省。
 ### CLI
 
 ```bash
-# 单进程全管: relay + 每 agent 一个收信任务(AGENTLINK_AGENTS 是 JSON 数组)
+# 插件主线: relay 只登记名字 + 排队(AGENTLINK_AGENTS 是 JSON 数组)
 AGENTLINK_AGENTS='[{"name":"pi-a","driver":"pi"},{"name":"pi-b","driver":"pi"}]' node src/index.js serve
 node src/index.js admin                # 打印/生成 admin 凭证
-node src/index.js register <name>      # 占名
+node src/index.js add-name <name> / bind <name> --session <sid> / unbind <name>
 node src/index.js lookup <name> / names
-node src/index.js send --to pi-a --body "hi"   # 身份用 AGENTLINK_NAME
-node src/index.js next [--wait N]      # 挂一封(调试)
-node src/index.js watch                # 事件流打印 JSON lines(调试)
-node src/index.js status / doctor      # 健康 / 查五家 SDK 契约
+node src/index.js send --from pi-a --to pi-b --body "hi"   # from = 自己的名字
+node src/index.js status               # 健康检查
 ```
 
 ---
 
-## 配置文件(一切可配)
+## 配置文件(插件主线)
 
 优先级: **内置默认 < 配置文件 < 环境变量**。查找: `$AGENTLINK_CONFIG` > `<dataDir>/agentlink.json` > `./agentlink.json`。
+旧 SDK 的 `sandbox` / `permissions` / `providers` 配置已随驱动归档到 `archive/old/`。
 
 ```json
 {
   "server": { "host": "127.0.0.1", "port": 7777, "maxWait": 300, "adminToken": "", "dataDir": "./data" },
-  "sandbox": {
-    "root": "",                                  // 空 = <dataDir>/sandbox
-    "dirs": { "claude": "", "codex": "", "pi": "", "opencode": "", "dsh": "" },
-    "inheritCredentials": true,                  // 复制用户凭据进隔离目录
-    "inheritSessions": true                     // 会话存储软链回用户目录(保证 resume)
-  },
-  "permissions": {
-    "claude": { "permissionMode": "bypassPermissions", "settingSources": [], "allowedTools": [], "disallowedTools": [] },
-    "codex":  { "sandboxMode": "workspace-write", "approvalPolicy": "never" },
-    "pi":     { "tools": [], "excludeTools": [], "noTools": "" },
-    "opencode": { "config": {} },
-    "dsh": {}
-  },
-  "agents": [{ "name": "pi-a", "driver": "pi", "cwd": "./", "model": "", "provider": "glm", "permissions": {} }],
-  "providers": {
-    "glm": { "name": "GLM", "driver": "codex", "model": "glm-4.6", "baseUrl": "https://open.bigmodel.cn/api/coding/paas/v4", "apiKey": "$GLM_KEY" },
-    "anthropic": { "name": "Claude", "model": "claude-sonnet-4-5", "baseUrl": "https://api.anthropic.com", "apiKey": "$ANTHROPIC_KEY" }
-  }
+  "agents": [
+    { "name": "pi-a", "driver": "pi", "cwd": "./", "sessionFile": "", "description": "" }
+  ]
 }
 ```
 
-样例见 [`agentlink.example.json`](agentlink.example.json)。**每个 agent 可单独覆盖权限**(`agents[].permissions`)。
-
-### provider 注册表(配置聚集自己手里)
-
-**一次定义, 多处引用**(参考 cc-switch 的 SSOT 模式, 不写供应商副本文件):
-
-- `providers.<id>` = `{ name, driver?, model, baseUrl, apiKey, api?, headers?, env? }`
-- agent 引用 `provider: "glm"`, 自动取 model/baseUrl/apiKey;agent 字段可**覆盖** provider 默认
-- `apiKey` 支持 `$ENV` 插值(从环境变量取, 不进配置文件)
-- **每个驱动按官方机制投影**我们的 provider 到自己的配置(隔离目录内, 不碰用户):
-  - Claude → `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_CUSTOM_HEADERS`
-  - Codex → `config.toml` 的 `[model_providers.<id>]`(`wire_api` 固定 `responses`,官方已移除 chat)
-  - Pi → 我们的 `models.json`(`providers.<id> = { baseUrl, apiKey, api, models }`)
-  - OpenCode → config content 的 `provider.<id>` + `model: "<id>/<model>"`
-  - dsh → env(`DSH_BASE_URL`/`DSH_API_KEY`/`DSH_MODEL`)
+样例见 [`agentlink.example.json`](agentlink.example.json)。`agents` 是启动清单:`serve` 启动时按它登记名字(只登记,不打开会话文件)。
 
 ### 配置管理 CLI(不用手改文件)
 
@@ -264,16 +206,10 @@ agentlink config path       # 配置文件路径
 agentlink config get <key>  # 取一项(dot path, 如 server.port)
 agentlink config set <key> <value>    # 写配置(原子写 + 0600, 写完立刻校验)
 agentlink config unset <key>
-agentlink config check      # 校验(结构 + provider 引用 + 未知 driver)
+agentlink config check      # 校验(结构 + agents 重名/未知 driver)
 ```
 
 写配置**原子落盘** + 含密钥 0600,且**写完立刻校验**(坏配置不留盘)。
-
-### 参考: cc-switch 的做法(借鉴)
-
-[`api/cc-switch-main`](https://github.com/farion1231/cc-switch) 是"配置聚集自己手里"的成熟参考:
-**SSOT provider 注册表 + 投影到各 app live 配置 + 原子写(`atomic_write`/`atomic_write_private` 0600)**
-+ 只改关键字段不动其余字节。我们同款三件套:`config.js`(SSOT)+ 驱动投影 + `src/atomic.js`(原子写/0600)。
 
 ## 环境变量
 
@@ -288,35 +224,16 @@ agentlink config check      # 校验(结构 + provider 引用 + 未知 driver)
 | `AGENTLINK_MAX_WAIT` | `300` | 长轮询上限(秒) |
 | `AGENTLINK_ADMIN_TOKEN` | 随机生成 | 固定 admin 凭证 |
 
-**每个 agent(收信任务)配置**
+**每个 agent(插件进程 / 桥)配置**
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `AGENTLINK_AGENT_<i>_NAME` | — | 第 i 个 agent 的收件名(= 地址 = 凭证) |
-| `AGENTLINK_AGENT_<i>_DRIVER` | `pi` | `pi` / `claude` / `codex` / `dsh` / `opencode` |
-| `AGENTLINK_AGENT_<i>_CWD` | `process.cwd()` | agent 干活目录 |
-| `AGENTLINK_AGENT_<i>_MODEL` | 各驱动默认 | 覆盖模型(我们管模型) |
-| `AGENTLINK_AGENT_<i>_PROVIDER` / `_BASE_URL` / `_API_KEY` | — | 我们的供应商/端点/密钥(自定义端点时用) |
-| `AGENTLINK_INSTRUCTION` / `_FILE` | 内置模板 | 追加/覆盖预设提示词 |
-| `AGENTLINK_REPLY` / `REPLY_MODE` | `0` / `never` | **代发回信(已废除,默认永不发)** |
-| `AGENTLINK_ACK_APPLY` | `0` | 自动代发 applied 标记(已废除) |
+| `AGENTLINK_AGENT_<i>_NAME` / `_DRIVER` / `_CWD` | — / `pi` / cwd | 启动清单的 env 简写形式(同 `AGENTLINK_AGENTS`) |
+| `AGENTLINK_URL` | `http://127.0.0.1:7777` | 插件/桥连的 relay 地址 |
+| `AGENTLINK_NAME` | 绑定表自动认名 | Pi 插件优先用 env；不设则按控制台 `名字 ↔ 会话` 绑定自动认名 |
+| `AGENTLINK_WAIT` | `30` | 插件长轮询每轮秒数 |
 
-**运行时隔离与权限(外围我们包)**
-
-配置/模型/权限全部由 agentlink 自己管, **绝不读/写用户真配置**(`~/.codex/config.toml`、`~/.claude/settings.json`、`~/.pi/agent/*`)。隔离根 = `<dataDir>/sandbox`(`AGENTLINK_SANDBOX` 可改);只继承两样:凭据(复制)+ 会话存储(软链,保证 resume)。
-
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `AGENTLINK_SANDBOX` | `<dataDir>/sandbox` | 隔离根目录 |
-| `AGENTLINK_CLAUDE_SETTING_SOURCES` | 空(=隔离) | 设 `user,project` 才继承用户 settings |
-| `AGENTLINK_CLAUDE_PERMISSION_MODE` | `bypassPermissions` | default/acceptEdits/bypassPermissions/plan/dontAsk/auto |
-| `AGENTLINK_CLAUDE_ALLOWED_TOOLS` / `_DENIED_TOOLS` | 空 | 工具白/黑名单 |
-| `AGENTLINK_CODEX_SANDBOX` | `workspace-write` | read-only/workspace-write/danger-full-access |
-| `AGENTLINK_CODEX_APPROVAL` | `never` | never/on-request/on-failure/untrusted |
-| `AGENTLINK_PI_TOOLS` / `_EXCLUDE_TOOLS` / `_NO_TOOLS` | 空 | 工具白名单/黑名单/全关(all\|builtin) |
-| `AGENTLINK_OPENCODE_CONFIG` | 空 | JSON(config: model/permissions/…) |
-
-详见 [`docs/DECISION-runtime-isolation.md`](docs/DECISION-runtime-isolation.md)。
+各 agent 桥的专用变量见 [`plugins/README.md`](plugins/README.md)(`CODEX_THREAD`、`OPENCODE_SESSION_ID`、`DSH_RPC_URL`/`DSH_TOKEN` 等)。
 
 **跨机(可选)**
 
@@ -326,32 +243,21 @@ agentlink config check      # 校验(结构 + provider 引用 + 未知 driver)
 | `AGENTLINK_NODE` | 本机节点 ID(机器/实例),跨机寻址 `节点/名字` |
 | `AGENTLINK_CLUSTER_SECRET` | 集群共享密钥(方案 A),跨机鉴权 |
 
-**监工(可选,self 模式)**
-
-| 变量 | 说明 |
-|---|---|
-| `SUPERVISOR_BASE_URL` / `API_KEY` / `MODEL` | 必须与被监工会话**同渠道同模型**(前缀不变才命中 KV cache) |
-| `SUPERVISOR_HISTORY_SIZE` / `QUESTION` / `INTERVAL` | 前缀条数 / 监工问什么 / 检查间隔 |
-| `AGENTLINK_SUPERVISOR_TO` | 判读结果回传到哪个名字 |
-
----
-
 ## 测试与质量
 
 ```bash
 npm test        # node --test --experimental-test-module-mocks test/*.test.js
 ```
 
-- **零真实 token 消耗**:全部用本地假 provider(`test/helpers/fake-provider.mjs`)
-- **零 Docker / 零容器**:目录级隔离(`mkdtemp`)沙箱
-- **无自建 CI**:`.github/workflows/fake-drive.yml` 仅 `workflow_dispatch`
-- 主套件只测主链;冻结用例在 `test/remote/`(不进 glob)
+- **零真实 token 消耗 / 零真 agent**:插件端到端用 mock Pi/假 CLI/mock HTTP host 在 `mkdtemp` 沙箱里跑(`test/plugin-agents.test.js`)
+- **零 Docker / 零容器**:全部临时目录沙箱
+- 主套件只测插件主线;旧 SDK 直驱/监工/远程测试已移到 `archive/old/test/`(不进 glob)
 
 ---
 
 ## 主次与冻结(2026-12-16 定)
 
-**主链 = 单机内部闭环**,其余冻结在 `src/remote/`(只读、不维护、不进主测试套件):
+**主链 = 单机插件闭环**,旧 SDK 直驱与更早远程链已归档到 `archive/old/`(只读、不维护、不进主测试套件):
 
 | 冻结项 | 原用途 |
 |---|---|
@@ -360,7 +266,7 @@ npm test        # node --test --experimental-test-module-mocks test/*.test.js
 | `dsh-daemon.js` + `dsh-wake-client.js` | dsh 第二套 daemon(`/wake` 范式) |
 | 监工 watch 远程历史 / daemon `/history` 端口 | 跨进程读历史 |
 
-代码一行没删,以后做跨机器时**从这里恢复,当新立项**。
+代码一行没删(原样封存在 `archive/old/`)。
 
 **跨机第一版(2026-12-17):Go 单二进制中转**(`go/relay/`)——不替代主链,是与主链并行的一条投递层:
 
@@ -413,4 +319,3 @@ AGENTLINK_REMOTE_URL=http://relay:7777 AGENTLINK_NODE=<本机ID> \
 - [`docs/DECISION-sync-online-delivery.md`](docs/DECISION-sync-online-delivery.md) —— I17 同步在线投递
 - [`docs/DECISION-single-machine-first.md`](docs/DECISION-single-machine-first.md) —— 主次与冻结
 - [`docs/DECISION-mcp-identity-register.md`](docs/DECISION-mcp-identity-register.md) —— MCP 身份
-- [`docs/SOP-sdk-upgrade.md`](docs/SOP-sdk-upgrade.md) —— SDK 升级 SOP

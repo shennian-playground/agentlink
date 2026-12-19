@@ -3,7 +3,7 @@
   "version": "0.8.0",
   "private": true,
   "type": "module",
-  "description": "Single-machine agent mailbox: pure-HTTP MCP relay (live-only delivery) + name addressing + SDK post-office daemon + read-only panel. Zero core dependencies; node --test with fake providers.",
+  "description": "Single-machine agent connector: pure-HTTP MCP relay + name addressing + plugin injection queue + read-only panel. Zero runtime dependencies; SDK direct-drive archived under archive/old/.",
   "bin": {
     "agentlink": "src/index.js"
   },
@@ -14,23 +14,6 @@
     "serve": "node src/index.js serve",
     "mcp": "node src/index.js mcp",
     "test": "node --test --experimental-test-module-mocks test/*.test.js",
-    "test:watch": "node --test --watch --experimental-test-module-mocks test/*.test.js",
-    "doctor": "node src/index.js doctor",
-    "version": "node src/index.js version"
-  },
-  "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
-    "@deepseek-ai/dsh-sdk-client": "^0.0.1-rc.1",
-    "@openai/codex-sdk": "^0.175.0",
-    "@opencode/sdk": "^2.5.1"
-  },
-  "agentlink": {
-    "sdk": {
-      "package": "@earendil-works/pi-coding-agent",
-      "expected": "1.10.0"
-    }
-  },
-  "devDependencies": {
-    "@earendil-works/pi-coding-agent": "^1.10.0"
+    "test:watch": "node --test --watch --experimental-test-module-mocks test/*.test.js"
   }
 }
