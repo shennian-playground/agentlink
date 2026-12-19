@@ -65,6 +65,10 @@ export class Store extends EventEmitter {
     this.namesPath = path.join(this.dir, 'names.json');
     this.transcriptPath = path.join(this.dir, 'transcript.jsonl');
     this.transcript = [];        // 内存历史窗(有界);每发一条都进,面板从这里读
+    // 插件模式队列: 发给已登记名字的消息先进这里,等该名字的进程内插件来 /plugin/next 取走注入。
+    // 对方没打开(没有插件在取)时消息就留在队列里,下次打开补投。落盘 pending.json 防重启丢。
+    this.pendingPath = path.join(this.dir, 'pending.json');
+    this.pending = new Map();    // name → [msg...] (待取)
     this.seqCursor = 0;          // 最大 seq;落盘模式从 transcript 文件恢复
     this.threadTitlesPath = path.join(this.dir, 'thread-titles.json');
     this.threadTitles = {};      // threadId → human title (first-class conversation)
@@ -166,6 +170,18 @@ export class Store extends EventEmitter {
         /* start with an empty directory */
       }
     }
+    if (fs.existsSync(this.pendingPath)) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(this.pendingPath, 'utf8'));
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          for (const [n, list] of Object.entries(raw)) {
+            if (!validName(n) || !Array.isArray(list)) continue;
+            const clean = list.filter((m) => m && typeof m === 'object' && m.id);
+            if (clean.length) this.pending.set(n, clean);
+          }
+        }
+      } catch { /* start with an empty queue */ }
+    }
     if (fs.existsSync(this.threadTitlesPath)) {
       try {
         const t = JSON.parse(fs.readFileSync(this.threadTitlesPath, 'utf8'));
@@ -261,6 +277,7 @@ export class Store extends EventEmitter {
       this.registered.delete(name);
       delete this.descriptions[name];
       this.sessions.delete(name);
+      this._clearPending(name);
       this._saveNames();
       this.emit('session', { session: { name, removed: true } });
     }
@@ -368,8 +385,65 @@ export class Store extends EventEmitter {
       this.transcript.splice(0, this.transcript.length - this.historyLimit);
     }
     this._appendTranscript(msg);
+    // 插件队列: 只排"工作消息"; ack/received 标记只是观测层标记,不触发注入。
+    if (!msg.ack && !msg.received) this._enqueuePending(msg);
     this.emit('message', { message: msg });
     return msg;
+  }
+
+  _persistPending() {
+    const obj = {};
+    for (const [n, list] of this.pending) if (list.length) obj[n] = list;
+    if (!Object.keys(obj).length) {
+      try { fs.unlinkSync(this.pendingPath); } catch { /* 不存在 */ }
+      return;
+    }
+    const tmp = this.pendingPath + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(obj), { mode: 0o600 });
+    fs.renameSync(tmp, this.pendingPath);
+  }
+
+  _enqueuePending(msg) {
+    const name = String(msg.to);
+    if (!this.registered.has(name)) return;
+    const list = this.pending.get(name) || [];
+    list.push(msg);
+    const cap = 1000;
+    if (list.length > cap) list.splice(0, list.length - cap);
+    this.pending.set(name, list);
+    this._persistPending();
+    this.emit('pending', { name, message: msg });
+  }
+
+  _clearPending(name) {
+    if (!this.pending.delete(String(name))) return false;
+    this._persistPending();
+    return true;
+  }
+
+  /** 待插件取走的消息(只读快照)。 */
+  pendingFor(name) {
+    return (this.pending.get(String(name)) || []).map((m) => ({ ...m }));
+  }
+
+  pendingCount(name) {
+    return (this.pending.get(String(name)) || []).length;
+  }
+
+  /**
+   * 插件取件: 返回并移除该名字最旧的 limit 条待投消息 (FIFO, claim-on-return)。
+   * 真正的消息历史仍留在 transcript; 这里只出队一次交给插件注入。
+   */
+  takePending(name, limit = 10) {
+    const key = String(name);
+    const list = this.pending.get(key);
+    if (!list || !list.length) return [];
+    const n = Math.max(1, Math.min(Number(limit) || 10, 100));
+    const taken = list.splice(0, n);
+    if (list.length) this.pending.set(key, list);
+    else this.pending.delete(key);
+    this._persistPending();
+    return taken.map((m) => ({ ...m }));
   }
 
   /**

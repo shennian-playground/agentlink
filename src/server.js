@@ -1,5 +1,5 @@
 // Central relay. A name IS the address and the credential.
-// Pure HTTP: JSON API + MCP endpoint (/mcp) + hook wake endpoint (/hook/next) + web console.
+// Pure HTTP: JSON API + MCP endpoint (/mcp) + plugin queue (/plugin/next) + Claude hooks + web console.
 // No subprocess is ever spawned; MCP clients POST JSON-RPC to /mcp.
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -40,12 +40,14 @@ function readBody(req, limitBytes = 4 * 1024 * 1024) {
 }
 
 export async function startServer({ store, host = '127.0.0.1', port = 7777, maxWait = 300, logger = console.error } = {}) {
-  // 事件驱动等待(I17):纯订阅 store 的 'message' 事件,不查任何存量。
-  // 消息到达的同一瞬间就被截取返回(limit 截断,超出部分直接丢弃——同步在线模型
-  // 下没有 backlog:daemon 必须在等待期间就挂着,消息才接得到;没挂着=没收到,
-  // 发送方当时已因在线门禁拿到回执或被拒)。wait 只作超时上限。
+  // 插件取件等待: 先从该名字的待投队列取; 没有则挂 store 的 'pending' 事件等,
+  // 直到有消息或超时。消息到达即刻被截取(FIFO, limit 截断, 超出部分留给下次)。
+  // 没有"在线"概念: 插件挂了消息就留在队列里, 下次 /plugin/next 立刻取到。
   async function waitFor(name, { wait = 0, limit = 10 } = {}) {
     const started = Date.now();
+    const take = () => store.takePending(name, limit);
+    const existing = take();
+    if (existing.length) return { messages: existing, waited: 0 };
     const timeoutMs = Math.min(Math.max(0, wait), maxWait) * 1000;
     if (timeoutMs <= 0) return { messages: [], waited: 0 };
     return new Promise((resolve) => {
@@ -54,19 +56,23 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         if (done) return;
         done = true;
         clearTimeout(timer);
-        store.off('message', onMsg);
+        store.off('pending', onPending);
         resolve({ messages, waited: Math.round((Date.now() - started) / 1000) });
       };
-      const onMsg = ({ message }) => {
-        if (!message || message.to !== name) return;
-        finish([message].slice(0, Math.max(1, limit)));
+      const onPending = ({ name: n }) => {
+        if (n !== name) return;
+        const messages = take();
+        if (messages.length) finish(messages);
       };
       const timer = setTimeout(() => finish([]), timeoutMs);
-      store.on('message', onMsg);
-      // 在线即心跳:等待期间每次事件触达本节点也刷新——daemon 的 /hook/next 长挂
-      // 本身即保活,不再需要额外定时心跳(单进程agent 任务订阅 store 事件即在线)。
+      store.on('pending', onPending);
     });
   }
+
+  // hook/插件请求里解析"我是谁": 显式 name(JSON/query) 或 Authorization: Bearer <名字>。
+  // 名字只是名字(地址/身份), 不是 token。
+  const hookName = (req, url, body = {}) =>
+    String(body?.name || url.searchParams.get('name') || (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim() || '').trim();
 
   // SSE 事件流：面板只订这一条（公开读，同 /api/threads）。
   // 事件：message / session / thread（见 store.js 事件总线）。心跳 25s。
@@ -92,7 +98,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       const panelToken = LOOPBACK.has(host) ? (store.adminToken || '') : '';
       if (req.method === 'GET') {
         if (serveStatic(res, pathname, panelToken)) return;
-        const isApi = pathname.startsWith('/api/') || pathname === '/health' || pathname === '/mcp' || pathname.startsWith('/hook/');
+        const isApi = pathname.startsWith('/api/') || pathname.startsWith('/plugin/') || pathname === '/health' || pathname === '/mcp' || pathname.startsWith('/hook/');
         if (!isApi && serveStatic(res, '/', panelToken)) return;
       }
 
@@ -200,17 +206,53 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       }
       // (I17 同步在线) /hook/next 长轮询已废除 —— 投递由 agentlink 起的agent 任务直接注入, 不经长轮询。
 
-      // ---- Claude Code `Stop` hook adapter ----
+      // ---- 插件取件: 进程内插件(如 Pi extension/Codex 桥)长轮询它名字的待投队列 ----
+      // POST/GET /plugin/next {name, wait?, limit?} → 取走并返回待投消息(FIFO)。
+      // 没有消息时最多等 wait 秒; 名字未登记 → 404。消息出队即交付, 历史仍在 transcript。
+      if ((req.method === 'GET' || req.method === 'POST') && pathname === '/plugin/next') {
+        let body = {};
+        if (req.method === 'POST') {
+          try { body = JSON.parse(await readBody(req) || '{}'); } catch { return json(res, 400, { error: 'bad json' }); }
+        }
+        const nextName = hookName(req, url, body);
+        if (!nextName) return json(res, 400, { error: 'missing name' });
+        if (!store.isRegistered(nextName)) return json(res, 404, { error: `unknown name "${nextName}" (ask the console to register/bind it)` });
+        const wait = Number(body.wait ?? url.searchParams.get('wait') ?? 0);
+        const limit = Number(body.limit ?? url.searchParams.get('limit') ?? 10);
+        const { messages, waited } = await waitFor(nextName, { wait, limit });
+        if (!messages.length) return json(res, 200, { continue: false, waited });
+        return json(res, 200, { continue: true, waited, messages });
+      }
+
+      // ---- Claude Code hooks ----
+      // 投递不写 session 文件: 由 Claude 自己的 hook 把队列消息喂成输入/上下文。
+      const renderForClaude = (messages) =>
+        'You have new agentlink message(s).\n' +
+        messages.map((m) => `[from ${m.from}] ${m.body}`).join('\n');
+
+      // Stop hook: 有消息 → {decision:'block', reason} 让 Claude 继续跑一轮; 没消息 → {} 放行。
       if (req.method === 'POST' && pathname === '/hook/claude/stop') {
         const body = JSON.parse(await readBody(req) || '{}');
-        const wait = Number(body.wait ?? 60);
-        const hookName = String(body.name || url.searchParams.get('name') || '').trim();
-        if (!hookName) return json(res, 200, {}); // 未指定名字 → 不拦截
-        const { messages } = await waitFor(hookName, { wait, limit: 5 });
+        const name = hookName(req, url, body);
+        if (!name) return json(res, 200, {}); // 未指定名字 → 不拦截
+        const { messages } = await waitFor(name, { wait: Number(body.wait ?? 60), limit: 5 });
         if (!messages.length) return json(res, 200, {});
-        const reason = 'You have new agentlink message(s). Address them, then you may stop.\n' +
-          messages.map((m) => `[from ${m.from}] ${m.body}`).join('\n');
-        return json(res, 200, { decision: 'block', reason });
+        return json(res, 200, { decision: 'block', reason: renderForClaude(messages) });
+      }
+
+      // UserPromptSubmit / SessionStart hook: 立即取走积压消息作为 additionalContext
+      // (打开会话/下一次发言时补投; 名字未登记也静默放行, 不阻断 Claude)。
+      for (const [p, eventName] of [['/hook/claude/prompt', 'UserPromptSubmit'], ['/hook/claude/start', 'SessionStart']]) {
+        if (req.method === 'POST' && pathname === p) {
+          const body = JSON.parse(await readBody(req) || '{}');
+          const name = hookName(req, url, body);
+          if (!name || !store.isRegistered(name)) return json(res, 200, {});
+          const { messages } = await waitFor(name, { wait: 0, limit: 10 });
+          if (!messages.length) return json(res, 200, {});
+          return json(res, 200, {
+            hookSpecificOutput: { hookEventName: eventName, additionalContext: renderForClaude(messages) },
+          });
+        }
       }
 
       // ---- pure-HTTP MCP endpoint ----
@@ -454,8 +496,9 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
   const address = server.address();
   logger(`agentlink relay listening on http://${host}:${address.port}`);
   logger(`MCP endpoint:    http://${host}:${address.port}/mcp             (POST JSON-RPC — no subprocess)`);
-  logger(`hook wake:       http://${host}:${address.port}/hook/next        (generic long-poll wake)`);
+  logger(`plugin next:     http://${host}:${address.port}/plugin/next      (long-poll queue for in-process plugins)`);
   logger(`Claude Stop hook:http://${host}:${address.port}/hook/claude/stop  (Stop-hook adapter)`);
+  logger(`Claude hooks:    http://${host}:${address.port}/hook/claude/prompt, /hook/claude/start`);
   logger(`web console:     http://${host}:${address.port}/ui/`);
   return { server, port: address.port };
 }

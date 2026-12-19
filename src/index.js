@@ -178,16 +178,24 @@ async function main() {
     // (relay + 每 agent 一个agent 任务, 进程内直接订阅 store, 零 HTTP 轮询)。
     // 未配置 agents = 纯 relay(兼容旧用法, 面板/观测照常)。
     const agents = config.agents?.length ? config.agents : agentsFromEnv(process.env);
+    // 插件支线默认 plugin 模式: relay 只登记名字 + 排队; agent 进程内的插件(/plugin/next)自取注入。
+    // 想回到 SDK 进程内驱动: 加 --sdk 或 AGENTLINK_MODE=sdk (支线保留, 方便与主线合并/对照)。
+    const mode = String(process.env.AGENTLINK_MODE || (argv.includes('--sdk') ? 'sdk' : 'plugin')).toLowerCase() === 'sdk' ? 'sdk' : 'plugin';
     if (agents.length > 0) {
       const { server } = await startSingle({
-        agents, host, port, dataDir: config.server.dataDir, persist, logFile, maxWait,
+        agents, mode, host, port, dataDir: config.server.dataDir, persist, logFile, maxWait,
         remoteUrl: process.env.AGENTLINK_REMOTE_URL || '',
         nodeId: process.env.AGENTLINK_NODE || '',
         clusterSecret: process.env.AGENTLINK_CLUSTER_SECRET || '',
         config,
       });
-      console.error('[agentlink] 单进程模式: relay + ' + agents.length + ' 个 agent agent 任务(一个进程全管)');
-      for (const a of agents) console.error(`  - ${a.name} (driver=${a.driver || 'pi'})`);
+      if (mode === 'plugin') {
+        console.error('[agentlink] 插件模式: relay + 队列, 不打开任何 sessionFile; ' + agents.length + ' 个名字待插件接入');
+        for (const a of agents) console.error(`  - ${a.name} (plugin, driver=${a.driver || 'pi'})`);
+      } else {
+        console.error('[agentlink] 单进程模式: relay + ' + agents.length + ' 个 agent agent 任务(一个进程全管)');
+        for (const a of agents) console.error(`  - ${a.name} (driver=${a.driver || 'pi'})`);
+      }
       process.on('SIGINT', () => server.close(() => process.exit(0)));
       process.on('SIGTERM', () => server.close(() => process.exit(0)));
       return;

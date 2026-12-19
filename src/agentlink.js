@@ -300,6 +300,7 @@ export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', cluster
 // 起 relay(store+server) + 为每个配置 agent 跑agent 任务。一个进程全管。
 export async function startSingle({
   agents = [],
+  mode = 'sdk',            // 'sdk' = 进程内驱动会话; 'plugin' = 只起 relay+排队, 各 agent 由插件自取
   host = '127.0.0.1',
   port = 7777,
   dataDir = './data',
@@ -335,6 +336,19 @@ export async function startSingle({
     try {
       // provider 注册表解析(SSOT): provider 默认 + agent 覆盖
       const resolved = resolveAgentConfig(a, config || { providers: {} });
+      if (mode === 'plugin') {
+        // 插件模式: agentlink 不打开任何 sessionFile, 不跑 SDK 会话。
+        // 只登记名字; 各 agent 进程内的插件通过 /plugin/next 取队列并注入自己。
+        if (!store.isRegistered(a.name)) {
+          store.register(a.name, a.description, {
+            agent: resolved.driver,
+            cwd: a.cwd || process.cwd(),
+            sessionFile: a.sessionFile || '',
+          });
+        }
+        if (bridge) await bridge.registerLocal(a.name);
+        continue;
+      }
       const h = await runAgentSession({
         store,
         name: a.name,
@@ -361,7 +375,7 @@ export async function startSingle({
     }
   }
 
-  return { store, server, agents: handles, bridge };
+  return { store, server, agents: handles, bridge, mode };
 }
 
 // 从 env 解析 agent 配置列表。
