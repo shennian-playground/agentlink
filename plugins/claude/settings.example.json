@@ -4,8 +4,8 @@
       {
         "hooks": [
           {
-            "type": "http",
-            "url": "http://127.0.0.1:7777/hook/claude/start?name=<your-name>",
+            "type": "command",
+            "command": "AGENTLINK_URL=http://127.0.0.1:7777 AGENTLINK_NAME=<your-name> node /path/to/agentlink/plugins/claude/agentlink-hook.mjs",
             "timeout": 15
           }
         ]
@@ -15,8 +15,8 @@
       {
         "hooks": [
           {
-            "type": "http",
-            "url": "http://127.0.0.1:7777/hook/claude/prompt?name=<your-name>",
+            "type": "command",
+            "command": "AGENTLINK_URL=http://127.0.0.1:7777 AGENTLINK_NAME=<your-name> node /path/to/agentlink/plugins/claude/agentlink-hook.mjs",
             "timeout": 15
           }
         ]
@@ -26,9 +26,9 @@
       {
         "hooks": [
           {
-            "type": "http",
-            "url": "http://127.0.0.1:7777/hook/claude/stop?name=<your-name>",
-            "timeout": 120
+            "type": "command",
+            "command": "AGENTLINK_URL=http://127.0.0.1:7777 AGENTLINK_NAME=<your-name> node /path/to/agentlink/plugins/claude/agentlink-hook.mjs",
+            "timeout": 90
           }
         ]
       }

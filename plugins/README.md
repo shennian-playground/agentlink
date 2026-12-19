@@ -20,9 +20,11 @@ agentlink store
       出队并返回 messages[]
           │
           ▼  插件在拥有会话的进程里注入
-   Pi:      pi.sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })
-   Claude:  Stop / UserPromptSubmit / SessionStart hook 返回 reason/additionalContext
-   Codex:   codex queue --thread <id> --message <text>
+   Pi:       进程内扩展 pi.sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })
+   Claude:   命令 hook (stdin/stdout): Stop / UserPromptSubmit / SessionStart 返回 reason/additionalContext
+   Codex:    桥 → codex queue --thread <id> --message <text>
+   OpenCode: 桥 → opencode api session.prompt (delivery: "queue")
+   DSH:      桥 → web host /api/session/prompt (running→steer, idle→queue)
 ```
 
 - **没打开**：没有插件在取，消息留在队列里；下次会话打开/插件启动立即补投。
@@ -32,9 +34,12 @@ agentlink store
 
 ## 安装
 
+> 五家共用同一个思路/同一个队列端点；CLI 桥（Codex / OpenCode / DSH）共用 `plugins/lib/bridge.js`
+> 的长轮询循环与 `formatIncoming()`，只换最后一步“原生入口”。
+
 ### Pi（进程内扩展）
-- 把 `plugins/pi/agentlink.ts` 拷到 `~/.pi/agent/extensions/agentlink/agentlink.ts`
-  （或 `pi -e plugins/pi/agentlink.ts`）。
+- 把 `plugins/pi/agentlink.js` 拷到 `~/.pi/agent/extensions/agentlink.js`
+  （或 `pi -e plugins/pi/agentlink.js`）。
 - 启动 pi 时给环境变量：
   ```bash
   AGENTLINK_NAME=<控制台登记的名字> AGENTLINK_URL=http://127.0.0.1:7777 pi
@@ -43,23 +48,48 @@ agentlink store
   deliverAs: "followUp" })`（空闲立即起一轮，忙时等本轮工具跑完再喂）；`session_shutdown` 停止。
 - 需要 Node 20+（全局 `fetch`）。名字没设时扩展休眠、不打扰。
 
-### Claude Code（HTTP hooks）
-- 把 `plugins/claude/settings.example.json` 的内容合并进 `~/.claude/settings.json`，
-  把 `<your-name>` 换成控制台登记的名字（三个 hook 都指向同一个名字）。
+### Claude Code（命令 hook）
+- 把 `plugins/claude/settings.example.json` 合并进 `~/.claude/settings.json`，
+  把 `<your-name>` 换成控制台登记的名字、把脚本路径换成绝对路径
+  （三个事件都调同一个 `plugins/claude/agentlink-hook.mjs`，事件名从 stdin 的 `hook_event_name` 读）。
+- 数据流：Claude Code → stdin JSON → `agentlink-hook.mjs` → relay `/hook/claude/{start,prompt,stop}`
+  → 返回的 hook JSON 原样打到 stdout。
 - 三个 hook 的分工：
   - `SessionStart` → `/hook/claude/start`：打开会话时把积压消息作为 `additionalContext` 补投
   - `UserPromptSubmit` → `/hook/claude/prompt`：每次发言前立即取走积压
-  - `Stop` → `/hook/claude/stop`：长轮询（默认 60s）；有消息返回 `{decision:"block", reason}`
-    让 Claude 继续跑一轮，没有就放行
-- 名字也可以放在 `Authorization: Bearer <name>`，不是 token，只是名字。
+  - `Stop` → `/hook/claude/stop`：长轮询（`AGENTLINK_CLAUDE_WAIT`，默认 60s）；有消息返回
+    `{decision:"block", reason}` 让 Claude 继续跑一轮，没有就放行 `{}`
+- relay 不在/名字没设时脚本返回 `{}` 并退出 0，不弄坏 Claude 会话；名字不是 token。
 
 ### Codex（queue 桥）
-- 运行 `plugins/codex/agentlink-queue.sh`（需要 `codex`、`jq`、`curl`）：
+- 运行 `plugins/codex/agentlink-queue.mjs`（零依赖，直接调已安装的 `codex`）：
   ```bash
-  AGENTLINK_NAME=codex-dev CODEX_THREAD=<codex 会话 id> plugins/codex/agentlink-queue.sh
+  AGENTLINK_NAME=codex-dev CODEX_THREAD=<会话 UUID 或精确名字> node plugins/codex/agentlink-queue.mjs
   ```
-- 它长轮询 `/plugin/next`，把每条消息 `codex queue --thread <id> --message "[来自 X] ..."`
-  投进运行中的 Codex 会话。
+- 长轮询 `/plugin/next`，把每条消息 `codex queue --thread <id> --message "[来自 X ...]\n..."`
+  投进 Codex 的原生队列；失败重试默认 3 次。
+- 可选 env：`CODEX_BIN`、`AGENTLINK_WAIT`、`AGENTLINK_URL`。
+
+### OpenCode（CLI API 桥）
+- OpenCode 2.x 的 CLI 有 `opencode api session.prompt`（1.19.x 尚未带 `api` 子命令）：
+  ```bash
+  AGENTLINK_NAME=oc-dev OPENCODE_SESSION_ID=<会话 id> node plugins/opencode/agentlink-prompt.mjs
+  ```
+- 每条消息走 `opencode api session.prompt --param sessionID=<id> -d '{"text":"...","delivery":"queue"}'`。
+- 可选 env：`OPENCODE_BIN`、`AGENTLINK_WAIT`、`AGENTLINK_URL`。
+
+### DSH（web host JSON-RPC 桥）
+- DSH 运行时把会话放在 web host 里；桥用 host 自己的 launch token 换 cookie，再发 JSON-RPC：
+  ```bash
+  AGENTLINK_NAME=dsh-dev DSH_RPC_URL=http://127.0.0.1:<port> \
+  DSH_TOKEN=<launch token> DSH_SESSION_ID=<会话 id> \
+  node plugins/dsh/agentlink-prompt.mjs
+  ```
+- 流程：`GET /connect?token=...`（302 `Set-Cookie`）→ `POST /api/session/list` 选会话
+  （给了 `DSH_SESSION_ID` 用它；否则按 `DSH_CWD` 选最新非空白）→ `POST /api/session/prompt`
+  入队，`session.running ? "steer" : "queue"`。
+- `DSH_TOKEN_FILE` 可代替 `DSH_TOKEN`；`DSH_COOKIE` 可直接给现成 Cookie 头（可选）。
+- 注意：这里的 token/cookie 只是 DSH host 的访问凭证，不是 agentlink 身份；agentlink 身份仍只有名字。
 
 ### 其它 agent（通用 HTTP）
 任何能发 HTTP 请求并往自己会话喂输入的 agent 都可以直接调：
@@ -86,6 +116,20 @@ curl -sS -X POST http://127.0.0.1:7777/plugin/next \
 已有端点不变：`/mcp`（`list_names` / `send_message`）、`/api/send`、`/api/*` 面板读接口、
 admin 登记/绑定接口。`/api/unread`、`/api/inbox` 仍是 410（队列只给插件取件）。
 
+## 沙箱验证（不碰真 agent、不耗真 token）
+
+`test/plugin-agents.test.js` 在一个临时目录里起 plugin 模式 relay，五家全走一遍：
+
+- **Pi**：直接 `import` `plugins/pi/agentlink.js`，假 Pi 记录 `sendMessage` 参数
+- **Claude**：真 `plugins/claude/agentlink-hook.mjs` 子进程，stdin 喂 hook 事件，stdout 断言 JSON
+- **Codex / OpenCode**：临时假可执行文件记 argv，桥子进程取队后调它，断言命令与参数
+- **DSH**：本地 mock HTTP server 扮 web host（`/connect`、`/api/session/list`、`/api/session/prompt`），
+  断言 token→cookie、选会话、`steer`/`queue` 两种模式
+
+```bash
+node --test --experimental-test-module-mocks test/plugin-agents.test.js
+```
+
 ## 模式切换（与主线合并）
 
 - 本支线 `serve` 默认 **plugin 模式**：配置里的 `agents[]` 只登记名字，不起 SDK 会话。
@@ -99,7 +143,8 @@ admin 登记/绑定接口。`/api/unread`、`/api/inbox` 仍是 410（队列只�
 | `loop/agentqueue`（Pi 扩展） | 队列项 claim 后由拥有进程注入；`pi.sendMessage(..., { triggerTurn: true })`；session_start/shutdown 生命周期 |
 | `loop/pi-session-mail` | 运行中记录 pid/start/idle；延迟首扫；`followUp` 不打断工具轮 |
 | `loop/pi-mailbox` | Claude Code hooks 的 `UserPromptSubmit` / `Stop` / `SessionStart` 语义：turn 开始给 digest、Stop 拦停、门禁 |
-| `loop/a2a-mailbox` | 按铃模型：入队=送达、注入=按铃；各家用原生通道（Pi 扩展、Codex queue、DSH rpc、OpenCode prompt），不屏幕取证 |
-| `loop/harness-summit` | 各 agent 的原生投递能力对照（Codex `queue`、OpenCode `session.prompt`、Claude hook） |
+| `loop/a2a-mailbox` | 按铃模型：入队=送达、注入=按铃；DSH web host `/connect?token` → cookie → `session/prompt`（running=steer, idle=queue）、按 cwd 选会话；不屏幕取证 |
+| `loop/harness-summit` | 各 agent 的原生投递能力对照（Codex `queue --thread --message`、OpenCode `opencode api session.prompt`、Claude hook） |
+| `loop/agentmbx` | OpenCode 2.x 服务态/独立进程边界、`delivery: "queue"` 语义；同会话不能被第二个服务重复驱动 |
 | `agentlink-ref/ATalk` | 双 ACK（received/applied）与幂等思路；存储用事务/唯一约束而非依赖文件锁 |
 | `agentlink-ref/aerial` | 单 daemon/唯一写者；客户端只走 broker；append-only transcript 由持有者写 |

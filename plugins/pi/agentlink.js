@@ -9,36 +9,20 @@
  * 没打开时: 没有扩展在轮询, 消息留在 agentlink 队列(pending.json 落盘),
  * 下次 Pi 打开并加载本扩展后立即补投。
  *
- * 安装: 拷到 ~/.pi/agent/extensions/agentlink/agentlink.ts (或 pi -e 加载)
+ * 安装: 拷到 ~/.pi/agent/extensions/agentlink.js (或 pi -e 加载)
  * 环境变量:
  *   AGENTLINK_URL   默认 http://127.0.0.1:7777
  *   AGENTLINK_NAME  你的名字(控制台已登记/绑定); 不设 = 扩展休眠
  *   AGENTLINK_WAIT  每轮长轮询秒数, 默认 30 (0 = 不等待, 仅取存量)
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-const URL_ = (process.env.AGENTLINK_URL || "http://127.0.0.1:7777").replace(/\/+$/, "");
+const URL_ = (process.env.AGENTLINK_URL || 'http://127.0.0.1:7777').replace(/\/+$/, "");
 const NAME = (process.env.AGENTLINK_NAME || "").trim();
 const WAIT = Number.isFinite(Number(process.env.AGENTLINK_WAIT)) ? Number(process.env.AGENTLINK_WAIT) : 30;
 const RECONNECT_MS = 2000;
 const MESSAGE_TYPE = "agentlink";
 
-type Incoming = {
-  id?: string;
-  from?: string;
-  to?: string;
-  body?: string;
-  thread?: string;
-  ts?: string;
-};
-
-type NextResponse = {
-  continue?: boolean;
-  waited?: number;
-  messages?: Incoming[];
-};
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
+function sleep(ms, signal) {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
     const timer = setTimeout(() => {
@@ -53,7 +37,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function render(name: string, messages: Incoming[]): string {
+function render(name, messages) {
   const reminder =
     `[agentlink ${name}: 想回就自己调 send_message 发（from:"${name}"，to 填对方名字，body 填回复内容），不回就不用管]`;
   const lines = messages.map((m) => {
@@ -63,7 +47,7 @@ function render(name: string, messages: Incoming[]): string {
   return `${reminder}\n${lines.join("\n\n")}`;
 }
 
-async function fetchNext(name: string, wait: number, signal: AbortSignal): Promise<Incoming[] | null> {
+async function fetchNext(name, wait, signal) {
   const res = await fetch(`${URL_}/plugin/next`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -72,15 +56,15 @@ async function fetchNext(name: string, wait: number, signal: AbortSignal): Promi
   });
   // 404=名字未登记/未绑定; 其它非 200 也当作暂时失败, 由循环重试。
   if (!res.ok) return null;
-  const data = (await res.json()) as NextResponse;
+  const data = await res.json();
   if (!data?.continue || !Array.isArray(data.messages) || data.messages.length === 0) return null;
   return data.messages;
 }
 
-export default function agentlinkPlugin(pi: ExtensionAPI) {
+export default function agentlinkPlugin(pi) {
   if (!NAME) return; // 未配置名字 → 休眠
 
-  let abort: AbortController | null = null;
+  let abort = null;
   let active = false;
 
   async function loop() {
@@ -89,7 +73,7 @@ export default function agentlinkPlugin(pi: ExtensionAPI) {
     abort = ctl;
     try {
       while (active && !ctl.signal.aborted) {
-        let messages: Incoming[] | null = null;
+        let messages = null;
         try {
           messages = await fetchNext(NAME, Math.max(0, Math.min(WAIT, 300)), ctl.signal);
           if (messages && messages.length > 0 && active) {
