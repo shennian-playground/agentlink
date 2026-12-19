@@ -12,6 +12,7 @@ import { extractLastAssistantText, normalizeModel } from './index.js';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { claudeSandbox, envList } from '../isolation.js';
 
 // Claude transcript 根目录:默认 ~/.claude/projects;设 AGENTLINK_CLAUDE_HOME 隔离(测试用)。
@@ -97,6 +98,19 @@ export function renderClaudeProviderEnv({ baseUrl, apiKey, headers } = {}) {
   return env;
 }
 
+/** 读用户 ~/.claude/settings.json 的 env 里 ANTHROPIC_*(真实 token 常在这)。 */
+export function inheritClaudeEnvFromSettings() {
+  try {
+    const settings = JSON.parse(readFileSync(join(homedir(), '.claude', 'settings.json'), 'utf8'));
+    const env = settings?.env || {};
+    const out = {};
+    for (const [k, v] of Object.entries(env)) {
+      if (/^ANTHROPIC_(AUTH_TOKEN|API_KEY|BASE_URL|MODEL|DEFAULT_)/.test(k) && v) out[k] = v;
+    }
+    return out;
+  } catch { return {}; }
+}
+
 export default {
   name: 'claude',
 
@@ -119,12 +133,12 @@ export default {
     // provider(我们管): 自定义端点走官方 Claude Code 的 env 约定
     //   ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN(第三方网关) 或 ANTHROPIC_API_KEY(官方)
     //   ANTHROPIC_CUSTOM_HEADERS: 额外请求头(逗号分隔 k:v)
-    const providerEnv = {};
-    if (baseUrl) providerEnv.ANTHROPIC_BASE_URL = baseUrl;
-    if (apiKey) providerEnv.ANTHROPIC_AUTH_TOKEN = apiKey;
-    if (headers && Object.keys(headers).length) {
-      providerEnv.ANTHROPIC_CUSTOM_HEADERS = Object.entries(headers)
-        .map(([k, v]) => `${k}: ${v}`).join(',');
+    // 凭据继承兜底: 用户真实 token 常在 ~/.claude/settings.json 的 env(不在 .credentials.json),
+    //   隔离(settingSources=[])后必须显式注入, 否则实战丢认证。
+    const providerEnv = renderClaudeProviderEnv({ baseUrl, apiKey, headers });
+    if (!baseUrl && !apiKey && !env?.ANTHROPIC_AUTH_TOKEN && !env?.ANTHROPIC_API_KEY) {
+      const inherited = inheritClaudeEnvFromSettings();
+      Object.assign(providerEnv, inherited);
     }
     return {
       cwd: cwd || process.cwd(),

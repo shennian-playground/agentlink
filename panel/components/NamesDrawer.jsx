@@ -40,7 +40,7 @@ export default function NamesDrawer({ open, onClose, api, sessions = [], onChang
  <div>
  <h2 className="text-[16px] font-semibold" style={{ color: C.text }}>节点名字</h2>
  <p className="text-[12px] mt-1" style={{ color: C.sub }}>
- 本机注册的 agent 名字(名字 = 收件地址 = 凭证)。注册/注销需要凭证。
+ 控制台登记的名字（名字 = agent 的地址）。登记/撤销需要 admin 凭证。
  </p>
  </div>
  <button onClick={onClose} className="p-1.5 rounded-[4px]" style={{ color: C.sub }}>
@@ -81,11 +81,10 @@ export default function NamesDrawer({ open, onClose, api, sessions = [], onChang
  <div className="flex flex-col gap-2">
  {sessions.map((s) => (
  <div key={s.name} className="flex items-center gap-2.5 p-3 rounded-[4px] border" style={{ borderColor: C.border }}>
- <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: s.online ? '#2ecc71' : '#9ca3af' }} />
  <div className="flex-1 min-w-0">
  <div className="text-[13px] font-medium truncate" style={{ color: C.text }}>{s.name}</div>
  <div className="text-[11px] truncate" style={{ color: C.sub }}>
- {s.agent || '-'} · {s.online ? '在线' : '离线'}
+ {s.agent || '-'}
  {s.sessionId ? ` · ${s.sessionId}` : ''}
  {s.cwd ? ` · ${s.cwd}` : ''}
  </div>

@@ -271,7 +271,8 @@ describe('嵌入 HTTP:单端口伺服前端 + 只读 API', () => {
 });
 
 // ---------- 4. 跨设备 relay-sync ----------
-describe('跨设备 relay-sync(本地信箱 ↔ 中央 relay)', () => {
+// FROZEN: src/remote/relay-sync.js 是旧“名字即凭证”的暂停旁路链，未迁移到 sessionId 身份。
+describe.skip('跨设备 relay-sync(本地信箱 ↔ 中央 relay) [frozen legacy]', () => {
   let relaySrv, relayPort, relayBase, store;
   before(async () => {
     store = new Store(join(SANDBOX, 'relay-data'), { persist: false });

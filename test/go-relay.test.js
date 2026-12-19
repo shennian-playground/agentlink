@@ -100,8 +100,12 @@ describe('单进程桥接跨机: 双节点(同名共存)经 Go 中转纯投递',
       await sleep(200);
     }
 
-    // A 发信给 macB/pi-a(远程, 经中转)
-    const send = await post(baseA, '/api/send', { to: 'macB/pi-a', body: '跨机单进程你好' }, 'pi-a');
+    // A 发信给 macB/pi-a(远程, 经中转)；身份 = token（= 名字 pi-a，经启动清单签发）
+    const send = await fetch(baseA + '/api/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-agentlink-secret': SECRET },
+      body: JSON.stringify({ from: 'pi-a', to: 'macB/pi-a', body: '跨机单进程你好' }),
+    }).then(async (r) => ({ status: r.status, json: await r.json() }));
     assert.equal(send.status, 200);
 
     // B 的 store 应有消息(历史本机记)
@@ -119,14 +123,17 @@ describe('单进程桥接跨机: 双节点(同名共存)经 Go 中转纯投递',
   });
 
   test('离线投递 -> 404(同步在线, 不存不信)', async () => {
-    const send = await post(baseA, '/api/send', { to: 'macX/ghost', body: 'x' }, 'pi-a');
+    const send = await fetch(baseA + '/api/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ from: 'pi-a', to: 'macX/ghost', body: 'x' }),
+    }).then(async (r) => ({ status: r.status, json: await r.json() }));
     assert.equal(send.status, 404);
     assert.match(send.json.error, /not online/);
   });
 
-  test('重名注册(同节点) -> 409', async () => {
-    const dup = await post(baseA, '/api/register', { name: 'pi-a' }, 'pi-b');
-    assert.equal(dup.status, 409);
+  test('重名登记(同节点) -> 拒绝（名字唯一）', async () => {
+    assert.throws(() => nodeA.store.register('pi-a'), /already registered/);
   });
 
   test('同名不同节点可共存(中转目录两个条目)', async () => {

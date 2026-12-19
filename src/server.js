@@ -1,4 +1,4 @@
-// Central relay. A name IS the address, the credential and the mailbox.
+// Central relay. A name IS the address and the credential.
 // Pure HTTP: JSON API + MCP endpoint (/mcp) + hook wake endpoint (/hook/next) + web console.
 // No subprocess is ever spawned; MCP clients POST JSON-RPC to /mcp.
 import http from 'node:http';
@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { createHandler } from './mcp-protocol.js';
 import { validName } from './store.js';
+import { removeAgent } from './config.js';
 import { serveStaticFrom, UI_ROOT as DIST_UI } from './static-serve.js';
 
 const uiDir = DIST_UI;
@@ -41,19 +42,17 @@ function readBody(req, limitBytes = 4 * 1024 * 1024) {
 export async function startServer({ store, host = '127.0.0.1', port = 7777, maxWait = 300, logger = console.error } = {}) {
   // 事件驱动等待(I17):纯订阅 store 的 'message' 事件,不查任何存量。
   // 消息到达的同一瞬间就被截取返回(limit 截断,超出部分直接丢弃——同步在线模型
-  // 下没有 backlog:daemon 必须在等待期间就挂着,来信才接得到;没挂着=没收到,
+  // 下没有 backlog:daemon 必须在等待期间就挂着,消息才接得到;没挂着=没收到,
   // 发送方当时已因在线门禁拿到回执或被拒)。wait 只作超时上限。
   async function waitFor(name, { wait = 0, limit = 10 } = {}) {
     const started = Date.now();
     const timeoutMs = Math.min(Math.max(0, wait), maxWait) * 1000;
     if (timeoutMs <= 0) return { messages: [], waited: 0 };
-    store.markActive(name); // 节点连接活: 挂 /hook/next 长轮询 = 在线(非心跳)
     return new Promise((resolve) => {
       let done = false;
       const finish = (messages) => {
         if (done) return;
         done = true;
-        store.markInactive(name); // 连接断(超时/收到) = 离线
         clearTimeout(timer);
         store.off('message', onMsg);
         resolve({ messages, waited: Math.round((Date.now() - started) / 1000) });
@@ -65,7 +64,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
       const timer = setTimeout(() => finish([]), timeoutMs);
       store.on('message', onMsg);
       // 在线即心跳:等待期间每次事件触达本节点也刷新——daemon 的 /hook/next 长挂
-      // 本身即保活,不再需要额外定时心跳(单进程收信任务订阅 store 事件即在线)。
+      // 本身即保活,不再需要额外定时心跳(单进程agent 任务订阅 store 事件即在线)。
     });
   }
 
@@ -80,8 +79,9 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
     store.on(type, (payload) => broadcast(type, payload));
   }
 
-  // MCP 连接会话 ↔ 已注册名字（register 时绑定，unregister 时解绑）
-  const mcpSessionNames = new Map();
+  // MCP 身份在线 = 注册即在线, 本地自洽(同机器不 TTL 下线, 无心跳/定时器);
+  // 下线只发生在 unregister 或进程重启。跨机保活由 Go 中转的心跳负责, 与本层无关。
+
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -100,59 +100,67 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { ok: true, uptime: process.uptime() });
       }
 
-      // The caller's name: its mailbox address and its credential, one and the same.
-      const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-      const name = (req.headers['x-agent-name'] || bearer || '').toString().trim();
-      const isAdmin = store.isAdmin(name);
+      // 身份模型：
+      //   名字 = 地址/发件人；控制台手写「名字 ↔ 会话(sessionId/sessionFile)」绑定，
+      //   用户把名字分别告诉每个 agent；agent 发信时带 from:<自己的名字>。
+      //   管理动作（登记/绑定/撤销名字、启动清单、模板、handoff）只有 admin 能做。
+      //   读端点公开（面板是只读观测台）；不靠 header，不靠连接状态。
+      const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+      const isAdmin = store.isAdmin(bearer);
 
-      // /register and /lookup are the only REST endpoints reachable before you have a name.
-      // NOTE: /mcp is intentionally NOT gated here — MCP `initialize` and `tools/list` are
-      // protocol-level handshakes a client MUST be able to complete before it has claimed a
-      // name. Identity is enforced per tool-call inside the MCP handler (send/read/listen throw
-      // "missing name" if there's no Bearer), not at the transport boundary.
-      //
-      // 面板定位是**只读观测台**:GET 读端点公开,打开网址就能看到会话/消息(不该要用户填 token);
-      // 写端点(send/handoff/ack-apply/改名/模板)仍要身份或 admin token。
-      const PUBLIC_READ = new Set([
-        '/api/names', '/api/all', '/api/threads', '/api/thread', '/api/sessions', '/api/events',
-        '/api/message', '/api/instruction-template',
-      ]);
-      const openPath = pathname === '/api/register' || pathname === '/api/lookup' || pathname === '/mcp'
-        || (req.method === 'GET' && PUBLIC_READ.has(pathname));
-      if ((pathname.startsWith('/api/') || pathname.startsWith('/hook/')) && !name && !openPath) {
-        return json(res, 401, { error: 'missing name (register first)' });
-      }
-      // 任何带身份的活动都刷新 session 心跳(节点=session, 在线状态据此判定)
-      if (name) store.heartbeat(name);
-
-      // ---- register: claim a unique name; it becomes this session's address ----
+      // ---- 登记名字：admin only（控制台/CLI）----
       if (req.method === 'POST' && pathname === '/api/register') {
+        if (!isAdmin) return json(res, 403, { error: 'admin only: names are registered from the console or CLI' });
         const body = JSON.parse(await readBody(req) || '{}');
-        const want = String(body.name ?? '').trim();
-        const description = body.description ? String(body.description) : undefined;
         try {
-          // meta 携带宿主程序/会话 id/cwd → 节点 = session 实体
-          const r = store.register(want, description, {
-            agent: body.agent,
-            sessionId: body.sessionId,
-            cwd: body.cwd,
-            status: body.status,
+          const r = store.register(String(body.name ?? '').trim(), body.description, {
+            agent: body.agent, sessionId: body.sessionId, sessionFile: body.sessionFile, cwd: body.cwd,
           });
-          store.markActive(want); // 注册即在线(节点连接活, 非心跳)
           return json(res, 200, r);
         } catch (e) {
           return json(res, 409, { error: String(e?.message || e) });
         }
       }
 
-      // ---- heartbeat/touch: 刷新连接会话的内部会话id/模板/cwd + 心跳(每轮 drive 后) ----
-      if (req.method === 'POST' && pathname === '/api/heartbeat') {
+      // ---- 控制台手写绑定：名字 ↔ 会话（同名改绑替换旧会话；一对一 sessionId）：admin only ----
+      if (req.method === 'POST' && pathname === '/api/bind') {
+        if (!isAdmin) return json(res, 403, { error: 'admin only: bind a name to a session from the console or CLI' });
         const body = JSON.parse(await readBody(req) || '{}');
-        const out = store.touch(name, {
-          agent: body.agent, sessionId: body.sessionId, cwd: body.cwd,
-          status: body.status, description: body.description,
-        });
-        return json(res, 200, out || { name, online: false });
+        try {
+          const r = store.bindName({
+            name: String(body.name ?? '').trim(),
+            sessionId: body.sessionId ?? body.session,
+            sessionFile: body.sessionFile,
+            agent: body.agent,
+            description: body.description,
+            cwd: body.cwd,
+          });
+          return json(res, 200, r);
+        } catch (e) {
+          return json(res, 409, { error: String(e?.message || e) });
+        }
+      }
+
+      // ---- 解绑名字（撤销 + 清启动项）：admin only ----
+      if (req.method === 'POST' && pathname === '/api/unbind') {
+        if (!isAdmin) return json(res, 403, { error: 'admin only: unbind from the console or CLI' });
+        const body = JSON.parse(await readBody(req) || '{}');
+        const target = String(body.name ?? '').trim();
+        if (!target) return json(res, 400, { error: 'missing name' });
+        const out = store.unregister(target);
+        try { await removeAgent(target); } catch { /* 不阻断 */ }
+        return json(res, 200, { name: out.name, unbound: out.unregistered });
+      }
+
+      // ---- 撤销名字（= token）：admin only；连启动项一起清 ----
+      if (req.method === 'POST' && pathname === '/api/unregister') {
+        if (!isAdmin) return json(res, 403, { error: 'admin only: names are removed from the console or CLI' });
+        const body = JSON.parse(await readBody(req) || '{}');
+        const target = String(body.name ?? '').trim();
+        if (!target) return json(res, 400, { error: 'missing name' });
+        const out = store.unregister(target);
+        try { await removeAgent(target); } catch { /* 不阻断 */ }
+        return json(res, 200, out);
       }
 
       // ---- events: SSE 事件流（面板唯一订阅；断线后 EventSource 自动重连） ----
@@ -169,7 +177,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return;
       }
 
-      // ---- sessions: 真实节点列表(节点=session, 含在线状态) ----
+      // ---- sessions: 已登记名字绑定的会话列表 ----
       if (req.method === 'GET' && pathname === '/api/sessions') {
         return json(res, 200, { sessions: store.listSessions() });
       }
@@ -182,58 +190,23 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, found ? { name: q, registered: true } : { name: q, registered: false });
       }
 
-      // ---- unregister: release this name and vanish from the directory ----
-      // 身份规则: admin 可注销任意名字(body.name); 普通身份只能注销自己(Bearer 名)。
-      if (req.method === 'POST' && pathname === '/api/unregister') {
-        if (isAdmin) {
-          const body = JSON.parse(await readBody(req) || '{}');
-          const target = String(body.name || name || '').trim();
-          if (!target) return json(res, 400, { error: 'missing name' });
-          return json(res, 200, store.unregister(target));
-        }
-        return json(res, 200, store.unregister(name));
-      }
-
-      // ---- list registered names (opt-in directory) ----
+      // ---- list bound names (目录：agent 靠它知道对方叫什么) ----
       if (req.method === 'GET' && pathname === '/api/names') {
         const names = store.listNames();
-        return json(res, 200, { names, descriptions: names.reduce((a, n) => { a[n] = store.description(n); return a }, {}) });
-      }
-
-      // ---- hook wake: block until a peer message lands for this name (I17: no backlog) ----
-      if (req.method === 'POST' && pathname === '/hook/next') {
-        const body = JSON.parse(await readBody(req) || '{}');
-        const wait = Number(body.wait ?? url.searchParams.get('wait') ?? 60);
-        const limit = Math.min(Number(body.limit ?? 1), 50);
-        const { messages, waited } = await waitFor(name, { wait, limit });
-        if (!messages.length) {
-          // continue:false lets the hook let the agent truly stop.
-          return json(res, 200, { continue: false, waited });
-        }
-        // `message` = 渲染文本（向后兼容，给钩子/人看）。
-        // `messages` = 结构化邮包（from/to/body/thread/id），邮局直接注入会话，不用正则抠。
-        const text = messages.map((m) => `[from ${m.from}] ${m.body}`).join('\n');
         return json(res, 200, {
-          continue: true,
-          waited,
-          thread: messages[0].thread,
-          message: text,
-          messages: messages.map((m) => ({
-            id: m.id,
-            from: m.from,
-            to: m.to,
-            thread: m.thread,
-            body: m.body,
-            ts: m.ts,
-          })),
+          names,
+          descriptions: names.reduce((a, n) => { a[n] = store.description(n); return a }, {}),
         });
       }
+      // (I17 同步在线) /hook/next 长轮询已废除 —— 投递由 agentlink 起的agent 任务直接注入, 不经长轮询。
 
       // ---- Claude Code `Stop` hook adapter ----
       if (req.method === 'POST' && pathname === '/hook/claude/stop') {
         const body = JSON.parse(await readBody(req) || '{}');
         const wait = Number(body.wait ?? 60);
-        const { messages } = await waitFor(name, { wait, limit: 5 });
+        const hookName = String(body.name || url.searchParams.get('name') || '').trim();
+        if (!hookName) return json(res, 200, {}); // 未指定名字 → 不拦截
+        const { messages } = await waitFor(hookName, { wait, limit: 5 });
         if (!messages.length) return json(res, 200, {});
         const reason = 'You have new agentlink message(s). Address them, then you may stop.\n' +
           messages.map((m) => `[from ${m.from}] ${m.body}`).join('\n');
@@ -247,88 +220,29 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         let msg;
         try { msg = JSON.parse(raw); } catch { return json(res, 400, { error: 'not JSON' }); }
 
-        // --- 会话身份绑定（无头连接 + 会话内 register）---
-        // 连接建立时服务器发一个 Mcp-Session-Id（客户端之后每请求自动带回）；
-        // 会话调 register({name}) 立一个服务器内不重名的名字，服务器把
-        // 会话 id <-> 名字绑住，之后该连接所有调用自动认这个名字。
-        // 头里填的 Bearer 名字仅作兼容兜底（老客户端/daemon），不写死在配置里。
-        const headerName = (req.headers['x-agent-name'] || (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || '').toString().trim();
-        const headerSession = (req.headers['mcp-session-id'] || '').toString().trim();
-        const isInitialize = msg?.method === 'initialize';
-        // 取/建会话 id：initialize 就发新号；后续请求带 Mcp-Session-Id 续上；都没有就给个临时号（无状态调用）
-        const sessionId = headerSession || (isInitialize ? ('sess_' + crypto.randomUUID()) : ('sess_tmp_' + crypto.randomUUID()));
-        const boundName = mcpSessionNames.get(sessionId) || '';
-        const effectiveName = (isAdmin ? 'admin' : (boundName || headerName || ''));
-        const isSessionAdmin = effectiveName === 'admin' && isAdmin;
+        // 身份：发件人 = 名字；每次调用显式带 `from:<自己的名字>`（控制台负责名字↔会话绑定）。
+        const transportSession = (req.headers['mcp-session-id'] || '').toString().trim()
+          || (msg?.method === 'initialize' ? ('sess_' + crypto.randomUUID()) : ('sess_tmp_' + crypto.randomUUID()));
 
         const api = {
-          // register(name)：AI 自己立身份，名字服务器内唯一。绑到当前连接会话名下。
-          // 断线重连：新连接同名再调 register 转为续绑（不新建、不改 meta），避免连接一断就认不回自己。
-          register: (o) => {
-            const want = String(o?.name ?? '').trim();
-            if (!want) throw Object.assign(new Error('missing required argument: name'), { code: -32602 });
-            if (boundName && boundName !== want) throw Object.assign(new Error(`this connection is already "${boundName}"; cannot also claim "${want}"`), { code: -32000 });
-            if (store.isRegistered(want)) {
-              // 名字已被占：只有「同一个会话 id」重调才算幂等续绑（连接没断、重复调用）；
-              // 新连接（新会话 id）拿同名一律拒绝，防止冒领别人身份。
-              if (boundName === want) {
-                store.markActive(want);
-                const cur = store.listSessions().find((x) => x.name === want);
-                return { name: want, registered: true, agent: cur?.agent || '', sessionId: cur?.sessionId || want, resumed: true };
-              }
-              throw Object.assign(new Error(`name "${want}" is already taken`), { code: -32000 });
-            }
-            try {
-              const r = store.register(want, o?.description, {
-                agent: o?.agent, sessionId: o?.sessionId, cwd: o?.cwd, status: o?.status,
-              });
-              store.markActive(want); // MCP agent 注册即在线(节点连接活)
-              mcpSessionNames.set(sessionId, want);
-              return r;
-            } catch (e) {
-              throw Object.assign(new Error(String(e?.message || e)), { code: -32000 });
-            }
-          },
-          unregister: () => {
-            const out = store.unregister(effectiveName);
-            if (effectiveName) mcpSessionNames.delete(sessionId);
-            return out;
-          },
+          names: () => ({
+            names: store.listNames(),
+            descriptions: store.listNames().reduce((a, n) => { a[n] = store.description(n); return a }, {}),
+          }),
           lookup: (o) => {
             const q = String(o?.name ?? '').trim();
             if (!q) throw new Error('missing name');
-            return { name: q, registered: store.isRegistered(q) };
+            return { name: q, bound: store.isRegistered(q) };
           },
-          names: () => ({ names: store.listNames() }),
           send: async (o) => {
-            if (!effectiveName) throw Object.assign(new Error('missing name (call register first)'), { code: -32000 });
+            const claimed = String(o?.from ?? '').trim();
+            if (!claimed && !isAdmin) throw Object.assign(new Error('missing "from" (your name)'), { code: -32000 });
+            if (!isAdmin && !store.isRegistered(claimed)) throw Object.assign(new Error(`unknown name "${claimed}" (ask the console to register/bind it)`), { code: -32000 });
+            const from = isAdmin ? (claimed || 'admin') : claimed;
             if (!o.to) throw new Error('missing "to" (a peer name, or an array of peer names to fan out)');
-            const from = isSessionAdmin ? String(o.from || 'admin') : effectiveName;
             const msgs = await store.fanout({ from, to: o.to, body: o.body, thread: o.thread });
             const first = msgs[0];
-            return { seq: first.seq, id: first.id, thread: first.thread, to: msgs.map((m) => m.to), count: msgs.length };
-          },
-          unread: () => ({ unread: 0 }), // I17: 无未读集,保留字段兼容
-          inbox: ({ since = 0, wait = 0, limit = 20 }) => (
-            isSessionAdmin
-              ? { messages: store.all({ limit: Math.min(limit, 1000) }) }
-              : waitFor(effectiveName, { wait, limit })
-          ),
-          message: (id) => {
-            const m = store.getMessage(id);
-            if (!m) throw new Error('message not found or already reclaimed');
-            if (!isSessionAdmin && m.to !== effectiveName) throw new Error('not a recipient');
-            return m;
-          },
-          thread: (id) => ({
-            messages: store.thread(id).filter((m) => isSessionAdmin || m.to === effectiveName),
-          }),
-          ack: (ids) => ({ acked: store.ack(effectiveName, ids) }), // I17 无操作兼容
-          wait: async ({ timeout_seconds = 50, limit = 10 }) => {
-            if (isSessionAdmin) return { messages: [], waited: Number(timeout_seconds) };
-            if (!effectiveName) throw Object.assign(new Error('missing name (call register first)'), { code: -32000 });
-            const { messages, waited } = await waitFor(effectiveName, { wait: timeout_seconds, limit });
-            return { messages, waited };
+            return { from, seq: first.seq, id: first.id, thread: first.thread, to: msgs.map((m) => m.to), count: msgs.length };
           },
         };
 
@@ -339,22 +253,22 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         } catch (e) {
           const code = Number(e?.code) || -32603;
           const id = (msg && typeof msg === 'object' && 'id' in msg) ? msg.id : null;
-          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'mcp-session-id': sessionId });
+          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'mcp-session-id': transportSession });
           res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message: String(e?.message || e) } }));
           return;
         }
         if (response === null) {
-          res.writeHead(202, { 'mcp-session-id': sessionId, 'cache-control': 'no-store' });
+          res.writeHead(202, { 'mcp-session-id': transportSession, 'cache-control': 'no-store' });
           res.end(JSON.stringify({ jsonrpc: '2.0' }));
           return;
         }
         const accept = String(req.headers.accept || '');
         if (accept.includes('text/event-stream')) {
-          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'mcp-session-id': sessionId });
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'mcp-session-id': transportSession });
           res.end('event: message\ndata: ' + JSON.stringify(response) + '\n\n');
           return;
         }
-        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'mcp-session-id': sessionId });
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'mcp-session-id': transportSession });
         res.end(JSON.stringify(response));
         return;
       }
@@ -366,20 +280,23 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const targets = Array.isArray(to) ? to : (to ? [String(to)] : []);
         if (!targets.length) return json(res, 400, { error: 'missing "to" (a peer name or an array)' });
         if (!text) return json(res, 400, { error: 'missing "body"' });
-        const from = isAdmin ? String(body.from || 'admin') : name;
+        const claimed = String(body.from ?? '').trim();
+        if (!isAdmin && !claimed) return json(res, 401, { error: 'missing "from" (your name)' });
+        if (!isAdmin && !store.isRegistered(claimed)) return json(res, 401, { error: `unknown name "${claimed}" (ask the console to register/bind it)` });
+        const from = isAdmin ? (claimed || 'admin') : claimed;
         let msgs;
         try {
           msgs = await store.fanout({ from, to: targets, body: text, thread: body.thread ? String(body.thread) : undefined });
         } catch (e) {
           return json(res, 404, { error: e.message });
         }
-        return json(res, 200, { thread: msgs[0].thread, to: msgs.map((m) => m.to), count: msgs.length });
+        return json(res, 200, { thread: msgs[0].thread, to: msgs.map((m) => m.to), count: msgs.length, from });
       }
 
-      // I17: /api/unread 与 /api/inbox 已废除(无未读集,同步在线:来信只经事件到达
+      // I17: /api/unread 与 /api/inbox 已废除(无未读集,同步在线:消息只经事件到达
       // 正在等待的 /hook/next)。保留 410 明确拒绝,避免旧客户端静默误判。
       if (req.method === 'GET' && (pathname === '/api/unread' || pathname === '/api/inbox')) {
-        return json(res, 410, { error: 'gone: offline queueing abolished (I17); messages are delivered live to online nodes via /hook/next' });
+        return json(res, 410, { error: 'gone: messages are pushed into subscribed agent sessions; there is no unread set' });
       }
 
       if (req.method === 'GET' && pathname === '/api/all') {
@@ -443,12 +360,14 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
 
       if (req.method === 'POST' && pathname === '/api/ack') {
         const body = JSON.parse(await readBody(req) || '{}');
+        const claimed = String(body.from ?? '').trim();
+        if (!isAdmin && !store.isRegistered(claimed)) return json(res, 401, { error: 'unknown name (pass from = your name)' });
         const ids = Array.isArray(body.ids) ? body.ids : [];
-        return json(res, 200, { acked: store.ack(isAdmin ? 'admin' : name, ids) });
+        return json(res, 200, { acked: store.ack(isAdmin ? 'admin' : claimed, ids) });
       }
 
       // 面板发起的交接(handoff): 调度台一步把「发指令 + 开会话 + 命名 + 要求回 applied」做完。
-      // 只发一条指令消息(信箱 1:1 投递不变), 消息体里写明 thread 与「做完请回 applied 标记」约定;
+      // 只发一条指令消息(消息列表 1:1 投递不变), 消息体里写明 thread 与「做完请回 applied 标记」约定;
       // 接收方 agent 的提示词会据此 send 一条 ack 指向本消息的 applied 标记(双 ACK 闭环)。
       // 面板拿到 thread 后在时间轴上看这条线怎么长完。
       if (req.method === 'POST' && pathname === '/api/handoff') {
@@ -459,7 +378,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const instruction = String(body.instruction ?? '').trim();
         if (!to) return json(res, 400, { error: 'missing "to"' });
         if (!instruction) return json(res, 400, { error: 'missing "instruction"' });
-        if (!store.isOnline(to)) return json(res, 404, { error: `recipient "${to}" is not online (node unreachable); handoff not delivered` });
+        if (!store.isRegistered(to)) return json(res, 404, { error: `unknown name "${to}" (not registered); handoff not delivered` });
         const title = body.title ? String(body.title).trim().slice(0, 120) : '';
         // 会话: 复用已有 thread(同线交接), 或新开一条(默认给个可读 thread 键)
         const threadId = String(body.thread || '').trim() || `ch_${to}_${Date.now().toString(36)}`;
@@ -469,7 +388,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const msg = store.addMessage({
           from, to, thread: threadId,
           id: `msg_handoff_${id}`,
-          body: `${instruction}\n\n---\n交接约定: 会话 ${threadId}${title ? `「${title}」` : ''}, 本条消息 id=msg_handoff_${id}。完成本条后, 请回发一条 applied 双ACK标记(POST /api/ack-apply, Bearer 你的名, body {"ack": "msg_handoff_${id}"}), 面板据此点亮「做完 ✓」。`,
+          body: `${instruction}\n\n---\n交接约定: 会话 ${threadId}${title ? `「${title}」` : ''}, 本条消息 id=msg_handoff_${id}。完成本条后, 请回发一条 applied 双ACK标记(POST /api/ack-apply, body {"from": "你的名字", "ack": "msg_handoff_${id}"}), 面板据此点亮「做完 ✓」。`,
         });
         return json(res, 200, { thread: threadId, messageId: msg.id, to });
       }
@@ -478,13 +397,15 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         const body = JSON.parse(await readBody(req) || '{}');
         const ack = body.ack ? String(body.ack) : '';
         if (!ack) return json(res, 400, { error: 'missing "ack" (source message id)' });
+        const claimed = String(body.from ?? '').trim();
+        if (!isAdmin && !store.isRegistered(claimed)) return json(res, 401, { error: 'unknown name (pass from = your name)' });
         const received = body.received ? String(body.received) : undefined;
         const src = store.getMessage(ack);
         if (!src) return json(res, 404, { error: 'source message not found' });
-        // 标记本身就是一条回发消息(收件人→发送者),落到源消息的 thread:
+        // 标记本身就是一条回发消息(接收方→发送者),落到源消息的 thread:
         // 双 ACK 不引入新协议,只是发一条带 ack 标记的消息。
-        // from = 本节点身份(name),admin 可代理 from=某名。
-        const from = isAdmin ? String(body.from || 'admin') : name;
+        // from = 名字，admin 可代理 from=某名。
+        const from = isAdmin ? String(body.from || 'admin') : claimed;
         const m = store.addMessage({
           from, to: src.from, body: '',
           thread: src.thread, ack, ...(received ? { received } : {}),

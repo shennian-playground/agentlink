@@ -89,7 +89,7 @@ export default function QQPanel({ model, sessionsByName, onSend, show = {} }) {
  <aside className="w-[300px] shrink-0 flex flex-col border-r bg-white" style={{ borderColor: C.border }}>
  <div className="flex items-center gap-2 px-3 pt-3 pb-1">
  <span className="text-[13px] font-semibold" style={{ color: C.text }}>会话</span>
- <span className="text-[11px]" style={{ color: C.sub }}>{model?.onlineCount ?? 0} 在线 / {sessions.length} 个</span>
+ <span className="text-[11px]" style={{ color: C.sub }}>{sessions.length} 个会话</span>
  </div>
  <div className="px-2 pb-2">
  <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索会话名 / 描述 / 路径"
@@ -108,11 +108,10 @@ export default function QQPanel({ model, sessionsByName, onSend, show = {} }) {
  <button key={s.name} onClick={() => setSelectedName(s.name)}
  className="w-full flex items-start gap-2.5 px-2 py-2 rounded-[4px] text-left transition-colors"
  style={{ background: active ? C.active : 'transparent' }}>
- <AgentAvatar agent={s.agent} name={s.name} size={34} online={s.online} />
+ <AgentAvatar agent={s.agent} name={s.name} size={34} />
  <div className="min-w-0 flex-1">
  <div className="flex items-baseline gap-1.5">
  <span className="truncate text-[13.5px] font-semibold" style={{ color: C.text }}>{s.name}</span>
- <span className="text-[11px] shrink-0" style={{ color: s.online ? C.online : C.sub }}>{s.online ? '在线' : '离线'}</span>
  {acting && <span className="text-[10px] px-1 py-px rounded-[2px]" style={{ background: C.warnBg, color: C.warn }}>等待</span>}
  </div>
  <div className="truncate text-[11.5px]" style={{ color: C.sub }}
@@ -145,8 +144,6 @@ export default function QQPanel({ model, sessionsByName, onSend, show = {} }) {
  </div>
  {current && (
  <div className="text-[11.5px] flex items-center gap-1.5 truncate" style={{ color: C.sub }}>
- <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: current.online ? C.online : C.offline }} />
- <span>{current.online ? '在线' : '离线'}</span>
  {current.cwd && <span className="truncate font-mono text-[11px]">{current.cwd}</span>}
  {current.description && <span className="truncate">· {firstLine(current.description, 40)}</span>}
  </div>
@@ -234,7 +231,6 @@ export default function QQPanel({ model, sessionsByName, onSend, show = {} }) {
  </div>
  <div className="px-3 pb-2 text-[11px]" style={{ color: C.faint }}>
  {current ? (currentConv ? `续聊：发到「${currentConv.title || `与 ${otherOf(currentConv)}`}」这条对话` : `新对话：给 ${current.name} 开一条新对话`) : ''}
- {current && !current.online ? ' · 对方离线，消息会进信箱，对方上线后处理。' : ''}
  </div>
  </div>
  </div>

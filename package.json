@@ -16,8 +16,7 @@
     "test": "node --test --experimental-test-module-mocks test/*.test.js",
     "test:watch": "node --test --watch --experimental-test-module-mocks test/*.test.js",
     "doctor": "node src/index.js doctor",
-    "version": "node src/index.js version",
-    "watch": "node src/index.js watch"
+    "version": "node src/index.js version"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",

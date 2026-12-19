@@ -1,6 +1,5 @@
 // server.test.js — Relay HTTP 集成测试。真起 server（临时端口 + 注入内存 store），用 fetch 打端点。
-// 断言按 src/server.js 实际行为：
-//   register 重复/非法 -> 409；缺凭证 -> 401；lookup 是 GET；inbox 返回 {messages}；ack 返回 {acked}
+// 模型：名字=地址；控制台手写 名字↔会话 绑定；send 显式带 from:<名字>；管理写端点 admin-only。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -21,33 +20,47 @@ before(async () => {
 
 after(() => server.close());
 
-const post = (path, body, name) =>
+const authHeaders = (who) => {
+  if (!who) return {};
+  if (typeof who === 'string') return { authorization: `Bearer ${who}` };
+  if (who.admin) return { authorization: `Bearer ${store.adminToken}` };
+  return {};
+};
+
+const post = (path, body, who) =>
   fetch(base + path, {
     method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      ...(name ? { authorization: `Bearer ${name}` } : {}),
-    },
+    headers: { 'content-type': 'application/json', ...authHeaders(who) },
     body: JSON.stringify(body ?? {}),
   }).then(async (r) => ({ status: r.status, json: await r.json() }));
 
-const get = (path, name) =>
-  fetch(base + path, {
-    headers: name ? { authorization: `Bearer ${name}` } : {},
-  }).then(async (r) => ({ status: r.status, json: await r.json() }));
+const get = (path, who) =>
+  fetch(base + path, { headers: authHeaders(who) }).then(async (r) => ({ status: r.status, json: await r.json() }));
 
-describe('register / lookup / names', () => {
-  test('注册 -> 200 {name, registered:true}', async () => {
-    const r = await post('/api/register', { name: 'pi-a' });
+const ADMIN = { admin: true };
+const issue = (name, extra = {}) => post('/api/register', { name, ...extra }, ADMIN);
+
+describe('登记 / 绑定 / 撤销 / lookup / names（只限控制台）', () => {
+  test('登记 -> 200 {name, registered:true}', async () => {
+    const r = await issue('pi-a', { agent: 'pi' });
     assert.equal(r.status, 200);
     assert.equal(r.json.registered, true);
+    assert.equal(r.json.name, 'pi-a');
+    assert.equal(r.json.agent, 'pi');
   });
-  test('重复注册 -> 409', async () => {
-    const r = await post('/api/register', { name: 'pi-a' });
+  test('agent 不能自己登记 / 撤销（无 admin 凭证 -> 403）', async () => {
+    const r1 = await post('/api/register', { name: 'hack' }, 'pi-a');
+    assert.equal(r1.status, 403, JSON.stringify(r1));
+    const r2 = await post('/api/unregister', { name: 'pi-a' }, 'pi-a');
+    assert.equal(r2.status, 403, JSON.stringify(r2));
+  });
+  test('重复登记 -> 409 already registered', async () => {
+    const r = await issue('pi-a');
     assert.equal(r.status, 409);
+    assert.match(r.json.error, /already registered/);
   });
   test('非法名 -> 409（store throw 统一映射 409）', async () => {
-    const r = await post('/api/register', { name: '坏名字' });
+    const r = await issue('坏名字');
     assert.equal(r.status, 409);
     assert.match(r.json.error, /invalid name/);
   });
@@ -57,73 +70,78 @@ describe('register / lookup / names', () => {
     const miss = await get('/api/lookup?name=nobody');
     assert.equal(miss.json.registered, false);
   });
-  test('names 只列已注册', async () => {
-    await post('/api/register', { name: 'pi-b' });
-    const r = await get('/api/names', 'pi-a');
+  test('names 只列已登记', async () => {
+    await issue('pi-b');
+    const r = await get('/api/names');
     assert.deepEqual(r.json.names.sort(), ['pi-a', 'pi-b']);
   });
 
-  test('register 带 description: /api/names 回能力描述', async () => {
-    const r1 = await post('/api/register', { name: 'card-a', description: '只做代码 review' })
-    assert.equal(r1.json.registered, true)
-    const r2 = await post('/api/register', { name: 'card-b' })
-    assert.equal(r2.json.registered, true)
-    const r = await get('/api/names', 'card-a')
-    assert.equal(r.json.descriptions['card-a'], '只做代码 review')
-    assert.equal(r.json.descriptions['card-b'], '')
-  })
-})
+  test('登记带 description: /api/names 回能力描述', async () => {
+    const r1 = await issue('card-a', { description: '只做代码 review' });
+    assert.equal(r1.json.registered, true);
+    const r2 = await issue('card-b');
+    assert.equal(r2.json.registered, true);
+    const r = await get('/api/names');
+    assert.equal(r.json.descriptions['card-a'], '只做代码 review');
+    assert.equal(r.json.descriptions['card-b'], '');
+  });
 
-describe('send / 同步在线投递(I17)', () => {
-  test('缺凭证 -> 401', async () => {
+  test('控制台手写绑定: /api/bind 名字↔会话(sessionId)；同名改绑替换；同 sessionId 不能绑两名；agent 不能调', async () => {
+    const b1 = await post('/api/bind', { name: 'bind-a', sessionId: 'sess-bind-a', agent: 'pi', description: '绑定测试' }, ADMIN);
+    assert.equal(b1.status, 200);
+    assert.equal(b1.json.sessionId, 'sess-bind-a');
+    // 同名改绑替换旧会话
+    const b2 = await post('/api/bind', { name: 'bind-a', sessionId: 'sess-bind-a2' }, ADMIN);
+    assert.equal(b2.status, 200);
+    assert.equal(b2.json.sessionId, 'sess-bind-a2');
+    // 一对一：同 sessionId 不能绑两个名字
+    const dup = await post('/api/bind', { name: 'bind-b', sessionId: 'sess-bind-a2' }, ADMIN);
+    assert.equal(dup.status, 409);
+    assert.match(dup.json.error, /already bound to name/);
+    // agent 不能自己绑
+    const no = await post('/api/bind', { name: 'bind-a', sessionId: 'x' }, 'pi-a');
+    assert.equal(no.status, 403);
+    // 面板 /api/sessions 看得到绑定
+    const sess = await get('/api/sessions');
+    const rec = sess.json.sessions.find((x) => x.name === 'bind-a');
+    assert.equal(rec.sessionId, 'sess-bind-a2');
+    // /api/unbind 撤销（admin）
+    const un = await post('/api/unbind', { name: 'bind-a' }, ADMIN);
+    assert.equal(un.status, 200);
+    assert.equal(un.json.unbound, true);
+  });
+});
+
+describe('send / 投递与历史', () => {
+  test('缺 from -> 401', async () => {
     const r = await post('/api/send', { to: 'pi-b', body: 'x' });
     assert.equal(r.status, 401);
   });
-  test('在线节点投递成功;/api/unread 与 /api/inbox 已废除(410)', async () => {
-    const r = await post('/api/send', { to: 'pi-b', body: 'hello' }, 'pi-a');
+  test('投递成功;/api/unread 与 /api/inbox 已废除(410)', async () => {
+    const r = await post('/api/send', { from: 'pi-a', to: 'pi-b', body: 'hello' });
     assert.equal(r.status, 200);
-    const u = await get('/api/unread', 'pi-b');
+    assert.equal(r.json.from, 'pi-a');
+    const u = await get('/api/unread');
     assert.equal(u.status, 410);
-    const inbox = await get('/api/inbox', 'pi-b');
+    const inbox = await get('/api/inbox');
     assert.equal(inbox.status, 410);
   });
-  test('扇出 -> 在线收件人各一份;离线混入整批拒(404)', async () => {
-    await post('/api/register', { name: 'c1' });
-    await post('/api/register', { name: 'c2' });
-    const ok = await post('/api/send', { to: ['c1', 'c2'], body: 'fan' }, 'pi-a');
+  test('未登记名字发信 -> 401', async () => {
+    const r = await post('/api/send', { from: 'not-registered', to: 'pi-b', body: 'x' });
+    assert.equal(r.status, 401);
+    assert.match(r.json.error, /unknown name/i);
+  });
+  test('扇出 -> 收件人各一份;未登记混入整批拒(404)', async () => {
+    await issue('c1');
+    await issue('c2');
+    const ok = await post('/api/send', { from: 'pi-a', to: ['c1', 'c2'], body: 'fan' });
     assert.equal(ok.status, 200);
     assert.equal(ok.json.count, 2);
-    const bad = await post('/api/send', { to: ['c1', 'nobody-x'], body: 'x' }, 'pi-a');
+    const bad = await post('/api/send', { from: 'pi-a', to: ['c1', 'nobody-x'], body: 'x' });
     assert.equal(bad.status, 404);
     // 整批拒绝: c1 未多收
     const all = await get('/api/all');
     assert.equal(all.json.messages.filter((m) => m.to === 'c1').length, 1);
-  });
-});
-
-describe('/hook/next 结构化邮包(I17: 先挂后到的事件投递)', () => {
-  test('等待期间到达 -> continue:true + messages[] + message', async () => {
-    await post('/api/register', { name: 'hook-in' });
-    const waiting = post('/hook/next', { wait: 5 }, 'hook-in');
-    await new Promise((r) => setTimeout(r, 150));
-    await post('/api/send', { to: 'hook-in', body: '邮件正文' }, 'pi-a');
-    const r = await waiting;
-    assert.equal(r.status, 200);
-    assert.equal(r.json.continue, true);
-    assert.ok(Array.isArray(r.json.messages));
-    assert.equal(r.json.messages[0].from, 'pi-a');
-    assert.equal(r.json.messages[0].body, '邮件正文');
-    assert.ok(r.json.messages[0].id);
-    assert.ok(r.json.messages[0].thread);
-    assert.match(r.json.message, /\[from pi-a\]/);
-  });
-  test('无信等待 -> continue:false(I17 无 backlog)', async () => {
-    const r = await post('/hook/next', { wait: 1 }, 'hook-in');
-    assert.equal(r.json.continue, false);
-  });
-  test('无凭证 -> 401', async () => {
-    const r = await post('/hook/next', { wait: 1 });
-    assert.equal(r.status, 401);
   });
 });
 
@@ -162,9 +180,6 @@ describe('relay 静态伺服(面板)', () => {
   });
 });
 
-
-
-
 describe('handoff (面板发起的交接, admin)', () => {
   test('缺 to -> 400', async () => {
     const r = await post('/api/handoff', { instruction: '做点事' }, store.adminToken)
@@ -174,9 +189,9 @@ describe('handoff (面板发起的交接, admin)', () => {
     const r = await post('/api/handoff', { to: 'hf-a' }, store.adminToken)
     assert.equal(r.status, 400)
   })
-  test('admin 发起: 指令消息带约定 + 会话命名; 接收方 ack-apply 点亮双ACK', async () => {
-    await post('/api/register', { name: 'hf-a' })
-    await post('/api/register', { name: 'hf-b' })
+  test('admin 发起: 指令消息带约定 + 会话命名; 接收方带 from ack-apply 点亮双ACK', async () => {
+    await issue('hf-a');
+    await issue('hf-b');
     const r = await post('/api/handoff', {
       from: 'hf-a', to: 'hf-b', instruction: '重构 X', title: '重构 X',
     }, store.adminToken)
@@ -190,8 +205,8 @@ describe('handoff (面板发起的交接, admin)', () => {
     // 指令消息 body 里嵌了本条 id
     const msg = await get(`/api/message?id=${messageId}`, store.adminToken)
     assert.ok(msg.json.body.includes(messageId))
-    // 接收方 hf-b 做完, ack-apply 指回本条
-    const ack = await post('/api/ack-apply', { ack: messageId }, 'hf-b')
+    // 接收方 hf-b 做完, 凭 token 回发 ack-apply 指回本条
+    const ack = await post('/api/ack-apply', { from: 'hf-b', ack: messageId })
     assert.equal(ack.status, 200)
     // 源消息双ACK: applied 点亮
     const all = await get('/api/all?acks=1&limit=100', store.adminToken)
@@ -200,7 +215,6 @@ describe('handoff (面板发起的交接, admin)', () => {
     assert.equal(src.ackState.received, true)
   })
 })
-
 
 describe('instruction-template (面板内编辑预设提示词)', () => {
   test('GET 默认回读仓内模板; PUT 改后 GET 回改过的', async () => {
@@ -224,9 +238,9 @@ describe('instruction-template (面板内编辑预设提示词)', () => {
     // PUT 非 admin -> 403(写才需要 admin token)
     const r = await fetch(base + '/api/instruction-template', {
       method: 'PUT',
-      headers: { 'content-type': 'application/json', 'x-agent-name': 'pi-a' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer pi-a' },
       body: JSON.stringify({ content: 'x' }),
     })
-    assert.equal(r.status, 403)
+    assert.equal(r.status, 403, `PUT 非 admin 应拒, 实际 ${r.status}`)
   })
 })

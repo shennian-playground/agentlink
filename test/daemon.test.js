@@ -13,7 +13,7 @@ import { startSingle } from '../src/agentlink.js';
 const ROOT = resolve(join(fileURLToPath(import.meta.url), '..', '..'));
 const MOCK_SDK = join(ROOT, 'test', 'helpers', 'mock-sdk.mjs');
 
-let dir, base, logFile, server;
+let dir, base, logFile, server, store;
 
 const post = (path, body, name) =>
   fetch(base + path, {
@@ -57,6 +57,7 @@ before(async () => {
     host: '127.0.0.1', port, dataDir: dir, logger: () => {},
   });
   server = r.server;
+  store = r.store;
   base = `http://127.0.0.1:${port}`;
 });
 
@@ -72,8 +73,10 @@ describe('收信任务端到端(单进程): 收信→注入会话→代发回信
     }
     assert.ok(registered, '收信任务应注册 pi-post');
 
-    await post('/api/register', { name: 'alice' });
-    await post('/api/send', { to: 'pi-post', body: '你好邮局' }, 'alice');
+    // 控制台登记名字 alice；发送显式带 from:<名字>
+    store.register('alice');
+    const sent = await post('/api/send', { from: 'alice', to: 'pi-post', body: '你好邮局' });
+    assert.equal(sent.status, 200);
 
     const replies = await waitForReply('alice');
     assert.ok(replies.length > 0, 'alice 应收到回信');

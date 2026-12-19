@@ -15,7 +15,7 @@ import { startSingle } from '../src/agentlink.js';
 const ROOT = resolve(join(fileURLToPath(import.meta.url), '..', '..'));
 const MOCK_SDK = join(ROOT, 'test', 'helpers', 'mock-sdk.mjs');
 
-let server, base, dir, logFile, supHandle;
+let server, base, dir, logFile, supHandle, store;
 let fakeProvider, fakeProviderPort;
 let providerHits = [];
 
@@ -101,10 +101,12 @@ describe('收信任务内建监工(单进程, 零留痕旁路)', () => {
       host: '127.0.0.1', port, dataDir: dir, logger: () => {},
     });
     server = r.server;
+    store = r.store;
     supHandle = r.agents[0];
     base = `http://127.0.0.1:${port}`;
 
-    await post('/api/register', { name: supName });
+    // 控制台登记名字（监工收件箱要能收信）
+    store.register(supName);
 
     // 等注册
     let registered = false;
@@ -115,9 +117,10 @@ describe('收信任务内建监工(单进程, 零留痕旁路)', () => {
     }
     assert.ok(registered, '收信任务应注册');
 
-    // 发一封信, 让会话有历史
-    await post('/api/register', { name: 'alice2' });
-    await post('/api/send', { to: 'pi-sup-post', body: '干活去' }, 'alice2');
+    // 发一封信, 让会话有历史（登记 alice2，显式带 from 发信）
+    store.register('alice2');
+    const sent = await post('/api/send', { from: 'alice2', to: 'pi-sup-post', body: '干活去' });
+    assert.equal(sent.status, 200);
     await waitForReply('alice2');
 
     // 等监工发起旁路请求(provider 收到 /chat/completions)

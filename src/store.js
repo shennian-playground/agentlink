@@ -1,7 +1,7 @@
-// Name-mailbox store. A name IS the address, the credential and the mailbox.
-// Names are unique and chosen by the session at register time; a session can
-// unregister later to release its name. To talk to someone you must know their
-// name — like an email address, knowing it is the only way to write to it.
+// Name address store. A name IS the address; the console binds a name to a
+// session (sessionId/sessionFile) and the user tells each agent its own name.
+// Agents pass `from: <their name>` on every send — no header, no session id.
+// To talk to someone you must know their name.
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
@@ -14,16 +14,11 @@ const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 export const validName = (n) => typeof n === 'string' && NAME_RE.test(n);
 
 /**
- * Name-mailbox store.
+ * Name address store.
  *
- * A session registers a unique NAME; that name is its address and its credential.
- * Messages are delivered ONLY to online nodes (I17, 2026-12-16): sending to
- * an offline or unregistered name fails in place — nothing is queued, nothing
- * is stored on the recipient's behalf. There is no offline mailbox: a relay
- * restart, a daemon stop, or a name with no live heartbeat means the node is
- * unreachable and the sender finds out immediately. Busy ≠ offline: a peer
- * with a live heartbeat but a turn in flight still receives; queueing inside
- * its session is its own business (I16).
+ * The console registers a unique NAME and binds it to a session; agents just use their name.
+ * Sending to an unregistered name fails in place; sending to a registered name
+ * lands in the transcript and is pushed to any live agent task subscribed to it.
  *
  * The panel reads an in-memory HISTORY window (this.transcript) — messages
  * survive being consumed by the recipient, so the panel can still show the
@@ -32,7 +27,7 @@ export const validName = (n) => typeof n === 'string' && NAME_RE.test(n);
  * Pass logFile=true to also append every message to transcript.jsonl.
  *
  * Dual ACK (received/applied, ATalk-style): "received" is implicit (the message
- * landed in the target's inbox). "applied" is explicit: the recipient (or its
+ * landed in the target's history). "applied" is explicit: the recipient (or its
  * supervisor) sends a message with `ack: <source-id>` in the SAME thread, and
  * optionally `received: <source-id>`. An applied message IS a message — no new
  * protocol on the agent side, just send one tagged message. The observation
@@ -80,8 +75,7 @@ export class Store extends EventEmitter {
     //  3) 连接会话(节点): 一个内部会话连上 relay 的实例 —— 注册名(name)是它在我们这边的地址,
     //     有 cwd/状态/心跳。最小通信单位是它: 两个连接会话之间发消息。
     //  对话(thread): 两个连接会话之间的一串消息, 不是会话本身。
-    this.sessions = new Map();   // name → {name, agent, sessionId, cwd, status, description, registeredAt, lastSeen}
-    this.activeSubscribers = new Set(); // 有活跃收信任务(节点连接活)的名字; 在线判定用
+    this.sessions = new Map();   // name → {name, agent, sessionId, sessionFile, cwd, status, description, registeredAt, lastSeen}
     this._load();
   }
 
@@ -134,13 +128,14 @@ export class Store extends EventEmitter {
             if (validName(k) && typeof v === 'string') this.descriptions[k] = v;
           }
         }
-        // 老数据回填: 已注册但没有 session 记录的, 补一个默认 session(离线态)
+        // 老数据回填: 已签发但没有记录的, 补一个默认记录
         for (const n of this.registered) {
           if (!this.sessions.has(n)) {
             this.sessions.set(n, {
               name: n,
               agent: '',
-              sessionId: n,
+              sessionId: '',
+              sessionFile: '',
               cwd: '',
               status: 'active',
               description: this.descriptions[n] || '',
@@ -149,19 +144,20 @@ export class Store extends EventEmitter {
             });
           }
         }
-        // 恢复 session 实体(节点);lastSeen 重设为 0 → 重启后默认离线, 心跳到才 online
+        // 恢复名字记录; lastSeen 重设为 0
         if (Array.isArray(raw?.sessions)) {
           for (const s of raw.sessions) {
             if (s && validName(String(s.name))) {
               this.sessions.set(String(s.name), {
                 name: String(s.name),
                 agent: String(s.agent || ''),
-                sessionId: String(s.sessionId || s.name),
+                sessionId: String(s.sessionId || ''),
+                sessionFile: String(s.sessionFile || ''),
                 cwd: String(s.cwd || ''),
                 status: String(s.status || 'active'),
                 description: String(s.description || this.descriptions[s.name] || ''),
                 registeredAt: Number(s.registeredAt) || Date.now(),
-                lastSeen: 0, // 重启即离线; 下一次心跳才重新 online
+                lastSeen: 0,
               });
             }
           }
@@ -192,32 +188,83 @@ export class Store extends EventEmitter {
   }
 
   /**
-   * Register a unique name for the calling session. The name becomes its address
-   * and credential. Fails if the name is taken or malformed.
+   * 登记名字（控制台 / CLI / 启动清单）：名字唯一，重复报错。
+   * 绑定会话请用 bindName（可同名改绑）；agent 自己不能调（/api/register 仅 admin）。
    */
   register(name, description, meta = {}) {
     if (!validName(name)) {
       throw new Error('invalid name (use 1-64 chars: letters, digits, . _ -; must start with a letter or digit)');
     }
-    if (this.registered.has(name)) {
-      throw new Error(`name "${name}" is already taken`);
-    }
+    if (this.registered.has(name)) throw new Error(`name "${name}" is already registered`);
     this.registered.add(name);
     if (description) this.descriptions[name] = String(description).slice(0, 200);
-    // 连接会话实体: 模板(session.agent) + 内部会话 id(meta.sessionId) + 注册名
-    this.sessions.set(name, {
+    const rec = {
       name,
-      agent: String(meta.agent || '').slice(0, 32),           // 宿主程序: pi/claude/codex/dsh/opencode/...
-      sessionId: String(meta.sessionId || name).slice(0, 80),  // agent 框架的会话 id
+      agent: String(meta.agent || '').slice(0, 32),
+      sessionId: String(meta.sessionId || '').slice(0, 200),
+      sessionFile: String(meta.sessionFile || '').slice(0, 400),
       cwd: String(meta.cwd || '').slice(0, 200),
       status: String(meta.status || 'active').slice(0, 24),
       description: this.descriptions[name] || '',
       registeredAt: Date.now(),
       lastSeen: Date.now(),
-    });
+    };
+    this.sessions.set(name, rec);
     this._saveNames();
-    this.emit('session', { session: { ...this.sessions.get(name), online: true } });
-    return { name, registered: true, agent: this.sessions.get(name).agent, sessionId: this.sessions.get(name).sessionId };
+    this.emit('session', { session: { ...rec } });
+    return { name, registered: true, agent: rec.agent, sessionId: rec.sessionId };
+  }
+
+  /**
+   * 控制台手写绑定：名字 ↔ 会话（sessionId / sessionFile / agent / 描述）。
+   * 名字不存在则创建，存在则更新绑定（改绑会替换旧会话）。
+   * 一对一：一个 sessionId 不能同时绑到两个名字。
+   */
+  bindName({ name, sessionId, sessionFile, agent, description, cwd, status } = {}) {
+    if (!validName(name)) {
+      throw new Error('invalid name (use 1-64 chars: letters, digits, . _ -; must start with a letter or digit)');
+    }
+    const sid = String(sessionId ?? '').trim();
+    if (sid) {
+      for (const [n, s] of this.sessions) {
+        if (n !== name && s.sessionId && String(s.sessionId) === sid) {
+          throw new Error(`session "${sid}" is already bound to name "${n}"`);
+        }
+      }
+    }
+    let rec = this.sessions.get(name);
+    if (!this.registered.has(name)) {
+      this.registered.add(name);
+      rec = {
+        name, agent: '', sessionId: '', sessionFile: '', cwd: '', status: 'active',
+        description: '', registeredAt: Date.now(), lastSeen: Date.now(),
+      };
+      this.sessions.set(name, rec);
+    }
+    if (sid) rec.sessionId = sid.slice(0, 200);
+    if (sessionFile) rec.sessionFile = String(sessionFile).slice(0, 400);
+    if (agent) rec.agent = String(agent).slice(0, 32);
+    if (description) { rec.description = String(description).slice(0, 200); this.descriptions[name] = rec.description; }
+    if (cwd) rec.cwd = String(cwd).slice(0, 200);
+    if (status) rec.status = String(status).slice(0, 24);
+    rec.lastSeen = Date.now();
+    this._saveNames();
+    this.emit('session', { session: { ...rec } });
+    return { name, sessionId: rec.sessionId || '', bound: true, agent: rec.agent };
+  }
+
+  /** 撤销名字（控制台/CLI）：名字从目录移除。 */
+  unregister(name) {
+    if (!name) throw new Error('missing name');
+    const had = this.registered.has(name);
+    if (had) {
+      this.registered.delete(name);
+      delete this.descriptions[name];
+      this.sessions.delete(name);
+      this._saveNames();
+      this.emit('session', { session: { name, removed: true } });
+    }
+    return { name, unregistered: had };
   }
 
   /**
@@ -230,14 +277,15 @@ export class Store extends EventEmitter {
     const s = this.sessions.get(name);
     if (!s) return null;
     if (meta.agent) s.agent = String(meta.agent).slice(0, 32);
-    if (meta.sessionId) s.sessionId = String(meta.sessionId).slice(0, 80);
+    if (meta.sessionId) s.sessionId = String(meta.sessionId).slice(0, 200);
+    if (meta.sessionFile) s.sessionFile = String(meta.sessionFile).slice(0, 400);
     if (meta.cwd) s.cwd = String(meta.cwd).slice(0, 200);
     if (meta.status) s.status = String(meta.status).slice(0, 24);
     if (meta.description) { s.description = String(meta.description).slice(0, 200); this.descriptions[name] = s.description; }
     s.lastSeen = Date.now();
     this._saveNames();
-    this.emit('session', { session: { ...s, online: true } });
-    return { ...s, online: true };
+    this.emit('session', { session: { ...s } });
+    return { ...s };
   }
 
   /** 任何活动(收/发/查询)都刷新心跳;超过 TTL 视为离线。节流避免每请求写盘。 */
@@ -252,49 +300,16 @@ export class Store extends EventEmitter {
     }
   }
 
-  /** 连接会话列表: 每个 = 一个连上 relay 的内部会话实例(含模板/内部会话id/在线状态)。 */
-  listSessions(ttlMs = 120_000) {
-    const now = Date.now();
+  /** 会话列表: 每个 = 一个已登记名字绑定的会话实例(模板/内部会话id/sessionFile)。 */
+  listSessions() {
     return [...this.sessions.values()]
-      .map((s) => ({ ...s, online: this.activeSubscribers.has(String(s.name)) }))
-      .sort((a, b) => (b.online - a.online) || (b.lastSeen - a.lastSeen));
-  }
-
-  /** Release a name: it leaves the directory and can be claimed by someone else. */
-  unregister(name) {
-    if (!name) throw new Error('missing name');
-    const had = this.registered.has(name);
-    if (had) {
-      this.registered.delete(name);
-      this.activeSubscribers.delete(name);
-      delete this.descriptions[name];
-      this.sessions.delete(name);
-      this._saveNames();
-      this.emit('session', { session: { name, removed: true } });
-    }
-    return { name, unregistered: had };
+      .map((s) => ({ ...s }))
+      .sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
   }
 
   isRegistered(name) {
     return this.registered.has(name);
   }
-
-  /** 在线 = 有连接会话且 TTL 内有心跳(I17)。未注册名恒 false。 */
-  /**
-   * 在线判定(单进程语义, 用户定 2026-12-17): 在线 = 节点连接活(有活跃收信任务订阅)。
-   * 收信任务订阅 store 事件 = 在线; 注销/dispose = 离线。不依赖心跳 TTL。
-   */
-  isOnline(name, ttlMs = 120_000) {
-    const s = this.sessions.get(name);
-    if (!s || !this.registered.has(name)) return false;
-    return this.activeSubscribers.has(String(name));
-  }
-
-  /** 收信任务订阅(节点连接活): 标记该名字在线。 */
-  markActive(name) { this.activeSubscribers.add(String(name)); }
-
-  /** 收信任务取消订阅(节点断): 标记该名字离线。 */
-  markInactive(name) { this.activeSubscribers.delete(String(name)); }
 
   /** 对话登记: thread id 可带人读标题。thread = 两个连接会话之间的一串消息(对话), 不是会话。
    *  thread 是隐式关联键(首次发消息时建); 标题让它可命名、可查。落盘同 names.json。 */
@@ -359,17 +374,15 @@ export class Store extends EventEmitter {
 
   /**
    * Fan out one body to N recipient names; returns the N created messages.
-   * I17 (supersedes I16's registered-only gate): every target must be ONLINE
-   * right now (registered + heartbeat within TTL). An offline or unknown
-   * target fails the whole fanout in place — zero delivery, nothing queued
-   * for later. Busy (heartbeat live, turn in flight) is still deliverable:
-   * queueing inside the peer's session is the peer's own business (I16).
+   * Every target must be a registered name; offline-but-registered names are
+   * still accepted (message lands in the transcript; a live subscriber gets it
+   * pushed by the 'message' event).
    */
   fanout({ from, to, body, thread }) {
     const targets = Array.isArray(to) ? to : [to];
     for (const t of targets) {
-      if (!this.isOnline(String(t))) {
-        throw Object.assign(new Error(`recipient "${t}" is not online (node unreachable); message not delivered`), { code: -32000 });
+      if (!this.registered.has(String(t))) {
+        throw Object.assign(new Error(`unknown name "${t}" (not registered)`), { code: -32000 });
       }
     }
     const th = thread || rid('th');
@@ -382,7 +395,7 @@ export class Store extends EventEmitter {
   /**
    * Every message ever delivered, newest last — read from the append-only
    * transcript, NOT the unread set. So "the panel sees history even after the
-   * recipient has acked and the inbox reclaimed it". Bounded by the window.
+   * recipient has acked and the message was reclaimed". Bounded by the window.
    */
   all({ limit = 500 } = {}) {
     const t = this.transcript;
@@ -409,7 +422,7 @@ export class Store extends EventEmitter {
       if (m.ack === sid) applied = m;
       if (m.received === sid) received = m;
     }
-    // 落地到收件人信箱即 implicit received;
+    // 投递给接收方即 implicit received;
     // 显式的 received 标记(接收方回发)更重,取两者或值。
     const landed = this.transcript.some((m) => m.id === sid && m.to === sourceMsg.to);
     return { received: Boolean(received || landed), applied: Boolean(applied), ackMsg: applied };

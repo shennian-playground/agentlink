@@ -16,10 +16,11 @@ const MOCK_SDK = join(ROOT, 'test', 'helpers', 'mock-sdk.mjs');
 
 let dir, base, server, store, logA;
 
-const post = (path, body, name) =>
+// 身份 = 名字；send 显式带 from:<名字>
+const postAs = (path, body) =>
   fetch(base + path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(name ? { authorization: `Bearer ${name}` } : {}) },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body ?? {}),
   }).then(async (r) => ({ status: r.status, json: await r.json() }));
 
@@ -52,7 +53,7 @@ describe('单进程全管: relay + agent 收信任务(进程内, 零 HTTP)', () 
   });
 
   test('外部发信 pi-b->pi-a -> 收信任务注入(mock 日志)', async () => {
-    const send = await post('/api/send', { to: 'pi-a', body: '单进程你好' }, 'pi-b');
+    const send = await postAs('/api/send', { from: 'pi-b', to: 'pi-a', body: '单进程你好' });
     assert.equal(send.status, 200);
     // 等 mock 会话被注入
     for (let i = 0; i < 30; i++) {
@@ -70,14 +71,40 @@ describe('单进程全管: relay + agent 收信任务(进程内, 零 HTTP)', () 
     assert.equal(all.messages[0].to, 'pi-a');
   });
 
-  test('离线投递 -> 404(同步在线)', async () => {
-    const send = await post('/api/send', { to: 'ghost', body: 'x' }, 'pi-b');
+  test('未登记名字投递 -> 404', async () => {
+    const send = await postAs('/api/send', { from: 'pi-b', to: 'ghost', body: 'x' });
     assert.equal(send.status, 404);
-    assert.match(send.json.error, /not online/);
+    assert.match(send.json.error, /unknown name/);
   });
 
-  test('重名注册 -> 409', async () => {
-    const dup = await post('/api/register', { name: 'pi-a' }, 'pi-c');
-    assert.equal(dup.status, 409);
+  test('名字唯一（重复登记被拒）', async () => {
+    assert.throws(() => store.register('pi-a'), /already registered/);
+  });
+
+  test('agent 不能自己登记/撤销名字（/api/register、/api/unregister 需 admin）', async () => {
+    const r1 = await postAs('/api/register', { name: 'pi-c' });
+    assert.equal(r1.status, 403, JSON.stringify(r1));
+    const r2 = await postAs('/api/unregister', { name: 'pi-a' });
+    assert.equal(r2.status, 403, JSON.stringify(r2));
+  });
+
+  test('同名两个 agent 任务：第二个跳过启动（一对一）', async () => {
+    const dupDir = mkdtempSync(join(tmpdir(), 'agentlink-single-dup-'));
+    const port2 = 19000 + Math.floor(Math.random() * 1000);
+    const r = await startSingle({
+      agents: [
+        { name: 'pi-x', driver: 'pi', cwd: dupDir },
+        { name: 'pi-x', driver: 'pi', cwd: dupDir },
+      ],
+      host: '127.0.0.1', port: port2, dataDir: dupDir, logger: () => {},
+    });
+    try {
+      assert.equal(r.agents.length, 2);
+      assert.ok(r.agents[0].session, '第一个启动');
+      assert.equal(r.agents[1].session, null, '第二个同名跳过');
+    } finally {
+      for (const h of r.agents) await h.dispose?.();
+      r.server.close();
+    }
   });
 });

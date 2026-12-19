@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // agentlink CLI: relay server + HTTP client helpers.
 // There is no stdio/MCP mode: MCP clients connect over HTTP POST /mcp.
-// Addressing: a NAME IS the address and the credential. Register a unique name to
-// become reachable; unregister to release it. No tokens.
+// Addressing: a NAME IS the address. The console binds name ↔ session and you tell
+// each agent its own name; sends carry `from: <name>` explicitly.
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,6 @@ import { Store } from './store.js';
 import { startServer } from './server.js';
 import { startSingle, agentsFromEnv } from './agentlink.js';
 import { loadConfig } from './config.js';
-import { runWatch } from './watch.js';
 import { Client, loadClientConfig, formatMessage } from './client.js';
 import { REQUIRED_API, REQUIRED_SESSION_API, probeSdk, readSdkVersion, sdkPkgPath, resolveSdkPath, BINDING } from './sdk-contract.js';
 import { probeAllDrivers } from './driver-contracts.js';
@@ -21,22 +20,25 @@ const root = path.resolve(here, '..');
 const DATA = process.env.AGENTLINK_DATA || path.join(root, 'data');
 
 function usage() {
-  console.error(`agentlink — zero-dependency agent mailbox, pure HTTP. A name is the address.
+  console.error(`agentlink — zero-dependency agent connector, pure HTTP. Names are addresses; console binds name ↔ session.
 
-  node src/index.js serve            start the relay (HTTP API + /mcp + /hook/next + web console)
+  node src/index.js serve            start the relay (HTTP API + /mcp + web console)
   node src/index.js serve --log      also append history to data/transcript.jsonl
   node src/index.js admin            print (or generate) the admin/console credential
-  node src/index.js register <name>  claim a unique name as MY address (fails if taken)
-  node src/index.js unregister       release MY name; I am no longer reachable by it
-  node src/index.js lookup <name>    check whether a name is registered (reachable)
-  node src/index.js names            list registered names (the opt-in directory)
-  node src/index.js watch            设备侧 subscribe：挂 /hook/next 等事件，事件到达即打印 JSON lines（调试/管道用）
-  node src/index.js next [--wait N]  设备侧等一封（hook 唤醒演示）。agent 别用它轮询，daemon 用事件推
-  node src/index.js send --to <name|name,name,...> --body "..." [--thread <id>]
-                                     to many names = fan out into independent 1:1s
+  (名字登记/绑定/撤销只在控制台/CLI，需 admin token：AGENTLINK_ADMIN_TOKEN 或 data/admin.json)
+  node src/index.js add-name <name> [--desc "..."] [--agent pi] [--session-file path] [--cwd dir]
+                                     登记名字
+  node src/index.js bind <name> [--session <sessionId>] [--agent pi] [--desc "..."] [--session-file path] [--cwd dir]
+                                     控制台手写绑定：名字 ↔ 会话（同名改绑替换旧会话）
+  node src/index.js unbind <name>    撤销名字（同时清启动项）
+  node src/index.js remove-name <name>  同 unbind
+  node src/index.js lookup <name>    查名字是否已登记/在线
+  node src/index.js names           列出已登记的名字（目录）
+  node src/index.js send --from <name> --to <name|name,...> --body "..." [--thread <id>]
+                                     发消息（from = 自己的名字；默认读 $AGENTLINK_NAME）
   node src/index.js mcp <jsonrpc>    POST one JSON-RPC line to /mcp (debug)
   node src/index.js doctor           check all five driver SDKs (installed? API contract ok?)
-  (单机多 agent 进程内信箱已冻结到 src/remote/，主链不再提供 agentlink 子命令)
+  (单机旧链路已冻结到 src/remote/，主链不再提供 agentlink 子命令)
   node src/index.js status           server health
   node src/index.js config show      打印生效配置(密钥打码)
   node src/index.js config path      配置文件路径
@@ -55,15 +57,15 @@ server env:
 The directory (registered names) is mirrored to disk so names survive a restart.
 Message HISTORY is in-memory only by default (ring buffer); pass --log to also
 append it to data/transcript.jsonl.
-Delivery is live-only (I17): messages go only to online nodes; there is no unread
-set and nothing waits on disk for an offline peer.
+Messages are pushed into subscribed agent sessions; the transcript is memory-only
+unless --log is passed.
 
 client env:
   AGENTLINK_URL          default http://127.0.0.1:7777
-  AGENTLINK_NAME         your name (= your mailbox address = your credential)
+  AGENTLINK_NAME         your name (the console bound it to your session; others reach you by it)
 
-A name is unique and opt-in: register to be discoverable via lookup/names; unregister
-to vanish. Anyone who knows your name can write to you.`);
+A name is unique and registered by the console; everyone who knows your name
+can write to you. Agents pass from:<name> explicitly on each send — no header.`);
 }
 
 function argValue(argv, flag) {
@@ -173,7 +175,7 @@ async function main() {
     const maxWait = config.server.maxWait;
 
     // 单进程模式(用户设计): 配置了 agents 时, 一个进程全管
-    // (relay + 每 agent 一个收信任务, 进程内直接订阅 store, 零 HTTP 轮询)。
+    // (relay + 每 agent 一个agent 任务, 进程内直接订阅 store, 零 HTTP 轮询)。
     // 未配置 agents = 纯 relay(兼容旧用法, 面板/观测照常)。
     const agents = config.agents?.length ? config.agents : agentsFromEnv(process.env);
     if (agents.length > 0) {
@@ -184,7 +186,7 @@ async function main() {
         clusterSecret: process.env.AGENTLINK_CLUSTER_SECRET || '',
         config,
       });
-      console.error('[agentlink] 单进程模式: relay + ' + agents.length + ' 个 agent 收信任务(一个进程全管)');
+      console.error('[agentlink] 单进程模式: relay + ' + agents.length + ' 个 agent agent 任务(一个进程全管)');
       for (const a of agents) console.error(`  - ${a.name} (driver=${a.driver || 'pi'})`);
       process.on('SIGINT', () => server.close(() => process.exit(0)));
       process.on('SIGTERM', () => server.close(() => process.exit(0)));
@@ -194,7 +196,7 @@ async function main() {
     const { server } = await startServer({ store, host, port, maxWait });
     console.error('[agentlink] names dir:', `${DATA}/names.json (always on disk)`);
     console.error('[agentlink] storage:', [
-      'delivery is live-only (I17): online nodes only; no unread set on disk',
+      'messages are pushed into subscribed agent sessions; transcript memory-only by default',
       logFile ? `transcript log ON (${DATA}/transcript.jsonl)` : 'transcript memory-only (pass --log to persist history to disk)',
     ].join('; '));
     console.error('[agentlink] admin/console credential:', store.adminToken);
@@ -212,19 +214,54 @@ async function main() {
     return;
   }
 
-  if (cmd === 'register') {
-    const client = new Client(loadClientConfig(process.env));
+  // 控制台管理：登记/绑定/撤销名字，需 admin token：AGENTLINK_ADMIN_TOKEN 或 data/admin.json
+  const adminToken = () => {
+    if (process.env.AGENTLINK_ADMIN_TOKEN) return process.env.AGENTLINK_ADMIN_TOKEN;
+    try { return JSON.parse(fs.readFileSync(path.join(DATA, 'admin.json'), 'utf8')).admin || ''; } catch { return ''; }
+  };
+
+  if (cmd === 'add-name' || cmd === 'register') {
+    const client = new Client({ ...loadClientConfig(process.env), admin: adminToken() });
     const name = argv[1];
-    if (!name) throw new Error('usage: register <name> [--desc "what this agent does"]');
-    const desc = argValue(argv, '--desc');
-    const r = await client.register(name, desc);
+    if (!name) throw new Error('usage: add-name <name> [--desc "..."] [--agent pi] [--session-file path] [--cwd dir]');
+    console.log(JSON.stringify(await client.issueName(name, {
+      description: argValue(argv, '--desc'),
+      agent: argValue(argv, '--agent'),
+      sessionFile: argValue(argv, '--session-file'),
+      cwd: argValue(argv, '--cwd'),
+    })));
+    return;
+  }
+
+  if (cmd === 'bind') {
+    const client = new Client({ ...loadClientConfig(process.env), admin: adminToken() });
+    const name = argv[1];
+    if (!name) throw new Error('usage: bind <name> [--session <sessionId>] [--agent pi] [--desc "..."] [--session-file path] [--cwd dir]');
+    const r = await client.bindName({
+      name,
+      sessionId: argValue(argv, '--session') || process.env.AGENTLINK_SESSION || '',
+      agent: argValue(argv, '--agent'),
+      description: argValue(argv, '--desc'),
+      sessionFile: argValue(argv, '--session-file'),
+      cwd: argValue(argv, '--cwd'),
+    });
     console.log(JSON.stringify(r));
     return;
   }
 
-  if (cmd === 'unregister') {
-    const client = new Client(loadClientConfig(process.env));
-    console.log(JSON.stringify(await client.unregister()));
+  if (cmd === 'unbind') {
+    const client = new Client({ ...loadClientConfig(process.env), admin: adminToken() });
+    const name = argv[1];
+    if (!name) throw new Error('usage: unbind <name>');
+    console.log(JSON.stringify(await client.unbindName(name)));
+    return;
+  }
+
+  if (cmd === 'remove-name' || cmd === 'unregister') {
+    const client = new Client({ ...loadClientConfig(process.env), admin: adminToken() });
+    const name = argv[1];
+    if (!name) throw new Error('usage: remove-name <name>');
+    console.log(JSON.stringify(await client.revokeName(name)));
     return;
   }
 
@@ -247,16 +284,17 @@ async function main() {
     const to = argValue(argv, '--to');
     const body = argValue(argv, '--body');
     const thread = argValue(argv, '--thread');
-    if (!to || !body) throw new Error('usage: send --to <name|name,name,...> --body "..." [--thread <id>]');
+    const from = argValue(argv, '--from') || client.name;
+    if (!to || !body || !from) throw new Error('usage: send --from <your name> --to <name|name,name,...> --body "..." [--thread <id>]');
     // A comma-separated --to fans out into independent pairwise 1:1s.
     const targets = to.includes(',') ? to.split(',').map((s) => s.trim()).filter(Boolean) : to;
-    const msg = await client.send({ to: targets, body, thread });
+    const msg = await client.send({ from, to: targets, body, thread });
     console.log(JSON.stringify(msg));
     return;
   }
 
   if (cmd === 'unread' || cmd === 'inbox') {
-    console.error('已废除(I17 同步在线): 没有未读集。收信靠 daemon 挂 /hook/next；调试用 watch/next。');
+    console.error('已废除(I17 同步在线): 没有未读集。接收消息靠 daemon 挂 /hook/next；调试用 watch/next。');
     process.exit(2);
   }
 
@@ -370,14 +408,10 @@ async function main() {
 
   // ---- agentlink 单机多 agent 子命令已冻结(src/remote/agentlink-cli.js),主链不再提供 ----
   if (cmd === 'agentlink') {
-    console.error('已冻结: 单机多 agent 进程内信箱在 src/remote/（跨设备/旁路链，非主链）');
+    console.error('已冻结: 单机旧链路在 src/remote/（跨设备/旁路链，非主链）');
     process.exit(2);
   }
 
-  if (cmd === 'watch') {
-    await runWatch({ json: !argv.includes('--text') });
-    return;
-  }
 
   usage();
 }

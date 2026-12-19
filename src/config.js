@@ -49,7 +49,8 @@ export function defaultConfig() {
       },
       dsh: {},
     },
-    agents: [],               // [{ name, driver, cwd, model, provider, baseUrl, apiKey, permissions? }]
+    agents: [],               // 启动项=启动清单(agentlink 启动哪些 agent); 运行时注册真源是 names.json(store)。unregister 会清同名启动项(D4)。
+    // [{ name, driver, cwd, model, provider, baseUrl, apiKey, permissions?, env? }]
     models: {},               // 预留: 模型表(按名取 provider/baseUrl/apiKey)
     // provider 注册表(SSOT, 参考 cc-switch 的 Provider 模型):
     //   一次定义, 多个 agent 引用; agent 字段可覆盖 provider 默认。
@@ -250,6 +251,23 @@ export async function saveConfig(file, config, { private: isPrivate = true } = {
   const { writeJsonAtomic } = await import('./atomic.js');
   await writeJsonAtomic(file, config, { private: isPrivate });
   return file;
+}
+
+/**
+ * 从配置文件(agentlink.json)移除一个同名启动项 agent(启动清单), 原子写回。
+ * 用于 unregister 后不再让该名字作为启动项复活(避免 D4 残留)。
+ * @returns {Promise<boolean>} true=真的删了启动项
+ */
+export async function removeAgent(name, { dataDir, cwd, env = process.env } = {}) {
+  const file = findConfigFile({ dataDir, cwd, env });
+  if (!file) return false;
+  const cfg = readConfigFile(file);
+  if (!cfg?.agents?.length) return false;
+  const before = cfg.agents.length;
+  cfg.agents = cfg.agents.filter((a) => String(a?.name) !== name);
+  if (cfg.agents.length === before) return false;
+  await saveConfig(file, cfg);
+  return true;
 }
 
 /**

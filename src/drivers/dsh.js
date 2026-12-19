@@ -10,6 +10,8 @@ import { extractLastAssistantText, normalizeModel } from './index.js';
 
 // dsh bin 解析顺序:DSH_BIN_JS env > 本地 node_modules(devDependency,CI 用)> 全局路径。
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { dshSandbox } from '../isolation.js';
 const DSH_BIN_JS =
   process.env.DSH_BIN_JS ||
   (() => {

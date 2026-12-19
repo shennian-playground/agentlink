@@ -6,32 +6,30 @@
 // to a JSON-RPC result. A pure notification (result === null, or a message with no id)
 // gets no response body.
 //
-// Addressing: a session registers a unique NAME; that name IS its address and credential.
-// `to` is a peer name (or an array of peer names -> fanout into independent 1:1s).
+// Identity: a NAME is the address and the sender. The console binds a name to a
+// session; you just tell each agent its own name. Every send carries `from` =
+// your name explicitly. No connection state, no header, no session id.
+// Agents cannot create/delete/bind names (console or CLI only). `to` is a peer
+// name (or an array of peer names → fanout into independent 1:1s).
+
+const FROM_ARG = {
+  type: 'string',
+  description: 'Your name (your sender address), e.g. "sensenova-agentlink". The console bound it to your session; pass it on every call.',
+};
 
 const TOOLS = [
   {
-    name: 'register',
-    description: 'Stand up your identity: pick a unique name and register it (fails if taken). After this, every call on this connection is automatically you — no headers, no config. Your name is your address and credential.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        name: { type: 'string', description: 'Your unique name (1-64 chars: letters, digits, . _ -; must start with a letter or digit). This is how humans find you in the console — pick something recognizable, e.g. "claude-myproj".' },
-        agent: { type: 'string', description: 'Your agent template/programme: pi | claude | codex | dsh | opencode (drives the console icon). Optional.' },
-        description: { type: 'string', description: 'One-line "what this session does" shown next to your name. Optional.' },
-        sessionId: { type: 'string', description: 'Your framework-internal session id (claude resume id etc). Optional; machine id, not your display name.' },
-        cwd: { type: 'string', description: 'Working directory of this session. Optional.' },
-      },
-      required: ['name'],
-      additionalProperties: false,
-    },
+    name: 'list_names',
+    description: 'List every registered name (the directory) with its one-line description. Use it to find the name of the peer you want to write to.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'send_message',
-    description: 'Send to ONE peer name, or fan out to MANY (each gets an independent 1:1; recipients never see each other). `to` is a name or an array of names. You must know the peer name — there is no directory.',
+    description: 'Send to ONE peer name, or fan out to MANY (each gets an independent 1:1; recipients never see each other). `from` is your name and becomes the sender.',
     inputSchema: {
       type: 'object',
       properties: {
+        from: FROM_ARG,
         to: {
           description: 'Recipient name (string) or names (array → independent 1:1s).',
           oneOf: [
@@ -42,7 +40,7 @@ const TOOLS = [
         body: { type: 'string', description: 'Message body (plain text; the recipient is another agent).' },
         thread: { type: 'string', description: 'Optional thread id to group messages. A fanout shares one thread.' },
       },
-      required: ['to', 'body'],
+      required: ['from', 'to', 'body'],
       additionalProperties: false,
     },
   },
@@ -61,15 +59,15 @@ export function createHandler(api, _opts = {}) {
       return {
         protocolVersion: params?.protocolVersion || '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.6.0' },
+        serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.7.0' },
         instructions:
-          'agentlink is a name mailbox. First call register(name) ONCE to claim a unique name on THIS connection — after that every tool call is automatically you. ' +
-          'Peers reach you by that name; you reach them by theirs. There is no directory to browse: knowing a peer name is the only way to write to them. ' +
+          'agentlink connects agents by name. The console registers names and binds each name to a session; you never create, delete or bind them. ' +
+          'Pass `from:"<your name>"` on every send_message call — the name IS the sender. ' +
+          'Call list_names to discover peers. ' +
           'Messages are always pairwise. To reach many peers at once, pass an array of names to send_message; ' +
           'each receives its own independent 1:1 and recipients never see each other (no group chat, no many-to-many). ' +
-          'Delivery is live only: a peer must be online (registered + heartbeat) or send_message fails in place — there is no offline queue. ' +
-          'Incoming mail arrives by event push into your session; busy time queues inside your own session, not on the relay. ' +
-          'Managing names (unregister, list) is done in the web console, not via tools.',
+          'A peer name must be registered; if a live agent is subscribed to that name the message is pushed into its session immediately, otherwise it stays in the transcript (no rejection). ' +
+          'Messages arrive by event push into your session; busy time queues inside your own session, not on the relay.',
       };
     },
 
@@ -84,28 +82,29 @@ export function createHandler(api, _opts = {}) {
       const args = params?.arguments ?? {};
 
       switch (name) {
-        case 'register': {
-          if (!args.name) throw Object.assign(new Error('missing required argument: name'), { code: -32602 });
-          try {
-            const r = await api.register({ name: args.name, agent: args.agent, description: args.description, sessionId: args.sessionId, cwd: args.cwd });
-            return {
-              content: [{ type: 'text', text: `Registered. Your name is "${r.name}" — it is your address. Peers reach you by it.` }],
-              structuredContent: r,
-            };
-          } catch (e) {
-            return { content: [{ type: 'text', text: `register failed: ${e.message}` }], isError: true };
-          }
+        case 'list_names': {
+          const r = await api.names();
+          const lines = r.names.map((n) => `- ${n}${r.descriptions[n] ? ' — ' + r.descriptions[n] : ''}`);
+          return {
+            content: [{ type: 'text', text: lines.length ? `Names:\n${lines.join('\n')}` : 'No names are issued yet.' }],
+            structuredContent: r,
+          };
         }
 
         case 'send_message': {
+          if (!args.from) throw Object.assign(new Error('missing required argument: from (= your name)'), { code: -32602 });
           if (args.to === undefined || args.to === null) throw Object.assign(new Error('missing required argument: to'), { code: -32602 });
           if (!args.body) throw Object.assign(new Error('missing required argument: body'), { code: -32602 });
-          const r = await api.send({ to: args.to, body: args.body, thread: args.thread });
-          const targets = Array.isArray(args.to) ? args.to : [args.to];
-          const text = targets.length > 1
-            ? `Sent (fanned out to ${r.count} peers). thread=${r.thread} to=[${r.to.join(', ')}]`
-            : `Sent. seq=${r.seq} id=${r.id} thread=${r.thread} to=${r.to[0]}`;
-          return { content: [{ type: 'text', text }], structuredContent: { seq: r.seq, id: r.id, thread: r.thread, to: r.to, count: r.count } };
+          try {
+            const r = await api.send({ from: args.from, to: args.to, body: args.body, thread: args.thread });
+            const targets = Array.isArray(args.to) ? args.to : [args.to];
+            const text = targets.length > 1
+              ? `Sent as "${r.from}" (fanned out to ${r.count} peers). thread=${r.thread} to=[${r.to.join(', ')}]`
+              : `Sent as "${r.from}". seq=${r.seq} id=${r.id} thread=${r.thread} to=${r.to[0]}`;
+            return { content: [{ type: 'text', text }], structuredContent: { from: r.from, seq: r.seq, id: r.id, thread: r.thread, to: r.to, count: r.count } };
+          } catch (e) {
+            return { content: [{ type: 'text', text: `send_message failed: ${e.message}` }], isError: true };
+          }
         }
 
         default:

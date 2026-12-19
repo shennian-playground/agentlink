@@ -53,48 +53,67 @@ describe('captureSessionId (五家内部会话 id)', () => {
     assert.equal(drv.captureSessionId(h), 'oc-123');
   });
 
-  test('pi: 从 sessionFile basename 取 id', async () => {
+  test('pi: 优先 sessionId (= PI_SESSION_ID)；无则回退 sessionFile basename', async () => {
     const { default: drv } = await import('../src/drivers/pi.js');
+    assert.equal(drv.captureSessionId({ sessionId: '01a249f2-775f-75ae-b4f7-69e3538b2cb6' }), '01a249f2-775f-75ae-b4f7-69e3538b2cb6');
     const fake = { sessionFile: '/home/x/.pi/agent/sessions/--tmp--/2026-01-01T00-00-00-000Z_abc123.jsonl' };
     assert.equal(drv.captureSessionId(fake), '2026-01-01T00-00-00-000Z_abc123');
     assert.equal(drv.captureSessionId({ id: 'pi-9' }), 'pi-9');
   });
 });
 
-describe('store.touch (连接会话刷新)', () => {
-  test('更新 agent/sessionId/cwd + 心跳; 未注册名 no-op', () => {
+describe('store.touch (名字元数据刷新)', () => {
+  test('更新 agent/sessionFile/cwd + 心跳; 未签发名 no-op', () => {
     const s = tmpStore();
     s.register('box1');
-    assert.equal(s.sessions.get('box1').sessionId, 'box1', '注册时无 meta → 兜底=name');
-    const out = s.touch('box1', { agent: 'claude', sessionId: 'real-internal-1', cwd: '/work' });
+    const out = s.touch('box1', { agent: 'claude', sessionFile: '/x/sess.jsonl', cwd: '/work' });
     assert.equal(out.agent, 'claude');
-    assert.equal(out.sessionId, 'real-internal-1');
+    assert.equal(out.sessionFile, '/x/sess.jsonl');
     assert.equal(out.cwd, '/work');
-    assert.equal(out.online, true);
-    assert.equal(s.touch('ghost', { sessionId: 'x' }), null);
+    assert.equal(s.touch('ghost', { agent: 'x' }), null);
     // 不传的字段不覆盖
-    s.touch('box1', { sessionId: 'real-internal-2' });
+    s.touch('box1', { cwd: '/work2' });
     assert.equal(s.sessions.get('box1').agent, 'claude');
-    assert.equal(s.sessions.get('box1').sessionId, 'real-internal-2');
+    assert.equal(s.sessions.get('box1').cwd, '/work2');
   });
 });
 
-describe('MCP register 透传 meta (名字即身份)', () => {
-  test('register(name, agent, description, sessionId, cwd) 落进连接会话', async () => {
-    const { tmpStore: _ } = { tmpStore: null }; // placeholder no-op
+describe('MCP 工具面：list_names / send_message（from = 名字）', () => {
+  test('send_message 显式带 from → 发送者 = 名字；list_names 列目录；旧工具已移除', async () => {
     const { createHandler } = await import('../src/mcp-protocol.js');
     const s = tmpStore();
+    s.register('claude-workbench', '在 workbench 改支付', { agent: 'claude' });
+
     const api = {
-      register: (o) => s.register(o.name, o.description, { agent: o.agent, sessionId: o.sessionId, cwd: o.cwd }),
-      unregister: () => s.unregister('x'), lookup: () => ({}), send: () => ({}), unread: () => ({ unread: 0 }), inbox: () => ({ messages: [] }), message: () => null,
+      names: () => ({
+        names: s.listNames(),
+        descriptions: s.listNames().reduce((a, n) => { a[n] = s.description(n); return a }, {}),
+      }),
+      send: async (o) => {
+        if (!s.isRegistered(o.from)) throw new Error(`unknown name "${o.from}" (ask the console to register it)`);
+        return { from: o.from, seq: 1, id: 'msg_x', thread: o.thread || 'th_x', to: Array.isArray(o.to) ? o.to : [o.to], count: 1 };
+      },
     };
     const h = createHandler(api);
-    const r = await h({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'register', arguments: { name: 'claude-workbench', agent: 'claude', description: '在 workbench 改支付', sessionId: 'frame-9f3a', cwd: '/wt' } } });
-    assert.equal(r.result.structuredContent.name, 'claude-workbench');
-    const saved = s.sessions.get('claude-workbench');
-    assert.equal(saved.agent, 'claude');
-    assert.equal(saved.description, '在 workbench 改支付');
-    assert.equal(saved.sessionId, 'frame-9f3a');
+
+    const names = await h({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_names', arguments: {} } });
+    assert.match(names.result.content[0].text, /claude-workbench/);
+
+    const sent = await h({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'send_message', arguments: { from: 'claude-workbench', to: 'peer', body: 'hi' } } });
+    assert.equal(sent.result.structuredContent.from, 'claude-workbench', 'from = 名字');
+    assert.equal(sent.result.content[0].text.includes('Sent as "claude-workbench"'), true);
+
+    const bad = await h({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'send_message', arguments: { from: 'not-registered', to: 'peer', body: 'hi' } } });
+    assert.equal(bad.result.isError, true);
+    assert.match(bad.result.content[0].text, /unknown name/i);
+
+    // 旧工具已移除
+    for (const gone of ['whoami', 'register', 'unregister']) {
+      await assert.rejects(
+        () => h({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: gone, arguments: { name: 'x' } } }),
+        /unknown tool/i,
+      );
+    }
   });
 });
 

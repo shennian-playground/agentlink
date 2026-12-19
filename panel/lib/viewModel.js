@@ -21,7 +21,6 @@ export function buildViewModel({ sessionsData, namesData, convosData, feedData }
       cwd: s.cwd || '',
       sessionId: s.sessionId || '',
       status: s.status || '',
-      online: !!s.online,
       lastSeen: s.lastSeen || 0,
       conversations: [], // thread 列表（按 lastTs 倒序）
       lastActivity: 0,
@@ -75,7 +74,6 @@ export function buildViewModel({ sessionsData, namesData, convosData, feedData }
   }
 
   const sessions = [...byName.values()].sort((a, b) => {
-    if (a.online !== b.online) return a.online ? -1 : 1;
     return b.lastActivity - a.lastActivity || a.name.localeCompare(b.name);
   });
 
@@ -83,7 +81,6 @@ export function buildViewModel({ sessionsData, namesData, convosData, feedData }
     sessions,
     byName,
     threads, // 原始 threads（给高级视图 Flow/Feed 用，不删）
-    onlineCount: sessions.filter((s) => s.online).length,
   };
 }
 

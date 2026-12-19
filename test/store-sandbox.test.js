@@ -15,14 +15,14 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 describe('Store:注册/信箱/fanout(沙箱目录)', () => {
   test('register + 占用冲突', () => {
     const s = new Store(dir, { persist: false });
-    s.register('alice'); s.markActive('alice');
-    assert.throws(() => s.register('alice'), /already taken/);
+    s.register('alice');
+    assert.throws(() => s.register('alice'), /already registered/);
     assert.ok(s.isRegistered('alice'));
   });
 
   test('fanout 1:1 隔离:收件人互不可见', () => {
     const s = new Store(join(dir, 'f1'), { persist: false });
-    s.register('alice'); s.markActive('alice'); s.register('bob'); s.markActive('bob'); s.register('carol'); s.markActive('carol');
+    s.register('alice'); s.register('bob'); s.register('carol');
     s.fanout({ from: 'alice', to: ['bob', 'carol'], body: 'hi' });
     assert.equal(s.all().filter((m) => m.to === 'bob').length, 1);
     assert.equal(s.all().filter((m) => m.to === 'carol').length, 1);
@@ -39,7 +39,7 @@ describe('Store:注册/信箱/fanout(沙箱目录)', () => {
 
   test('I17 无 ACK 回收:ack 是 no-op,历史仍在', () => {
     const s = new Store(join(dir, 'f2'), { persist: false });
-    s.register('x'); s.markActive('x');
+    s.register('x');
     s.fanout({ from: 'a', to: 'x', body: 'm1' });
     s.fanout({ from: 'a', to: 'x', body: 'm2' });
     assert.equal(s.all().filter((m) => m.to === 'x').length, 2);
@@ -49,8 +49,8 @@ describe('Store:注册/信箱/fanout(沙箱目录)', () => {
 
   test('I16: 未注册收件人 fanout 原地拒绝; addMessage 仅内部原语', () => {
     const s = new Store(join(dir, 'f3'), { persist: false });
-    s.register('a'); s.markActive('a');
-    assert.throws(() => s.fanout({ from: 'a', to: 'ghost', body: 'to-ghost' }), /not online/);
+    s.register('a');
+    assert.throws(() => s.fanout({ from: 'a', to: 'ghost', body: 'to-ghost' }), /unknown name/);
     assert.equal(s.all().filter((m) => m.to === 'ghost').length, 0, '不投递');
     // addMessage 是内部原语(ACK/handoff 用), 不做在线门禁——门禁在 fanout 与 handoff
     s.addMessage({ from: 'a', to: 'ghost', body: 'internal' });
@@ -59,7 +59,7 @@ describe('Store:注册/信箱/fanout(沙箱目录)', () => {
 
   test('目录 = 当前注册名', () => {
     const s = new Store(join(dir, 'f4'), { persist: false });
-    s.register('n1'); s.markActive('n1'); s.register('n2'); s.markActive('n2');
+    s.register('n1'); s.register('n2');
     assert.deepEqual(s.listNames(), ['n1', 'n2']);
     s.unregister('n1');
     assert.deepEqual(s.listNames(), ['n2']);
@@ -70,18 +70,17 @@ describe('Store:持久化重载(沙箱目录)', () => {
   test('I17: 注册名落盘重载,未读不跨重启(无离线队列)', () => {
     const d2 = join(dir, 'persist-sub');
     const s1 = new Store(d2, { persist: true });
-    s1.register('p1'); s1.markActive('p1');
+    s1.register('p1');
     s1.addMessage({ from: 'a', to: 'p1', body: 'persisted-msg' });
     const s2 = new Store(d2, { persist: true });
     assert.ok(s2.isRegistered('p1'), '注册名应重载');
-    assert.equal(s2.isOnline('p1'), false, '重启后默认离线(心跳未到)');
     assert.equal(s2.all().length, 0, 'I17 无跨重启未读集');
   });
 
   test('损坏行被跳过不崩', async () => {
     const d3 = join(dir, 'corrupt-sub');
     const s = new Store(d3, { persist: true });
-    s.register('c1'); s.markActive('c1');
+    s.register('c1');
     s.addMessage({ from: 'a', to: 'c1', body: 'good' });
     const s2 = new Store(d3, { persist: true });
     // I17: 无 messages.jsonl 可损坏;注册名仍在

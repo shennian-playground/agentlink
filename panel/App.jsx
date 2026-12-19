@@ -244,7 +244,6 @@ export default function App() {
  canHandoff={connected && allNames.length >= 2}
  onOpenInstruction={() => setInstrOpen(true)}
  onOpenNames={() => setNamesOpen(true)}
- nodes={model.onlineCount}
  convos={sessions.data?.sessions?.length ?? 0}
  lastUpdated={feed.lastUpdatedAt}
  />

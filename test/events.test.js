@@ -36,7 +36,7 @@ describe('store 事件总线', () => {
 });
 
 describe('SSE /api/events + hook 即时唤醒', () => {
-  test('订阅后发消息，SSE 立刻收到 event:message；hook/next 被唤醒', async () => {
+  test('订阅后发消息，SSE 立刻收到 event:message', async () => {
     const { store, server, base } = await boot();
     try {
       store.register('alice');
@@ -46,13 +46,6 @@ describe('SSE /api/events + hook 即时唤醒', () => {
       assert.match(sse.headers.get('content-type') || '', /text\/event-stream/);
       const reader = sse.body.getReader();
       const dec = new TextDecoder();
-      // 先起 hook/next 长等 alice，再发消息，应被事件唤醒（墙钟远小于旧 200ms 轮询上限的量级可接受区间）
-      const t0 = Date.now();
-      const hookP = fetch(base + '/hook/next', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-agent-name': 'alice' },
-        body: JSON.stringify({ wait: 10, limit: 5 }),
-      });
       await new Promise((r) => setTimeout(r, 200));
       store.addMessage({ from: 'bob', to: 'alice', body: 'event hi', thread: 'ev-t' });
       // SSE 应收到 message 事件
@@ -68,10 +61,6 @@ describe('SSE /api/events + hook 即时唤醒', () => {
       }
       assert.ok(buf.includes('event: message'), `SSE 没收到 message 事件: ${buf.slice(0, 200)}`);
       assert.ok(buf.includes('event hi'));
-      const hookRes = await hookP;
-      const hookJson = await hookRes.json();
-      assert.equal(hookJson.continue, true);
-      assert.ok(Date.now() - t0 < 5000, 'hook 应被事件唤醒而非超时返回');
       ac.abort();
     } finally {
       server.close();

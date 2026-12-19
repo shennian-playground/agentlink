@@ -130,5 +130,8 @@ export function dshSandbox(root, opts = {}) {
   mkdirSync(home, { recursive: true });
   copyIfExists(join(HOME, '.dsh', 'config.json'), join(home, '.dsh', 'config.json'));
   copyIfExists(join(HOME, '.dsh', 'auth.json'), join(home, '.dsh', 'auth.json'));
+  // 真实认证在 .credentials.yaml(不是 auth.json); dsh.conf 也是配置。
+  copyIfExists(join(HOME, '.dsh', '.credentials.yaml'), join(home, '.dsh', '.credentials.yaml'));
+  copyIfExists(join(HOME, '.dsh', 'dsh.conf'), join(home, '.dsh', 'dsh.conf'));
   return { dir, home };
 }

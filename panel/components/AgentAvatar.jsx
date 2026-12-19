@@ -22,7 +22,7 @@ export const AGENT_TEMPLATES = {
 const norm = (a) => String(a || '').trim().toLowerCase()
 export const agentTemplate = (agent) => AGENT_TEMPLATES[norm(agent)] || AGENT_TEMPLATES.unknown
 
-export default function AgentAvatar({ agent, name, size = 36, online = null }) {
+export default function AgentAvatar({ agent, name, size = 36 }) {
   const t = agentTemplate(agent)
   const [broken, setBroken] = useState(false)
   const showImg = t.icon && !broken
@@ -43,10 +43,6 @@ export default function AgentAvatar({ agent, name, size = 36, online = null }) {
           </span>
         )}
       </div>
-      {online !== null && (
-        <span className="absolute -right-0.5 -bottom-0.5 rounded-full border-2"
-              style={{ width: 10, height: 10, background: online ? C.online : C.offline, borderColor: '#fff' }} />
-      )}
     </div>
   )
 }

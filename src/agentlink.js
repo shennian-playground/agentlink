@@ -2,7 +2,7 @@
 //
 // 不再分 relay + daemon 两个进程。一个进程:
 //   - 起 HTTP relay(store + server): 名字目录 / 路由 / 历史 / 面板 / MCP
-//   - 为每个配置的 agent 跑一个「收信任务」: 注册名字 -> 订阅 store 消息事件
+//   - 为每个配置的 agent 跑一个「agent 任务」: 注册名字 -> 订阅 store 消息事件
 //     -> 收到就 driver.drive 注入会话(进程内, 零 HTTP, 零轮询)
 //
 // 这是 agentlink 的主要部署形态: 一个项目一个进程, 打开就是它, 全管。
@@ -14,7 +14,7 @@
 // 或直接:
 //   AGENTLINK_AGENTS='[...]' node src/agentlink.js
 //
-// 收信任务依赖(与 daemon 相同的驱动契约): driver.create({cwd,model}) -> session;
+// agent 任务依赖(与 daemon 相同的驱动契约): driver.create({cwd,model}) -> session;
 // driver.drive(session,text) -> reply。驱动惰性 import 各家官方 SDK。
 import { Store } from './store.js';
 import { startServer } from './server.js';
@@ -26,7 +26,7 @@ import { Client } from './client.js';
 import { sandboxRoot } from './isolation.js';
 import { resolveAgentConfig } from './config.js';
 
-// ---------- 收信任务(进程内, 直接订阅 store 事件, 不走 HTTP) ----------
+// ---------- agent 任务(进程内, 直接订阅 store 事件, 不走 HTTP) ----------
 //
 // 一个 agent 会话 = 一个常驻 async 任务:
 //   1. store.register(name)         — 名字就是地址(进程内目录)
@@ -34,10 +34,18 @@ import { resolveAgentConfig } from './config.js';
 //   3. 订阅 store 'message' 事件, 过滤 to===name — 收到就 drive 注入
 //   4. 循环不退。默认不回信(agent 自己调 send_message); 显式 REPLY_MODE 才代发。
 //
-// 完整能力继承自 daemon 主循环: 收信注入 + touch(内部会话感知) + 代发回信
+// 完整能力继承自 daemon 主循环: 接收消息注入 + touch(内部会话感知) + 代发回信
 // (REPLY_MODE=never|once|always) + 指令模板。daemon 独立进程模式由此取代。
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+
+// 同名只允许一个活跃 agent 任务（按 store 隔离：同进程多节点测试互不影响）
+const activeAgentsByStore = new WeakMap();
+const activeAgentSet = (store) => {
+  let set = activeAgentsByStore.get(store);
+  if (!set) { set = new Set(); activeAgentsByStore.set(store, set); }
+  return set;
+};
 
 // 预设提示词模板(与 daemon 相同的优先级: 显式 > data/ 面板版 > 仓内默认)
 function loadInstruction(name, env = process.env) {
@@ -47,9 +55,9 @@ function loadInstruction(name, env = process.env) {
   const autoTpl = existsSync(dataTpl) ? dataTpl : (existsSync(repoTpl) ? repoTpl : '');
   const file = env.AGENTLINK_INSTRUCTION_FILE || autoTpl;
   const extra = env.AGENTLINK_INSTRUCTION ?? '';
-  let instruction = `你在 agentlink 信箱里，名字是 ${name}。来信会直接出现在你的上下文里。
-想回就自己调 MCP 的 send_message（没有就用 CLI 的 send）发出去；不发，系统不会替你发。
-不用等、不用轮询：有信我会推给你，没有你就去干别的。`;
+  let instruction = `你在 agentlink 里，名字是 ${name}。发给你的消息会直接出现在你的上下文里。
+想回就自己调 MCP 的 send_message 发（参数 from:"${name}"，to 填对方名字，body 填回复内容）；不发，系统不会替你发。
+不用等、不用轮询：有新消息我会推给你，没有你就去干别的。`;
   if (file) {
     try { instruction = readFileSync(file, 'utf8'); } catch { /* 用内置 */ }
   }
@@ -57,43 +65,56 @@ function loadInstruction(name, env = process.env) {
   return instruction;
 }
 
-// 取驱动内部会话 id(与 daemon 相同)
-function internalSessionId(driver, session) {
-  try {
-    if (typeof driver?.captureSessionId === 'function') {
-      const v = driver.captureSessionId(session);
-      if (v) return String(v);
-    }
-  } catch { /* 兜底走字段猜 */ }
-  const cand = session?.sessionId || session?.sessionID || session?.threadId || session?.id || session?.__sessionId;
-  return cand ? String(cand) : null;
-}
-
-export async function runAgentSession({ store, name, driverName = 'pi', cwd, model, provider, baseUrl, apiKey, api, headers, sandbox, permissions, sandboxOpts, log = console.error, env = process.env }) {
+export async function runAgentSession({ store, name, driverName = 'pi', cwd, model, provider, baseUrl, apiKey, api, headers, sandbox, permissions, sandboxOpts, sessionFile, log = console.error, env = process.env }) {
   if (!name) throw new Error('[agent] 需要 name');
   const logName = (...a) => log(`[agent:${name}]`, ...a);
   const driver = await getDriver(driverName);
   await loadAndProbe(driverName);
 
-  // 进程内注册(直接操作 store, 不走 HTTP)
-  store.register(name, undefined, { agent: driverName, cwd: cwd || process.cwd() });
-  logName(`已注册收件地址 "${name}" (driver=${driver.name})`);
+  // 名字 = 地址/发件人（控制台登记/启动清单登记）。同名只允许一个活跃 agent 任务：
+  // 已有活跃订阅 → 跳过启动；未签发（新启动清单条目）→ 现场签发；已签发（重启/控制台签发）→ 复用。
+  const activeAgents = activeAgentSet(store);
+  if (activeAgents.has(name)) {
+    logName('名字已被活跃 agent 占用, 本机 agent 跳过启动');
+    return { name, driver, session: null, store, instruction: null, async dispose() {} };
+  }
+  if (!store.isRegistered(name)) {
+    store.register(name, undefined, { agent: driverName, cwd: cwd || process.cwd(), sessionFile: sessionFile || '' });
+  }
 
   // 外围我们包: sandbox(配置隔离目录) + 我们自己的模型/供应商配置
+  const regFile = sessionFile || store.listSessions().find((x) => x.name === name)?.sessionFile || '';
   const session = await driver.create({
     cwd: cwd || process.cwd(), model, provider, baseUrl, apiKey,
+    ...(regFile ? { sessionFile: regFile } : {}),
     ...(api ? { api } : {}),
     ...(headers && Object.keys(headers).length ? { headers } : {}),
     ...(sandbox ? { sandbox } : {}),
     ...(permissions ? { permissions } : {}),
     ...(sandboxOpts ? { sandboxOpts } : {}),
   });
-  logName(`会话就绪, 订阅 store 消息(进程内, 零 HTTP 轮询)`);
+  logName(`名字 "${name}" 就绪 (driver=${driver.name})`);
+  logName(`订阅 store 消息(进程内, 零 HTTP 轮询)`);
 
-  // 感知同步(与 daemon syncConnectionSession 同): 建会话后刷内部会话 id
+  // 控制台展示用的名字↔会话绑定：从驱动取内部会话 id，随 touch 记到名字记录上
+  const sessionIdOf = () => {
+    try {
+      if (typeof driver.captureSessionId === 'function') {
+        const v = driver.captureSessionId(session);
+        if (v) return String(v);
+      }
+    } catch { /* 兜底走字段 */ }
+    const cand = session?.sessionId || session?.sessionID || session?.threadId || session?.id || null;
+    return cand ? String(cand) : (sessionFile ? String(sessionFile).split('/').pop().replace(/\.jsonl$/, '') : null);
+  };
   const touch = () => {
-    const sid = internalSessionId(driver, session);
-    store.touch(name, { agent: driver.name, sessionId: sid || undefined, cwd: cwd || process.cwd(), status: 'active' });
+    store.touch(name, {
+      agent: driver.name,
+      sessionId: sessionIdOf() || undefined,
+      cwd: cwd || process.cwd(),
+      status: 'active',
+      sessionFile: session?.sessionFile || sessionFile || undefined,
+    });
   };
   touch();
 
@@ -157,13 +178,13 @@ export async function runAgentSession({ store, name, driverName = 'pi', cwd, mod
   // 订阅发给本名字的消息
   const onMessage = async ({ message }) => {
     if (!message || message.to !== name) return;
-    const reminder = `[信箱 ${name}: 想回就自己调 send_message 发, 不回就不用管]`;
+    const reminder = `[agentlink ${name}: 想回就自己调 send_message 发（from:"${name}"，to 填对方名字，body 填回复内容），不回就不用管]`;
     const composed = reminder + '\n' +
       `[来自 ${message.from || '?'} thread=${message.thread || ''} id=${message.id || ''}]\n${message.body || ''}`;
     let replyText = '';
     try {
       replyText = (await driver.drive(session, composed)) || '';
-      logName(`已注入来信 (from=${message.from})`);
+      logName(`已注入消息 (from=${message.from})`);
       touch();
     } catch (e) {
       logName(`注入会话出错:`, e.message || e);
@@ -188,7 +209,7 @@ export async function runAgentSession({ store, name, driverName = 'pi', cwd, mod
     }
   };
   store.on('message', onMessage);
-  store.markActive(name); // 节点连接活: 收信任务订阅 = 在线(不靠心跳)
+  activeAgents.add(name);
 
   // 返回句柄: 任务生命周期
   return {
@@ -198,7 +219,7 @@ export async function runAgentSession({ store, name, driverName = 'pi', cwd, mod
     store,
     instruction,
     async dispose() {
-      store.markInactive(name); // 节点断: 订阅取消 = 离线
+      activeAgents.delete(name);
       if (stopSupervisor) { try { stopSupervisor(); } catch { /* 忽略 */ } }
       store.off('message', onMessage);
       try { await driver.dispose?.(session); } catch { /* 忽略 */ }
@@ -210,7 +231,7 @@ export async function runAgentSession({ store, name, driverName = 'pi', cwd, mod
 //
 // 单进程连 Go 中转(纯投递)。两个方向:
 //   出: 本地 agent 发信给「非本地」名字 -> 经 Go 中转 send(nodeId/name)
-//   入: 挂 Go 中转 hook/next -> 收到远程消息 -> store.addMessage(注入本地收信任务)
+//   入: 挂 Go 中转 hook/next -> 收到远程消息 -> store.addMessage(注入本地agent 任务)
 // 本地名字注册到 Go 中转(register node/name, 集群密钥)。
 // 历史: 各本机 store 记(Go 中转纯投递不存)。
 export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', clusterSecret, log = console.error }) {
@@ -251,7 +272,7 @@ export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', cluster
           }
         }
       } catch (e) {
-        log('[bridge] 中转收信出错, 10s 后重试:', e.message || e);
+        log('[bridge] 中转接收消息出错, 10s 后重试:', e.message || e);
         await new Promise((r) => setTimeout(r, 10_000));
       }
     }
@@ -276,7 +297,7 @@ export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', cluster
 
 // ---------- 单进程入口 ----------
 //
-// 起 relay(store+server) + 为每个配置 agent 跑收信任务。一个进程全管。
+// 起 relay(store+server) + 为每个配置 agent 跑agent 任务。一个进程全管。
 export async function startSingle({
   agents = [],
   host = '127.0.0.1',
@@ -319,6 +340,7 @@ export async function startSingle({
         name: a.name,
         driverName: resolved.driver,
         cwd: a.cwd,
+        sessionFile: a.sessionFile,
         model: resolved.model,
         provider: resolved.providerId,
         baseUrl: resolved.baseUrl,

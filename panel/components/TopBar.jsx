@@ -1,7 +1,7 @@
 // TopBar.jsx — 顶栏：品牌 + 连接状态 + 会话计数 + 低频入口（搜索/模板/设置）
 import { C } from '../lib/theme'
 
-export default function TopBar({ connected, health, onOpenSettings, onOpenPalette, onOpenHandoff, canHandoff, onOpenInstruction, onOpenNames, nodes = 0, convos = 0, lastUpdated = null }) {
+export default function TopBar({ connected, health, onOpenSettings, onOpenPalette, onOpenHandoff, canHandoff, onOpenInstruction, onOpenNames, convos = 0, lastUpdated = null }) {
  const online = connected
  return (
  <header className="relative z-30 flex items-center gap-2.5 px-3 sm:px-4 h-12 bg-white border-b shrink-0"
@@ -17,7 +17,7 @@ export default function TopBar({ connected, health, onOpenSettings, onOpenPalett
  <div className="text-[13px] font-bold whitespace-nowrap" style={{ color: C.text }}>
  agentlink
  </div>
- <div className="text-[11px] hidden sm:block" style={{ color: C.sub }}>信箱</div>
+ <div className="text-[11px] hidden sm:block" style={{ color: C.sub }}>Agent 连接</div>
  </div>
  </div>
 
@@ -32,7 +32,6 @@ export default function TopBar({ connected, health, onOpenSettings, onOpenPalett
 
  {/* 统计(只在宽屏显示, 不占注意力) */}
  <div className="hidden md:flex items-center gap-3 text-[12px]" style={{ color: C.sub }}>
- <span><b style={{ color: C.text }}>{nodes}</b> 会话在线</span>
  <span><b style={{ color: C.text }}>{convos}</b> 会话</span>
  </div>
 

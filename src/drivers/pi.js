@@ -64,7 +64,7 @@ async function readSessionModel(sessionFile) {
  */
 async function findRecentSessionFile(cwd) {
   const root = piSessionsRoot();
-  const dir = join(root, cwd.replace(/^\//, '').replace(/[/]/g, '-'));
+  const dir = join(root, `--${cwd.replace(/^\//, '').replace(/[/]/g, '-')}--`);
   let names = [];
   try { names = await readdir(dir); } catch { /* 目录不存在 */ }
   const files = names.filter((n) => n.endsWith('.jsonl')).sort();
@@ -90,24 +90,26 @@ export function renderPiProvider({ provider, baseUrl, apiKey, api, headers, mode
 export default {
   name: 'pi',
 
-  async create({ cwd, model, provider, baseUrl, apiKey, api, headers, sandbox, permissions, sandboxOpts } = {}) {
+  async create({ cwd, model, provider, baseUrl, apiKey, api, headers, sandbox, permissions, sandboxOpts, sessionFile } = {}) {
     const SDK = await importPiSdk();
     const { createAgentSession, ModelRuntime, resolveCliModel } = SDK;
     const workDir = cwd || process.cwd();
 
     // 选模型（沿用优先）：
-    //   1. 显式 pin(model 参数 / PI_MODEL) —— 最高优先级
-    //   2. 原会话继承(读最近会话文件的 model_change) —— 长效对话要稳定
-    //   3. 全局默认(PI_PROVIDER + settings) —— 兜底
-    const pinned = model || process.env.PI_MODEL;
+    //   1. 显式 pin(model 参数) —— 最高优先级；不读宿主 shell 的 PI_MODEL/PI_PROVIDER
+    //      (宿主被 Pi 会话启动时会带 PI_MODEL=宿主模型, 泄漏进来会覆盖每个 agent 的模型)
+    //   2. 原会话继承(读 sessionFile 的 model_change) —— 长效对话要稳定
+    //   3. 全局默认(settings) —— 兜底
+    const pinned = model;
     let effectiveModel = null;
     let source = 'default';
     if (pinned) {
-      effectiveModel = { id: pinned, provider: process.env.PI_PROVIDER ?? '' };
+      effectiveModel = { id: pinned, provider: provider ?? '' };
       source = 'pin';
     } else {
-      const recent = await findRecentSessionFile(workDir);
-      const inherited = await readSessionModel(recent);
+      // 会话文件显式指定时, 读该文件的 model_change; 否则回退 cwd 最近文件
+      const inheritFrom = sessionFile || process.env.AGENTLINK_PI_SESSION_FILE || (await findRecentSessionFile(workDir));
+      const inherited = await readSessionModel(inheritFrom);
       if (inherited) {
         effectiveModel = inherited;
         source = 'inherited';
@@ -140,7 +142,7 @@ export default {
       ...(agentDir ? { authPath: join(agentDir, 'auth.json'), modelsPath: join(agentDir, 'models.json') } : {}),
     });
     const picked = resolveCliModel({
-      cliProvider: effectiveModel?.provider || process.env.PI_PROVIDER,
+      cliProvider: effectiveModel?.provider || provider,
       cliModel: effectiveModel?.id,
       modelRuntime,
     });
@@ -154,7 +156,7 @@ export default {
     }
     const allowNew = (process.env.AGENTLINK_PI_NEW_SESSION || '') === '1';
     // 目标文件：AGENTLINK_PI_SESSION_FILE > 最近会话文件 > 无
-    const explicitFile = process.env.AGENTLINK_PI_SESSION_FILE || '';
+    const explicitFile = sessionFile || process.env.AGENTLINK_PI_SESSION_FILE || '';
     let targetFile = explicitFile || null;
     if (!targetFile) {
       targetFile = (await findRecentSessionFile(workDir)) || null;
@@ -198,11 +200,14 @@ export default {
     return session;
   },
 
-  // 取内部会话 id(pi AgentSession 的 sessionFile basename / id)。
+  // 取内部会话 id（= PI_SESSION_ID，SDK 的 sessionManager.getSessionId()）。
+  // 这是 agent 用 x-agentlink-session 头证明自己身份的那个值；无则回退文件名里的 id。
   captureSessionId(session) {
+    const direct = session?.sessionId || session?.sessionManager?.getSessionId?.() || session?.id;
+    if (direct) return String(direct);
     const f = session?.sessionFile;
     if (f) return String(f).split('/').pop().replace(/\.jsonl$/, '') || null;
-    return session?.id || session?.sessionId || null;
+    return null;
   },
 
   async drive(session, text) {
