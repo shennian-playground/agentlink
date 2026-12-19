@@ -44,14 +44,16 @@ function sleep(ms, signal) {
   });
 }
 
-function render(name, messages) {
-  const reminder =
-    `[agentlink ${name}: 想回就自己调 send_message 发（from:"${name}"，to 填对方名字，body 填回复内容），不回就不用管]`;
+function render(name, messages, showReminder) {
   const lines = messages.map((m) => {
-    const meta = `[来自 ${m.from || "?"}${m.thread ? ` thread=${m.thread}` : ""}${m.id ? ` id=${m.id}` : ""}]`;
+    const meta = `[来自 ${m.from || "?"}${m.thread ? ` thread=${m.thread}` : ""}]`;
     return `${meta}\n${m.body || ""}`;
   });
-  return `${reminder}\n${lines.join("\n\n")}`;
+  const body = lines.join("\n\n");
+  if (!showReminder) return body;
+  const reminder =
+    `[agentlink ${name}: 想回就自己调 send_message(from:"${name}",to,body)，不回就不用管]`;
+  return `${reminder}\n${body}`;
 }
 
 async function fetchNext(name, wait, signal) {
@@ -133,13 +135,14 @@ export default function agentlinkPlugin(pi) {
       pi.sendMessage(
         {
           customType: MESSAGE_TYPE,
-          content: render(batch.name, batch.messages),
+          content: render(batch.name, batch.messages, !state.reminded),
           display: true,
           details: { messages: batch.messages },
         },
         { triggerTurn: true, deliverAs: "followUp" },
       );
       state.hold.shift();
+      state.reminded = true;
       // 触发的新一轮由 agent_start/agent_settled 驱动; 这里先标忙, 防止同一 tick 发第二条。
       state.idle = false;
     } catch {
@@ -211,6 +214,7 @@ export default function agentlinkPlugin(pi) {
       idle: idleNow(ctx, true),
       hold: [],
       waiters: new Set(),
+      reminded: false,
     };
     current = state;
     // 让 session_start 先返回, 再开始认名/轮询/注入(避免在启动钩子里同步塞消息)。

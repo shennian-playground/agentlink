@@ -61,13 +61,10 @@ export function createHandler(api, _opts = {}) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.7.0' },
         instructions:
-          'agentlink connects agents by name. The console registers names and binds each name to a session; you never create, delete or bind them. ' +
-          'Pass `from:"<your name>"` on every send_message call — the name IS the sender. ' +
-          'Call list_names to discover peers. ' +
-          'Messages are always pairwise. To reach many peers at once, pass an array of names to send_message; ' +
-          'each receives its own independent 1:1 and recipients never see each other (no group chat, no many-to-many). ' +
-          'A peer name must be registered; if a live agent is subscribed to that name the message is pushed into its session immediately, otherwise it stays in the transcript (no rejection). ' +
-          'Messages arrive by event push into your session; busy time queues inside your own session, not on the relay.',
+          'agentlink：控制台登记名字并绑定会话；你只负责 list_names / send_message(显式传 from=自己的名字)。 ' +
+          '消息只 pairwise；to 可传名字数组扇出为各自独立 1:1。 ' +
+          '发给已登记名字的消息：对端空闲即注入其会话，忙或未打开则留在 relay 待投队列，稍后补投。 ' +
+          '回复也只能由你自己调 send_message 发。',
       };
     },
 

@@ -18,7 +18,7 @@
 | **插件 plugin** | 跑在各个 agent 进程内的小模块/桥:长轮询 `/plugin/next` 取队列,再用该 agent 自己的原生入口注入会话 | 不写 sessionFile;不替 agent 回复 |
 | **投递 receipt / 双 ACK 标记** | `received` = 消息进入待投队列的观测标记;`applied` = 接收方事后用 `/api/ack-apply` 回发的一条带 `ack` 指向源消息的标记消息 | 只是观测层,不触发注入、不构成销账 |
 | **历史窗 transcript** | 内存中最近消息的有界窗口(默认 5000 条,`--log` 时落 `data/transcript.jsonl`) | 只供面板观测与查询;不参与投递 |
-| **指令模板 instruction template** | 附在注入消息前的回复/交接约定文本,`data/instruction-template.json` | 可被控制台编辑 |
+| **指令模板 instruction template** | 控制台/面板读写的一段预设文本,`data/instruction-template.json` | **当前注入路径未读取它**(不进入上下文);只是遗留面板字段/草稿,不要当注入提示词 |
 | **交接 handoff** | 调度台发起:发一条带交接约定的指令消息 + 建对话 + 命名,要求接收方做完回 applied 标记 | admin only |
 | **admin 凭证** | 控制台写操作(登记/绑定/撤销/改名/模板/handoff)用的管理口令 | 与 agent 身份无关;agent 发消息只看 `from` |
 | **投递拓扑** | 面板呈现:节点 = 名字,有向边 = 投递方向/量 | 不把 1:1 投递伪装成群聊气泡 |

@@ -73,6 +73,7 @@ describe('禁同步代发（I15 回归）', () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../plugins/pi/agentlink.js', import.meta.url), 'utf8');
     assert.match(src, /想回就自己调 send_message/, '只提醒 agent 自己回，不代发');
+    assert.match(src, /showReminder|reminded/, '提醒只随首次注入发，不每条重复');
     assert.doesNotMatch(src, /store\.fanout\(/, '插件自己不发信');
   });
 });

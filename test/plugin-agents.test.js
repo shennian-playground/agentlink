@@ -132,6 +132,8 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     assert.match(calls[0].msg.content, /来自 claude-a/);
     assert.match(calls[0].msg.content, /pi injection test/);
     assert.match(calls[0].msg.content, /thread=th_pi/);
+    assert.match(calls[0].msg.content, /^\[agentlink pi-a: 想回就自己调 send_message\(from:"pi-a",to,body\)/);
+    assert.doesNotMatch(calls[0].msg.content, / id=msg_/);
     assert.deepEqual(calls[0].opts, { triggerTurn: true, deliverAs: 'followUp' });
     // 队列已被取走
     const next = await post(base, '/plugin/next', { name: 'pi-a', wait: 0 });
@@ -209,9 +211,16 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
       await handlers.agent_settled({});
       await waitFor(() => calls.length > 0, { label: 'pi settled sendMessage' });
       assert.equal(calls.length, 1);
-      assert.match(calls[0].msg.content, /pi-a/);
+      assert.match(calls[0].msg.content, /^\[agentlink pi-a:/);
       assert.match(calls[0].msg.content, /arrived mid-turn/);
       assert.deepEqual(calls[0].opts, { triggerTurn: true, deliverAs: 'followUp' });
+      // 同一会话后续注入不再重复提醒头, 也不带随机消息 id
+      await handlers.agent_settled({});
+      await sleep(100);
+      await send('claude-a', 'pi-a', 'second turn', 'th_busy');
+      await waitFor(() => calls.length > 1, { label: 'pi second sendMessage' });
+      assert.match(calls[1].msg.content, /^\[来自 claude-a thread=th_busy\]\nsecond turn$/);
+      assert.doesNotMatch(calls[1].msg.content, /\[agentlink pi-a:| id=msg_/);
       await handlers.session_shutdown();
     } finally {
       process.env.AGENTLINK_URL = prevUrl;
@@ -234,7 +243,8 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     assert.equal(prompt.code, 0);
     assert.equal(prompt.json.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
     assert.match(prompt.json.hookSpecificOutput.additionalContext, /claude prompt backlog/);
-    assert.match(prompt.json.hookSpecificOutput.additionalContext, /\[from pi-a\]/);
+    assert.match(prompt.json.hookSpecificOutput.additionalContext, /^\[来自 pi-a thread=th_[^\]]+\]\nclaude prompt backlog$/);
+    assert.doesNotMatch(prompt.json.hookSpecificOutput.additionalContext, /You have new agentlink/);
 
     // Stop: 有消息 → decision block + reason; 并消费
     await send('pi-a', 'claude-a', 'claude stop work');
@@ -272,7 +282,8 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     assert.equal(inv[0], 'queue');
     assert.ok(inv.includes('--thread') && inv[inv.indexOf('--thread') + 1] === 'thread-abc');
     const msg = inv[inv.indexOf('--message') + 1];
-    assert.match(msg, /^\[来自 pi-a thread=th_codex id=msg_/);
+    assert.match(msg, /^\[来自 pi-a thread=th_codex\]\n/);
+    assert.doesNotMatch(msg, / id=msg_/);
     assert.match(msg, /codex hello$/);
     // 队列已消费
     const next = await post(base, '/plugin/next', { name: 'codex-a', wait: 0 });
@@ -301,7 +312,7 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     assert.ok(payloadIdx >= 0);
     const payload = JSON.parse(inv[payloadIdx + 1]);
     assert.equal(payload.delivery, 'queue');
-    assert.match(payload.text, /^\[来自 pi-a thread=th_oc id=msg_/);
+    assert.match(payload.text, /^\[来自 pi-a thread=th_oc\]\n/);
     assert.match(payload.text, /opencode hello$/);
     await stopChild(child);
   });
@@ -355,7 +366,7 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     assert.equal(req1.mode, 'steer');
     assert.match(req1.requestId, /^agentlink-msg_/);
     assert.equal(req1.content[0].type, 'text');
-    assert.match(req1.content[0].text, /^\[来自 pi-a thread=th_dsh id=msg_/);
+    assert.match(req1.content[0].text, /^\[来自 pi-a thread=th_dsh\]\n/);
     assert.match(req1.content[0].text, /dsh hello$/);
     // 走了 /connect 换 cookie, 后续 RPC 都带 cookie
     assert.ok(calls.some((c) => c.path === '/connect' && c.query.includes('token=tok-123')));

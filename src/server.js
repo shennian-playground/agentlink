@@ -10,6 +10,7 @@ import { createHandler } from './mcp-protocol.js';
 import { validName } from './store.js';
 import { removeAgent } from './config.js';
 import { serveStaticFrom, UI_ROOT as DIST_UI } from './static-serve.js';
+import { formatIncoming } from '../plugins/lib/bridge.js';
 
 const uiDir = DIST_UI;
 // 面板 token 注入:仅当 relay 绑本机(127.0.0.1/::1/localhost)时,把 admin token
@@ -224,9 +225,9 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
 
       // ---- Claude Code hooks ----
       // 投递不写 session 文件: 由 Claude 自己的 hook 把队列消息喂成输入/上下文。
-      const renderForClaude = (messages) =>
-        'You have new agentlink message(s).\n' +
-        messages.map((m) => `[from ${m.from}] ${m.body}`).join('\n');
+      // 与插件桥同一套最小注入格式: [来自 <from> thread=<thread>]\n<body>, 多条空行分隔。
+      // 不再加重复的英文头; 回复工具说明由 MCP 工具面/首次提醒承担。
+      const renderForClaude = (messages) => messages.map(formatIncoming).join('\n\n');
 
       // Stop hook: 有消息 → {decision:'block', reason} 让 Claude 继续跑一轮; 没消息 → {} 放行。
       if (req.method === 'POST' && pathname === '/hook/claude/stop') {
