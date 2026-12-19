@@ -282,4 +282,7 @@ mock HTTP/CLI)。覆盖核心 store/server、MCP 2 工具面、插件队列、�
 - 探索记录/经验:[`docs/`](docs/README.md) 索引(旧线决策文档已归档到 `archive/old/docs/`)
 - 归档内容(SDK 直驱链、旧文档):[`archive/old/README.md`](archive/old/README.md)、[`archive/README.md`](archive/README.md)
 - Go 中转说明:[`go/README.md`](go/README.md)
+- **部署 skill（给 AI agent 自己用）:[`.agents/skills/deploy-agentlink/SKILL.md`](.agents/skills/deploy-agentlink/SKILL.md)**
+  — 单机/跨机拓扑选择、CLI 全量、环境变量、五种 agent 接入、MCP 配置、验证清单、故障排查。
+  Pi 从工作目录向上发现 `.agents/skills/`；其它实现可拷到 `~/.agents/skills/deploy-agentlink/`。
 - 第三方参考项目调研(归档):[`archive/old/docs/reference-projects.md`](archive/old/docs/reference-projects.md)
