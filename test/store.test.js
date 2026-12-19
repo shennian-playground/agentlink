@@ -6,15 +6,12 @@
 //   thread(id) -> 消息对象数组
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import fs from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Store, validName } from '../src/store.js';
+import { makeTempDir } from './helpers/tmp.js';
 
 // names.json 总是落盘（即使 persist=false），所以每个 store 必须用独立临时目录
 function tmp() {
-  const dir = mkdtempSync(join(tmpdir(), 'agentlink-store-'));
+  const dir = makeTempDir('agentlink-store-');
   return new Store(dir, { persist: false });
 }
 
@@ -148,7 +145,7 @@ describe('append-only transcript(观察层)', () => {
     assert.ok(s.getMessage(m.id));
   });
   test('默认内存-only:重启后历史清空(不落盘)', () => {
-    const dir = fs.mkdtempSync('/tmp/atk-tr-');
+    const dir = makeTempDir('atk-tr-');
     const s1 = new Store(dir); s1.register('a'); s1.register('b');
     const m = s1.fanout({ from: 'a', to: 'b', body: 'gone' })[0];
     s1.ack('b', [m.id]);
@@ -157,7 +154,7 @@ describe('append-only transcript(观察层)', () => {
     assert.equal(s2.all().length, 0, '未开 --log 时重启清零');
   });
   test('--log 落盘:重启后历史不丢且 seq 接着旧值(不撞号)', () => {
-    const dir = fs.mkdtempSync('/tmp/atk-tr-');
+    const dir = makeTempDir('atk-tr-');
     const s1 = new Store(dir, { logFile: true }); s1.register('a'); s1.register('b');
     const m1 = s1.fanout({ from: 'a', to: 'b', body: 'first' })[0];
     const m2 = s1.fanout({ from: 'a', to: 'b', body: 'second' })[0];
@@ -168,14 +165,14 @@ describe('append-only transcript(观察层)', () => {
     assert.equal(m3.seq, 3, '落盘重启: seq 接着旧最大值, 不撞号');
   });
   test('纯内存:重启后 seq 从 1 起(历史清零, 这是默认常态)', () => {
-    const dir = fs.mkdtempSync('/tmp/atk-tr-');
+    const dir = makeTempDir('atk-tr-');
     const s1 = new Store(dir); s1.addMessage({ from: 'a', to: 'b', body: 'x' });
     const s2 = new Store(dir);                 // 重启, 默认无日志
     const m = s2.addMessage({ from: 'a', to: 'b', body: 'y' });
     assert.equal(m.seq, 1);
   });
   test('历史窗有界:超过 historyLimit 截断最旧(防堆积)', () => {
-    const s = new Store(fs.mkdtempSync('/tmp/atk-tr-'), { historyLimit: 100 });
+    const s = new Store(makeTempDir('atk-tr-'), { historyLimit: 100 });
     for (let i = 0; i < 250; i++) s.addMessage({ from: 'a', to: 'b', body: `m${i}` });
     assert.equal(s.transcript.length, 100);
     assert.equal(s.all()[0].body, 'm150');     // 最新的 100 条

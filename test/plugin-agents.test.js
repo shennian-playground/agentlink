@@ -8,13 +8,13 @@
 //   DSH:      web host /connect token→cookie + session/list + session/prompt (steer/queue)
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, chmodSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, readFileSync, existsSync, chmodSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { startSingle } from '../src/agentlink.js';
+import { makeTempDir } from './helpers/tmp.js';
 
 const ROOT = resolve(join(fileURLToPath(import.meta.url), '..', '..'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -88,7 +88,7 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
   let dir, base, r, relayPort;
 
   before(async () => {
-    dir = mkdtempSync(join(tmpdir(), 'agentlink-plugins-all-'));
+    dir = makeTempDir('agentlink-plugins-all-');
     relayPort = 25000 + Math.floor(Math.random() * 2000);
     r = await startSingle({
       mode: 'plugin',

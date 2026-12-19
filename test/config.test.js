@@ -2,10 +2,10 @@
 // 旧 SDK 的 sandbox/permissions/providers 配置随驱动归档到 archive/old/。
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig, deepMerge, envOverrides, loadConfig, findConfigFile, readConfigFile, validateConfig, CONFIG_FILENAME } from '../src/config.js';
+import { makeTempDir } from './helpers/tmp.js';
 
 describe('配置层', () => {
   test('默认值: server + agents(插件主线不再含 sandbox/permissions/providers)', () => {
@@ -35,7 +35,7 @@ describe('配置层', () => {
   });
 
   test('配置文件查找: $AGENTLINK_CONFIG > <dataDir> > cwd', () => {
-    const d = mkdtempSync(join(tmpdir(), 'al-cfg-'));
+    const d = makeTempDir('al-cfg-');
     const f = join(d, CONFIG_FILENAME);
     writeFileSync(f, '{}');
     assert.equal(findConfigFile({ dataDir: d, cwd: '/nowhere', env: {} }), f);
@@ -43,14 +43,14 @@ describe('配置层', () => {
   });
 
   test('readConfigFile: 解析失败要报错(不静默)', () => {
-    const d = mkdtempSync(join(tmpdir(), 'al-cfg-'));
+    const d = makeTempDir('al-cfg-');
     const bad = join(d, 'bad.json');
     writeFileSync(bad, '{not json');
     assert.throws(() => readConfigFile(bad), /解析失败/);
   });
 
   test('loadConfig: 默认 < 文件 < env 三层合并', () => {
-    const d = mkdtempSync(join(tmpdir(), 'al-cfg-'));
+    const d = makeTempDir('al-cfg-');
     const f = join(d, CONFIG_FILENAME);
     writeFileSync(f, JSON.stringify({
       server: { port: 8888 },
@@ -64,7 +64,7 @@ describe('配置层', () => {
   });
 
   test('loadConfig: 相对 dataDir 按 cwd 解析', () => {
-    const d = mkdtempSync(join(tmpdir(), 'al-cfg-'));
+    const d = makeTempDir('al-cfg-');
     const f = join(d, CONFIG_FILENAME);
     writeFileSync(f, JSON.stringify({ server: { dataDir: './mydata' } }));
     const { config } = loadConfig({ dataDir: d, cwd: d, env: {} });

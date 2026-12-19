@@ -2,10 +2,8 @@
 // 零真 token(不启 SDK 会话); 验证队列落盘/取件/长轮询/Claude hooks/插件模式启动。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Store } from '../src/store.js';
+import { makeTempDir } from './helpers/tmp.js';
 import { startSingle } from '../src/agentlink.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -22,7 +20,7 @@ const get = (base, path) =>
 
 describe('插件队列 store: 入队/落盘/取件/清理', () => {
   test('fanout 进待投队列, takePending 取走即出队, 历史仍在 transcript', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'agentlink-pq-'));
+    const dir = makeTempDir('agentlink-pq-');
     const s = new Store(dir);
     s.register('a'); s.register('b');
     s.fanout({ from: 'a', to: 'b', body: 'hello' });
@@ -37,7 +35,7 @@ describe('插件队列 store: 入队/落盘/取件/清理', () => {
   });
 
   test('待投队列落盘: 新 Store 读回 pending; 取出后清空', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'agentlink-pq2-'));
+    const dir = makeTempDir('agentlink-pq2-');
     const s1 = new Store(dir);
     s1.register('a'); s1.register('b');
     s1.fanout({ from: 'a', to: 'b', body: 'persist me' });
@@ -51,7 +49,7 @@ describe('插件队列 store: 入队/落盘/取件/清理', () => {
   });
 
   test('ack/received 标记消息不入注入队列', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'agentlink-pq3-'));
+    const dir = makeTempDir('agentlink-pq3-');
     const s = new Store(dir);
     s.register('a'); s.register('b');
     const src = s.fanout({ from: 'a', to: 'b', body: 'work' })[0];
@@ -61,7 +59,7 @@ describe('插件队列 store: 入队/落盘/取件/清理', () => {
   });
 
   test('unregister 清掉该名字待投队列', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'agentlink-pq4-'));
+    const dir = makeTempDir('agentlink-pq4-');
     const s = new Store(dir);
     s.register('a'); s.register('b');
     s.fanout({ from: 'a', to: 'b', body: 'x' });
@@ -77,7 +75,7 @@ describe('插件模式 serve: relay+队列, 不打开 sessionFile', () => {
   let dir, base, r;
 
   before(async () => {
-    dir = mkdtempSync(join(tmpdir(), 'agentlink-plugin-'));
+    dir = makeTempDir('agentlink-plugin-');
     const port = 23000 + Math.floor(Math.random() * 1000);
     r = await startSingle({
       mode: 'plugin',

@@ -7,12 +7,11 @@
 // 零真实 token、零 Docker(mkdtemp)。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { startSingle } from '../src/agentlink.js';
+import { makeTempDir } from './helpers/tmp.js';
 
 const ROOT = resolve(join(fileURLToPath(import.meta.url), '..', '..'));
 const GO_RELAY = join(ROOT, 'go', 'relay');
@@ -38,7 +37,7 @@ const get = (base, path) =>
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 before(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'agentlink-go-'));
+  dir = makeTempDir('agentlink-go-');
   goPort = 19000 + Math.floor(Math.random() * 1000);
   // 起 Go 中转
   const out = join(dir, 'agentlink-go-relay');

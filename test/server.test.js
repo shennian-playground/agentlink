@@ -2,16 +2,14 @@
 // 模型：名字=地址；控制台手写 名字↔会话 绑定；send 显式带 from:<名字>；管理写端点 admin-only。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Store } from '../src/store.js';
+import { makeTempDir } from './helpers/tmp.js';
 import { startServer } from '../src/server.js';
 
 let server, port, base, store, dir;
 
 before(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'agentlink-srv-'));
+  dir = makeTempDir('agentlink-srv-');
   store = new Store(dir, { persist: false });
   store.ensureAdmin();
   ({ server, port } = await startServer({ store, host: '127.0.0.1', port: 0, logger: () => {} }));

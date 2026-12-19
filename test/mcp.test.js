@@ -3,17 +3,15 @@
 // 显式 from 发消息、未登记名字报错、缺 from 报错、旧工具已移除。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Store } from '../src/store.js';
+import { makeTempDir } from './helpers/tmp.js';
 import { startServer } from '../src/server.js';
 
 let server, port, base, dir, store;
 let idSeq = 0;
 
 before(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'agentlink-mcp-'));
+  dir = makeTempDir('agentlink-mcp-');
   store = new Store(dir, { persist: false });
   ({ server, port } = await startServer({ store, host: '127.0.0.1', port: 0, logger: () => {} }));
   base = `http://127.0.0.1:${port}`;

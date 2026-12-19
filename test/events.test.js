@@ -3,14 +3,12 @@
 // /api/events 推 SSE，hook/listen 订阅 store 事件即时唤醒。
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Store } from '../src/store.js';
+import { makeTempDir } from './helpers/tmp.js';
 import { startServer } from '../src/server.js';
 
 async function boot() {
-  const dir = mkdtempSync(join(tmpdir(), 'agentlink-events-'));
+  const dir = makeTempDir('agentlink-events-');
   const store = new Store(dir);
   const { server } = await startServer({ store, host: '127.0.0.1', port: 0 });
   return { store, server, base: `http://127.0.0.1:${server.address().port}` };
@@ -18,7 +16,7 @@ async function boot() {
 
 describe('store 事件总线', () => {
   test('addMessage 发 message；register/touch 发 session；titleThread 发 thread', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'agentlink-events-store-'));
+    const dir = makeTempDir('agentlink-events-store-');
     const s = new Store(dir);
     const seen = [];
     s.on('message', (p) => seen.push(['message', p.message?.id]));
