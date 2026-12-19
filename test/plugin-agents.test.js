@@ -96,6 +96,8 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
       host: '127.0.0.1', port: relayPort, dataDir: join(dir, 'relay'), logger: () => {},
     });
     base = `http://127.0.0.1:${relayPort}`;
+    // 控制台绑定: pi-auto 没有 session 进程里的 AGENTLINK_NAME, 靠 sessionId/sessionFile 认名
+    r.store.bindName({ name: 'pi-auto', sessionId: 'sid-auto', sessionFile: join(dir, 'auto-session.jsonl'), agent: 'pi' });
   });
 
   after(async () => {
@@ -135,6 +137,45 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     const next = await post(base, '/plugin/next', { name: 'pi-a', wait: 0 });
     assert.equal(next.json.continue, false);
     await handlers.session_shutdown();
+  });
+
+  test('Pi: 没设 AGENTLINK_NAME 时按控制台绑定(sessionId/sessionFile)自动认名注入', async () => {
+    const prevUrl = process.env.AGENTLINK_URL;
+    const prevName = process.env.AGENTLINK_NAME;
+    const prevWait = process.env.AGENTLINK_WAIT;
+    process.env.AGENTLINK_URL = base;
+    process.env.AGENTLINK_NAME = '';
+    process.env.AGENTLINK_WAIT = '2';
+    try {
+      const mod = await import('../plugins/pi/agentlink.js?auto=1');
+      const handlers = {};
+      const calls = [];
+      const pi = {
+        on: (ev, fn) => { handlers[ev] = fn; },
+        sendMessage: (msg, opts) => { calls.push({ msg, opts }); },
+      };
+      mod.default(pi);
+      const ctx = {
+        sessionManager: {
+          getSessionId: () => 'sid-auto',
+          getSessionFile: () => join(dir, 'auto-session.jsonl'),
+        },
+      };
+      await handlers.session_start({ reason: 'reload' }, ctx);
+      await sleep(150);
+      await send('claude-a', 'pi-auto', 'auto-resolved injection');
+      await waitFor(() => calls.length > 0, { label: 'pi auto-resolve sendMessage' });
+      assert.match(calls[0].msg.content, /^\[agentlink pi-auto:/);
+      assert.match(calls[0].msg.content, /auto-resolved injection/);
+      assert.deepEqual(calls[0].opts, { triggerTurn: true, deliverAs: 'followUp' });
+      const next = await post(base, '/plugin/next', { name: 'pi-auto', wait: 0 });
+      assert.equal(next.json.continue, false);
+      await handlers.session_shutdown();
+    } finally {
+      process.env.AGENTLINK_URL = prevUrl;
+      process.env.AGENTLINK_NAME = prevName;
+      process.env.AGENTLINK_WAIT = prevWait;
+    }
   });
 
   const claudeHook = join(ROOT, 'plugins', 'claude', 'agentlink-hook.mjs');

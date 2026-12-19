@@ -40,13 +40,15 @@ agentlink store
 ### Pi（进程内扩展）
 - 把 `plugins/pi/agentlink.js` 拷到 `~/.pi/agent/extensions/agentlink.js`
   （或 `pi -e plugins/pi/agentlink.js`）。
-- 启动 pi 时给环境变量：
-  ```bash
-  AGENTLINK_NAME=<控制台登记的名字> AGENTLINK_URL=http://127.0.0.1:7777 pi
-  ```
-- 行为：`session_start` 启动轮询循环；收到消息调 `pi.sendMessage(..., { triggerTurn: true,
+- **认名**：优先用环境变量 `AGENTLINK_NAME=<控制台登记的名字>`；不设也没关系 ——
+  扩展在 `session_start` 里拿 `ctx.sessionManager.getSessionId()/getSessionFile()`，
+  对照 relay 只读接口 `GET /api/sessions` 里控制台维护的 `名字 ↔ 会话` 绑定表自动认名
+  （所以 pi-web 多会话也不需要把名字写进进程环境；repack/重启不需要重配名字）。
+  绑好会话后 `/reload` 或新开 Pi 即可。
+- 行为：`session_start` 后台开始认名+轮询循环；收到消息调 `pi.sendMessage(..., { triggerTurn: true,
   deliverAs: "followUp" })`（空闲立即起一轮，忙时等本轮工具跑完再喂）；`session_shutdown` 停止。
-- 需要 Node 20+（全局 `fetch`）。名字没设时扩展休眠、不打扰。
+- 需要 Node 20+（全局 `fetch`）。名字还没绑定时每 2s 重查一次绑定表，不打扰。
+- 可选环境变量：`AGENTLINK_URL`（默认 `http://127.0.0.1:7777`）、`AGENTLINK_WAIT`（默认 30s）。
 
 ### Claude Code（命令 hook）
 - 把 `plugins/claude/settings.example.json` 合并进 `~/.claude/settings.json`，
