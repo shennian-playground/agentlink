@@ -122,7 +122,7 @@ agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
 | `test/` | 135 个用例；`test/helpers/` 是临时目录与启动助手 |
 | `docs/` | 部署/术语/决策/安卓实机记录；索引 `docs/README.md` |
 | `.agents/skills/deploy-agentlink/` | 给 AI agent 的部署 skill（自适应发现） |
-| `templates/` | 注入指令模板默认值 |
+| `templates/` | 指令模板默认文本（面板/`/api/instruction-template` 的默认值；**不参与注入**） |
 | `archive/` | 面板旧组件/旧钩子说明（只读） |
 | `data/`（不入库） | 运行时数据：名字/绑定/队列/历史，由 `AGENTLINK_DATA` 指定，默认 `./data` |
 
@@ -147,7 +147,7 @@ agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
 - **双 ACK 观测**:消息带 `ack`/`received` 标记,`/api/ack-apply` 回发 `applied` 标记,面板点亮"收到/做完"状态
 - **名字管理抽屉**:控制台登记/撤销名字,看名字 ↔ 会话绑定
 - **交接(handoff)**:调度台一步「登记/选定目标 + 发指令 + 开对话 + 命名 + 附 applied 约定」,在时间轴上看这条线怎么走完
-- **指令模板**编辑:`data/instruction-template.json`,附在注入消息前的回复/交接约定
+- **指令模板**编辑:存 `data/instruction-template.json`;只是控制台改的预设草稿,**当前注入路径不读取它**（注入只有 `[来自 X thread=..]` + 正文）
 - **设置**:连 relay 地址、admin 凭证、显示开关
 
 面板术语固定四个:**模板(template) / 会话(session) / 对话(thread) / 消息(message)**。
@@ -162,7 +162,7 @@ MCP 每轮都把工具 schema 塞进上下文,所以工具面越小越省。当�
 
 | tool | 参数 | 说明 |
 |---|---|---|
-| `list_names` | 可选 `query` | 列出控制台登记的名字(地址目录) |
+| `list_names` | 无 | 列出控制台登记的名字(地址目录),无筛选参数 |
 | `send_message` | `from`, `to`, `body`, 可选 `thread` | `from` = 自己的名字(发件人);`to` = 对方名字或名字数组(扇出 N 个独立 1:1) |
 
 身份**不是** token,也不靠 header / sessionId:调用方显式传 `from`。登记/绑定/撤销、启动清单、模板、
@@ -197,7 +197,7 @@ handoff 都在控制台/CLI 做(admin only),不占 agent 上下文、不暴露�
 | PUT | `/api/thread/<id>/title` | admin:给对话命名 |
 | GET | `/api/events` | SSE 事件流(面板唯一订阅) |
 | POST | `/api/handoff` | admin:发一条带交接约定的指令消息并建对话 |
-| GET/PUT | `/api/instruction-template` | 读(公开)/改(admin) 注入前指令模板 |
+| GET/PUT | `/api/instruction-template` | 读(公开)/改(admin) 预设文本（草稿，不进入注入） |
 | POST/GET | `/plugin/next` | `{name, wait?, limit?}` 长轮询取走该名字的待投消息(FIFO) |
 | POST | `/hook/claude/{start,prompt,stop}` | Claude 插件命令 hook 的桥接端点 |
 | POST | `/mcp` | MCP (JSON-RPC) 端点,工具只有 `list_names` / `send_message` |

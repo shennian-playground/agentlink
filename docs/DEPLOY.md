@@ -122,7 +122,7 @@ curl -s localhost:7778/health            # 节点 B
 
 ---
 
-## 6. 资源占用（实测，node 26 / linux x64）
+## 5. 资源占用（实测，node 26 / linux x64）
 
 | 形态 | 磁盘 | 常驻内存 | 说明 |
 |---|---|---|---|
@@ -135,7 +135,7 @@ curl -s localhost:7778/health            # 节点 B
 
 > `systemd` 的 `MemoryCurrent` 略低于 RSS（67M vs 73M），做容量评估以 RSS 为准更保守。
 
-## 7. 部署后检查清单
+## 6. 部署后检查清单
 
 ```bash
 curl -s localhost:7777/health                 # {"ok":true}

@@ -59,7 +59,7 @@ export function createHandler(api, _opts = {}) {
       return {
         protocolVersion: params?.protocolVersion || '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.7.0' },
+        serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.8.0' },
         instructions:
           'agentlink：名字=地址+发送者。send_message 显式传 from=自己的名字；消息只 pairwise，to 可传数组扇出；回复由自己发。',
       };

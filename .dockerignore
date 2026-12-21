@@ -5,6 +5,5 @@ panel/node_modules
 panel/dist
 data
 archive
-experiments
 **/*.log
 *.bundle

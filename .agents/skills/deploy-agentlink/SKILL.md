@@ -252,6 +252,8 @@ node src/index.js send --from yyy --to pc/pi-a --body "cross pong"
 | `AGENTLINK_NAME` | 显式名字（不设则按绑定自动认名） |
 | `AGENTLINK_WAIT` | 插件长轮询秒数（Pi 默认 30） |
 | `AGENTLINK_SESSION` | CLI `bind` 时的 sessionId 备用来源 |
+| `AGENTLINK_DELIVER_RETRIES` | 桥投递失败重试次数（默认 3；Codex/OpenCode/DSH 桥） |
+| `AGENTLINK_DELIVER_RETRY_MS` | 重试间隔毫秒（默认 400） |
 | `CODEX_THREAD` / `CODEX_BIN` | Codex 桥 |
 | `OPENCODE_SESSION_ID` / `OPENCODE_BIN` | OpenCode 桥 |
 | `DSH_RPC_URL` / `DSH_TOKEN` / `DSH_TOKEN_FILE` / `DSH_COOKIE` / `DSH_SESSION_ID` / `DSH_CWD` | DSH 桥 |

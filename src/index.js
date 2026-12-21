@@ -10,7 +10,7 @@ import { Store } from './store.js';
 import { startServer } from './server.js';
 import { startSingle, agentsFromEnv } from './agentlink.js';
 import { loadConfig } from './config.js';
-import { Client, loadClientConfig, formatMessage } from './client.js';
+import { Client, loadClientConfig } from './client.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -44,7 +44,7 @@ function usage() {
   node src/index.js config check     校验配置(结构 + agents 重名/未知 driver)
 
 server env:
-  AGENTLINK_HOST         default 127.0.0.1 (0.0.0.0 = 跨网,已冻结方向)
+  AGENTLINK_HOST         default 127.0.0.1 (0.0.0.0 exposes to LAN; cross-machine prefers the Go relay)
   AGENTLINK_PORT         default 7777
   AGENTLINK_DATA         default ./data
   AGENTLINK_MAX_WAIT     default 300 (seconds, waitFor 长轮询等待上限)

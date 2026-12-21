@@ -7,7 +7,6 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { createHandler } from './mcp-protocol.js';
-import { validName } from './store.js';
 import { removeAgent } from './config.js';
 import { serveStaticFrom, UI_ROOT as DIST_UI } from './static-serve.js';
 import { formatIncoming } from '../plugins/lib/bridge.js';

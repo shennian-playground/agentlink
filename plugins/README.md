@@ -73,8 +73,8 @@ agentlink store
   AGENTLINK_NAME=codex-dev CODEX_THREAD=<会话 UUID 或精确名字> node plugins/codex/agentlink-queue.mjs
   ```
 - 长轮询 `/plugin/next`，把每条消息 `codex queue --thread <id> --message "[来自 X ...]\n..."`
-  投进 Codex 的原生队列；失败重试默认 3 次。
-- 可选 env：`CODEX_BIN`、`AGENTLINK_WAIT`、`AGENTLINK_URL`。
+  投进 Codex 的原生队列；失败重试默认 3 次（`AGENTLINK_DELIVER_RETRIES` / `AGENTLINK_DELIVER_RETRY_MS`）。
+- 可选 env：`CODEX_BIN`、`AGENTLINK_WAIT`、`AGENTLINK_URL`、`AGENTLINK_DELIVER_RETRIES`、`AGENTLINK_DELIVER_RETRY_MS`。
 
 ### OpenCode（CLI API 桥）
 - OpenCode 2.x 的 CLI 有 `opencode api session.prompt`（1.19.x 尚未带 `api` 子命令）：
