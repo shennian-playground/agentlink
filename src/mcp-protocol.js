@@ -12,6 +12,8 @@
 // Agents cannot create/delete/bind names (console or CLI only). `to` is a peer
 // name (or an array of peer names → fanout into independent 1:1s).
 
+import { VERSION } from './version.js';
+
 const FROM_ARG = {
   type: 'string',
   description: 'Your name (your sender address), e.g. "sensenova-agentlink". The console bound it to your session; pass it on every call.',
@@ -59,7 +61,7 @@ export function createHandler(api, _opts = {}) {
       return {
         protocolVersion: params?.protocolVersion || '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'agentlink', title: 'agentlink relay', version: '0.8.0' },
+        serverInfo: { name: 'agentlink', title: 'agentlink relay', version: VERSION },
         instructions:
           'agentlink：名字=地址+发送者。send_message 显式传 from=自己的名字；消息只 pairwise，to 可传数组扇出；回复由自己发。',
       };

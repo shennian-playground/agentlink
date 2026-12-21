@@ -274,6 +274,7 @@ node src/index.js send --from yyy --to pc/pi-a --body "cross pong"
 ## 6. CLI 全量（`node src/index.js ...`）
 
 ```bash
+version | -v | --version           # 打印版本
 serve [--log]                     # 起 relay；host/port/data 走 env
 admin                             # 打印/生成控制台凭证
 add-name <name> [--desc ..] [--agent pi] [--session-file ..] [--cwd ..]
@@ -289,7 +290,7 @@ status
 ```
 
 注意：`add-name`/`bind` 的描述参数是 `--desc`（不是 `--description`）；会话 id 是 `--session`（不是 `--session-id`）；
-`serve` 没有 `--port`/`--config`（用 env）。已移除的 `doctor`/`version`/`unread`/`inbox`/`next`/`--sdk` 会报错，别用。
+`serve` 没有 `--port`/`--config`（用 env）。`version` / `-v` / `--version` 打印版本（读 `package.json`）。已移除的 `doctor`/`unread`/`inbox`/`next`/`--sdk` 会报错，别用。
 
 ## 7. HTTP 与 MCP 速查
 

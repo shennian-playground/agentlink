@@ -5,6 +5,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootRelay } from './helpers/server.js';
@@ -184,6 +185,15 @@ describe('CLI: config / status / admin', () => {
     const r = await run(['admin']);
     assert.equal(r.code, 0, r.stderr);
     assert.equal(r.stdout.trim(), relay.store.adminToken);
+  });
+
+  test('version / -v / --version 与 package.json 一致', async () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+    for (const flag of ['version', '-v', '--version']) {
+      const r = await run([flag]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(r.stdout.trim(), pkg.version, flag);
+    }
   });
 
   test('config get 不存在的 key -> 非零退出', async () => {

@@ -1,0 +1,127 @@
+name: release
+
+# 发版本：push 形如 v1.2.3 的 tag 自动跑测试 → 交叉编译 Go 中转 → 建 GitHub Release 并附二进制 + 校验和。
+# 手动触发：Actions → release → Run workflow，填 tag（不存在会自动建）。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: npm test
+        run: npm test
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - name: go vet / build / test
+        working-directory: go
+        run: |
+          go vet ./...
+          go build -trimpath -o /tmp/agentlink-go-relay ./relay
+          go test ./... -count=1
+
+  binaries:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - name: build agentlink-go-relay
+        working-directory: go
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p ../dist
+          go build -trimpath -ldflags "-s -w" \
+            -o ../dist/agentlink-go-relay-${{ matrix.goos }}-${{ matrix.goarch }} ./relay
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentlink-go-relay-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/agentlink-go-relay-${{ matrix.goos }}-${{ matrix.goarch }}
+
+  release:
+    needs: binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: resolve tag + version check
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "v$PKG_VERSION" ]; then
+            echo "::error::tag $TAG does not match package.json version v$PKG_VERSION"
+            exit 1
+          fi
+
+      - name: checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+
+      - name: create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "$TAG" \
+              --generate-notes \
+              --target "${GITHUB_SHA}"
+          fi

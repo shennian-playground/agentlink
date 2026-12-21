@@ -3,9 +3,14 @@
 // 显式 from 发消息、未登记名字报错、缺 from 报错、旧工具已移除。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Store } from '../src/store.js';
 import { makeTempDir } from './helpers/tmp.js';
 import { startServer } from '../src/server.js';
+
+const ROOT = resolve(join(fileURLToPath(import.meta.url), '..', '..'));
 
 let server, port, base, dir, store;
 let idSeq = 0;
@@ -48,6 +53,11 @@ describe('MCP 握手与工具目录', () => {
   test('initialize -> serverInfo agentlink', async () => {
     const r = await rpc('initialize', {});
     assert.equal(r.result.serverInfo.name, 'agentlink');
+  });
+  test('initialize -> serverInfo.version 与 package.json 一致', async () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+    const r = await rpc('initialize', {});
+    assert.equal(r.result.serverInfo.version, pkg.version);
   });
   test('tools/list -> 2 个工具（list_names/send_message；register/unregister/whoami 已移除）', async () => {
     const r = await rpc('tools/list', {});

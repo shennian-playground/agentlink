@@ -119,7 +119,7 @@ agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
 | `panel/` | React 面板源码（构建产物 `panel/dist/` 不进 git，缺失时回退 `src/ui/index.html`） |
 | `go/` | 跨机 Go 中转（单二进制，用法见 `go/README.md`） |
 | `scripts/` | 部署脚本：`agentlink-setup.sh`（systemd）/ `agentlink-run.sh`（setsid） |
-| `test/` | 174 个用例；`test/helpers/` 是临时目录与启动助手 |
+| `test/` | 176 个用例；`test/helpers/` 是临时目录与启动助手 |
 | `docs/` | 部署/术语/决策/安卓实机记录；索引 `docs/README.md` |
 | `.agents/skills/deploy-agentlink/` | 给 AI agent 的部署 skill（自适应发现） |
 | `templates/` | 指令模板默认文本（面板/`/api/instruction-template` 的默认值；**不参与注入**） |
@@ -240,6 +240,7 @@ handoff 都在控制台/CLI 做(admin only),不占 agent 上下文、不暴露�
 ## CLI 速查
 
 ```bash
+node src/index.js --version                          # 打印版本（与 package.json 一致）
 node src/index.js serve [--log]                      # host/port/data 用 AGENTLINK_HOST / AGENTLINK_PORT / AGENTLINK_DATA
 node src/index.js admin                              # 打印/生成控制台凭证
 node src/index.js add-name <name> [--desc "..."] [--agent pi] [--session-file <file>] [--cwd <dir>]
@@ -297,7 +298,7 @@ node src/index.js status
 npm test
 ```
 
-`node --test test/*.test.js`（174 用例），零依赖、零真实 token、零 Docker（临时目录 + 临时端口）。
+`node --test test/*.test.js`（176 用例），零依赖、零真实 token、零 Docker（临时目录 + 临时端口）。
 覆盖 store/server、MCP 2 工具面、CLI 全链路、插件队列、五种 agent 插件、Go 中转桥、SSE、静态伺服。
 
 ---

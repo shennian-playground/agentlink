@@ -10,6 +10,7 @@ import { Store } from './store.js';
 import { startServer } from './server.js';
 import { startSingle, agentsFromEnv } from './agentlink.js';
 import { loadConfig } from './config.js';
+import { VERSION } from './version.js';
 import { Client, loadClientConfig } from './client.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -19,6 +20,7 @@ const DATA = process.env.AGENTLINK_DATA || path.join(root, 'data');
 function usage() {
   console.error(`agentlink — zero-dependency agent connector, pure HTTP. Names are addresses; console binds name ↔ session.
 
+  node src/index.js --version        print version (same as package.json)
   node src/index.js serve            start the relay (HTTP API + /mcp + web console)
   node src/index.js serve --log      also append history to data/transcript.jsonl
   node src/index.js admin            print (or generate) the admin/console credential
@@ -53,7 +55,7 @@ server env:
 The directory (registered names) is mirrored to disk so names survive a restart.
 Message HISTORY is in-memory only by default (ring buffer); pass --log to also
 append it to data/transcript.jsonl.
-Messages are queued in data/pending.json and pulled by in-process plugins via /plugin/next;
+Messages are delivered to in-process plugins over /plugin/next (queued in data/pending.json while the plugin is away);
 the transcript is memory-only unless --log is passed.
 
 client env:
@@ -323,8 +325,13 @@ async function main() {
     return;
   }
 
+  if (cmd === 'version' || cmd === '-v' || cmd === '--version') {
+    console.log(VERSION);
+    return;
+  }
+
   // ---- 单机旧链路与 SDK 直驱均已移出主线(legacy-sdk 分支) ----
-  if (cmd === 'agentlink' || cmd === 'doctor' || cmd === 'version' || cmd === '-v' || cmd === '--version') {
+  if (cmd === 'agentlink' || cmd === 'doctor') {
     console.error('已移除: SDK 直驱/单机旧链路在 legacy-sdk 分支（主链只保留插件模式）');
     process.exit(2);
   }
