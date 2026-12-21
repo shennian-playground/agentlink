@@ -114,6 +114,9 @@ agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
 
 `panel/` 是 React + Vite + Tailwind,构建产物 `panel/dist/` 由 relay 直接伺服;
 没有构建产物时回退到 `src/ui/index.html` 最小只读页。浏览器打开 `http://127.0.0.1:7777/` 即可,
+
+> `panel/dist/` 不进 git(构建产物),首次用面板需 `cd panel && npm install && npm run build`;
+> relay 本身零依赖,不建面板也能跑(自动回退单文件页)。
 **读端点公开、不用填凭证**;同机回环打开时 admin 凭证由 relay 自动注入页面(便于做写操作)。
 
 保留的功能:
