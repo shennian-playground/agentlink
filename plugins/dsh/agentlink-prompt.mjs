@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // agentlink -> DSH (DeepSeek Harness) 插件桥(插件支线)。
-// 长轮询 /plugin/next 取消息, 用 DSH web host 原生 JSON-RPC 入队:
+// 常驻连接 /plugin/next 接收消息, 用 DSH web host 原生 JSON-RPC 入队:
 //   POST /api/session/list   -> 选会话(显式 DSH_SESSION_ID 或按 cwd 取最新非空白)
 //   POST /api/session/prompt -> {requestId, sessionId, mode:"steer"|"queue", content:[{type:"text",text}]}
 // 认证沿用 DSH host 自己的 launch token -> cookie (GET /connect?token=... 302 Set-Cookie),
@@ -15,7 +15,7 @@
 //   DSH_COOKIE        可选: 已有 Cookie 头(如 "dsh-auth=...")
 //   DSH_SESSION_ID    可选: 显式会话 id; 不给则按 DSH_CWD(cwd 默认 process.cwd())挑最新
 //   DSH_CWD           可选: 选会话用的 cwd
-//   AGENTLINK_WAIT    每轮长轮询秒数, 默认 30
+//   AGENTLINK_WAIT    每轮等待秒数, 默认 30
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';

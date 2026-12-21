@@ -54,7 +54,7 @@ export class Store extends EventEmitter {
     //   thread    {threadId, title}            对话改名
     // waitFor 订阅 message 集，不再忙轮询；面板订 /api/events 后只收这三种。
     this.setMaxListeners(0);
-    this.persist = Boolean(persist); // 兼容旧构造参数(名字目录始终落盘; 待投队列见 pending.json)
+    this.persist = Boolean(persist); // 兼容旧构造参数(名字目录始终落盘; 待送达队列见 pending.json)
     this.logFile = Boolean(logFile);
     this.historyLimit = Math.max(100, Number(historyLimit) || 5000);
     this.dir = dataDir;
@@ -65,7 +65,7 @@ export class Store extends EventEmitter {
     this.namesPath = path.join(this.dir, 'names.json');
     this.transcriptPath = path.join(this.dir, 'transcript.jsonl');
     this.transcript = [];        // 内存历史窗(有界);每发一条都进,面板从这里读
-    // 插件模式队列: 发给已登记名字的消息先进这里,等该名字的进程内插件来 /plugin/next 取走注入。
+    // 插件模式队列: 发给已登记名字的消息先进这里,等该名字的进程内插件来 /plugin/next 送达注入。
     // 对方没打开(没有插件在取)时消息就留在队列里,下次打开补投。落盘 pending.json 防重启丢。
     this.pendingPath = path.join(this.dir, 'pending.json');
     this.pending = new Map();    // name → [msg...] (待取)
@@ -77,7 +77,7 @@ export class Store extends EventEmitter {
     //  名字 name: 地址/发件人; 控制台维护「名字 ↔ 会话(sessionId/sessionFile)」绑定。
     //  agent: 程序类型(pi/claude/codex/dsh/opencode/admin=本系统)。
     //  对话 thread: 两个名字之间的一串消息(消息按 thread 归组), 不是会话本身。
-    //  待投队列 pending: 发给某名字等待插件取走的消息(data/pending.json)。
+    //  待送达队列 pending: 发给某名字等待插件送达的消息(data/pending.json)。
     this.sessions = new Map();   // name → {name, agent, sessionId, sessionFile, cwd, status, description, registeredAt, lastSeen}
     this._load();
   }
@@ -110,7 +110,7 @@ export class Store extends EventEmitter {
     for (const rec of this._readLines(this.transcriptPath)) {
       if (rec?.id) { this.transcript.push(rec); this.seqCursor = Math.max(this.seqCursor, rec.seq || 0) }
     }
-    // 交付只认待投队列 data/pending.json; 旧消息集文件不再读取。
+    // 交付只认待送达队列 data/pending.json; 旧消息集文件不再读取。
     if (fs.existsSync(this.adminPath)) {
       try {
         this.adminToken = JSON.parse(fs.readFileSync(this.adminPath, 'utf8')).admin || '';
@@ -370,7 +370,7 @@ export class Store extends EventEmitter {
       this.transcript.splice(0, this.transcript.length - this.historyLimit);
     }
     this._appendTranscript(msg);
-    // 待投队列: 只排真正的工作消息; ack/received 标记只是观测层标记, 不触发注入。
+    // 待送达队列: 只排真正的工作消息; ack/received 标记只是观测层标记, 不触发注入。
     if (!msg.ack && !msg.received) this._enqueuePending(msg);
     this.emit('message', { message: msg });
     return msg;
@@ -406,7 +406,7 @@ export class Store extends EventEmitter {
     return true;
   }
 
-  /** 待插件取走的消息(只读快照)。 */
+  /** 待插件送达的消息(只读快照)。 */
   pendingFor(name) {
     return (this.pending.get(String(name)) || []).map((m) => ({ ...m }));
   }
@@ -416,8 +416,8 @@ export class Store extends EventEmitter {
   }
 
   /**
-   * 插件取件: 返回并移除该名字最旧的 limit 条待投消息 (FIFO, claim-on-return)。
-   * 真正的消息历史仍留在 transcript; 这里只出队一次交给插件注入。
+   * 插件投递: 返回并移除该名字最旧的 limit 条待送达消息 (FIFO, claim-on-return)。
+   * 真正的消息历史仍留在 transcript; 这里只移除一次交给插件注入。
    */
   takePending(name, limit = 10) {
     const key = String(name);
@@ -452,7 +452,7 @@ export class Store extends EventEmitter {
 
   /**
    * 历史窗(transcript)快照: 消息按 seq 递增, 有界(默认 5000 条)。
-   * 面板只读观测用; 与待投队列(pending)是两回事。
+   * 面板只读观测用; 与待送达队列(pending)是两回事。
    */
   all({ limit = 500 } = {}) {
     const t = this.transcript;

@@ -21,7 +21,7 @@ th{background:#f9fafb;font-weight:600;color:#4b5563;white-space:nowrap}
 #empty{color:#9ca3af;text-align:center;padding:40px}
 footer{margin-top:16px;color:#9ca3af;font-size:12px}
 </style></head><body>
-<h1>agentlink 跨机中转 · 名字目录 <small>只排队与取件(零对话信息)</small></h1>
+<h1>agentlink 跨机中转 · 名字目录 <small>只排队与投递(零对话信息)</small></h1>
 <div class="bar">
   <input id="secret" type="password" placeholder="集群密钥(X-Agentlink-Secret, 撤销用)">
   <button id="refresh">刷新</button>
@@ -31,7 +31,7 @@ footer{margin-top:16px;color:#9ca3af;font-size:12px}
   <th>地址</th><th>节点</th><th>agent</th><th>sessionId</th><th>cwd</th><th>状态</th><th></th>
 </tr></thead><tbody id="rows"></tbody></table>
 <div id="empty">暂无跨机名字</div>
-<footer>仅名字目录(零对话信息); 消息进各地址待投队列, 由本机桥走 /plugin/next 取走。</footer>
+<footer>仅名字目录(零对话信息); 消息进各地址待送达队列, 由本机桥走 /plugin/next 送达。</footer>
 <script>
 var nodes = [];
 function $(s) { return document.querySelector(s); }

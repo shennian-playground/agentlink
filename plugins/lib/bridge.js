@@ -1,5 +1,5 @@
-// 统一的长轮询桥: CLI 类 agent(Codex / OpenCode / DSH)共用。
-// 只做两件事: 从 agentlink /plugin/next 取本名字的待投消息; 把消息交给各 agent 的原生注入入口。
+// 统一的挂起连接桥: CLI 类 agent(Codex / OpenCode / DSH)共用。
+// 只做两件事: 从 agentlink /plugin/next 取本名字的待送达消息; 把消息交给各 agent 的原生注入入口。
 // 不写任何 agent 的 session 文件(单写者原则)。
 // 注入上下文格式保持最小: 只留发送者 + thread(回复归组用) + 正文。
 // 不带消息 id(正常聊天用不上; handoff 的 ACK 约定已在消息体里写明源消息 id),
@@ -35,7 +35,7 @@ export async function fetchNext({ url, name, wait = 30, limit = 5, fetchImpl = f
 }
 
 /**
- * 永久循环: 长轮询 -> onBatch(messages)。网络/relay 错误退避重试, 不退出。
+ * 永久循环: 挂起连接 -> onBatch(messages)。网络/relay 错误退避重试, 不退出。
  * onBatch 收到一批消息(顺序即队列顺序); 单条投递失败由 onBatch 自己决定是否吞掉/重试。
  */
 export async function runQueueBridge({

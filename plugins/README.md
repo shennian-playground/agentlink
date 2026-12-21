@@ -1,7 +1,7 @@
 # agentlink 插件（插件支线）
 
-> 支线目标：agentlink 只做 **relay + 名字目录 + 待投队列**，不再打开任何 agent 的
-> `sessionFile`。每个 agent 在自己进程里跑一个小插件，长轮询 `/plugin/next` 取走发给
+> 支线目标：agentlink 只做 **relay + 名字目录 + 待送达队列**，不再打开任何 agent 的
+> `sessionFile`。每个 agent 在自己进程里跑一个小插件，挂着 `/plugin/next` 常驻连接，消息一到即送达
 > 自己名字的消息，再通过该 agent **自己的输入通道**注入会话。
 >
 > 单写者原则不变：会话文件永远只由拥有它的 agent 进程写；agentlink 不写别人的会话文件。
@@ -14,10 +14,10 @@
    ▼
 agentlink store
    ├─ 记入 transcript (历史, 面板可看)
-   └─ 进对方名字的待投队列 (data/pending.json, 重启不丢)
+   └─ 进对方名字的待送达队列 (data/pending.json, 重启不丢)
           │
-          ▼  对方进程内的插件长轮询 POST /plugin/next {name, wait, limit}
-      出队并返回 messages[]
+          ▼  对方进程内的插件挂着常驻连接 POST /plugin/next {name, wait, limit}
+      移除并返回 messages[]
           │
           ▼  插件在拥有会话的进程里注入
    Pi:       进程内扩展 pi.sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })
@@ -29,13 +29,13 @@ agentlink store
 
 - **没打开**：没有插件在取，消息留在队列里；下次会话打开/插件启动立即补投。
 - **不写文件**：agentlink 不碰任何 `sessionFile`，不会出现多写者、陈旧 leaf、对话回退。
-- **没有连接态字段**：不判在线/离线，不设门禁；只有待投队列的取出/积压。
+- **没有连接态字段**：不判在线/离线，不设门禁；只有待送达队列的取出/积压。
 - **回复**：收到消息的模型正常用 agentlink MCP 的 `send_message` 回复（`from` = 自己的名字）。
 
 ## 安装
 
 > 五家共用同一个思路/同一个队列端点；CLI 桥（Codex / OpenCode / DSH）共用 `plugins/lib/bridge.js`
-> 的长轮询循环与 `formatIncoming()`，只换最后一步“原生入口”。
+> 的挂起连接循环与 `formatIncoming()`，只换最后一步“原生入口”。
 
 ### Pi（进程内扩展）
 - 把 `plugins/pi/agentlink.js` 拷到 `~/.pi/agent/extensions/agentlink.js`
@@ -47,7 +47,7 @@ agentlink store
   绑好会话后 `/reload` 或新开 Pi 即可。
 - 行为：`session_start` 后台开始认名+轮询循环；**只在空闲时**调 `pi.sendMessage(..., { triggerTurn: true,
   deliverAs: "followUp" })` 立刻起一轮。`agent_start`→`agent_settled` 期间不取新件；若轮询在忙切换瞬间
-  已把消息取回，就留在扩展内存里，等 `agent_settled` 再注入（不塞 agent 进程内的易失 followUp 队列——
+  已把消息收到，就留在扩展内存里，等 `agent_settled` 再注入（不塞 agent 进程内的易失 followUp 队列——
   pi-web 跑多轮/重载时那条队列可能丢）。`session_shutdown` 停止。
 - 注入格式尽量小：不加提醒头、不加规则说明；每条消息只有 `[来自 <from> thread=<thread>]` + 换行 + 正文（thread 仅用于回信归组）。
   **不注入随机消息 id**（交接需要的 id 已写在消息体里）。其余桥（Codex/OpenCode/DSH/Claude）同样只带 `[来自 ... thread=...]`。
@@ -62,8 +62,8 @@ agentlink store
   → 返回的 hook JSON 原样打到 stdout。
 - 三个 hook 的分工：
   - `SessionStart` → `/hook/claude/start`：打开会话时把积压消息作为 `additionalContext` 补投
-  - `UserPromptSubmit` → `/hook/claude/prompt`：每次发言前立即取走积压
-  - `Stop` → `/hook/claude/stop`：长轮询（`AGENTLINK_CLAUDE_WAIT`，默认 60s）；有消息返回
+  - `UserPromptSubmit` → `/hook/claude/prompt`：每次发言前立即送达积压
+  - `Stop` → `/hook/claude/stop`：挂起等待（`AGENTLINK_CLAUDE_WAIT`，默认 60s）；有消息返回
     `{decision:"block", reason}` 让 Claude 继续跑一轮，没有就放行 `{}`
 - relay 不在/名字没设时脚本返回 `{}` 并退出 0，不弄坏 Claude 会话；名字不是 token。
 
@@ -72,7 +72,7 @@ agentlink store
   ```bash
   AGENTLINK_NAME=codex-dev CODEX_THREAD=<会话 UUID 或精确名字> node plugins/codex/agentlink-queue.mjs
   ```
-- 长轮询 `/plugin/next`，把每条消息 `codex queue --thread <id> --message "[来自 X ...]\n..."`
+- 常驻连接 `/plugin/next`，把每条消息 `codex queue --thread <id> --message "[来自 X ...]\n..."`
   投进 Codex 的原生队列；失败重试默认 3 次（`AGENTLINK_DELIVER_RETRIES` / `AGENTLINK_DELIVER_RETRY_MS`）。
 - 可选 env：`CODEX_BIN`、`AGENTLINK_WAIT`、`AGENTLINK_URL`、`AGENTLINK_DELIVER_RETRIES`、`AGENTLINK_DELIVER_RETRY_MS`。
 
@@ -111,7 +111,7 @@ agentlink store
 任何能发 HTTP 请求并往自己会话喂输入的 agent 都可以直接调：
 
 ```bash
-# 长轮询取件（GET 也行）
+# 挂起连接投递（GET 也行）
 curl -sS -X POST http://127.0.0.1:7777/plugin/next \
   -H 'content-type: application/json' \
   -d '{"name":"my-agent","wait":30,"limit":5}'
@@ -124,13 +124,13 @@ curl -sS -X POST http://127.0.0.1:7777/plugin/next \
 
 | 端点 | 说明 |
 |---|---|
-| `POST/GET /plugin/next` | 取走发给 `name` 的待投消息（FIFO，claim-on-return）。`wait` 秒内无消息则长轮询等待；名字未登记 404 |
-| `POST /hook/claude/stop` | Claude Stop hook：长轮询；有消息返回 `{decision:"block", reason}` |
+| `POST/GET /plugin/next` | 送达发给 `name` 的待送达消息（FIFO，claim-on-return）。`wait` 秒内无消息则挂起等待；名字未登记 404 |
+| `POST /hook/claude/stop` | Claude Stop hook：挂起等待；有消息返回 `{decision:"block", reason}` |
 | `POST /hook/claude/prompt` | Claude UserPromptSubmit hook：立即取积压，返回 `additionalContext` |
 | `POST /hook/claude/start` | Claude SessionStart hook：立即取积压，返回 `additionalContext` |
 
 已有端点不变：`/mcp`（`list_names` / `send_message`）、`/api/send`、`/api/*` 面板读接口、
-admin 登记/绑定接口。`/api/unread`、`/api/inbox` 仍是 410（队列只给插件取件）。
+admin 登记/绑定接口。`/api/unread`、`/api/inbox` 仍是 410（队列只给插件投递）。
 
 ## 沙箱验证（不碰真 agent、不耗真 token）
 

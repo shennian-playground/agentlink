@@ -1,7 +1,7 @@
 // store.test.js — Store 单元测试（纯逻辑，不碰网络）。
 // 断言按 src/store.js 的实际行为：
 //   register -> {name, registered:true}；重复/非法 THROWS
-//   unregister -> {name, unregistered:true}，并丢弃该名待投队列与绑定
+//   unregister -> {name, unregistered:true}，并丢弃该名待送达队列与绑定
 //   fanout -> 消息对象数组（取 .length 当 count）
 //   thread(id) -> 消息对象数组
 import { test, describe, beforeEach } from 'node:test';
@@ -58,7 +58,7 @@ describe('register / unregister', () => {
 const delivered = (st, name) => st.all({ limit: 1000 }).filter((m) => m.to === name);
 const deliveredCount = (st, name) => delivered(st, name).length;
 
-describe('send / 消息投递与待投队列', () => {
+describe('send / 消息投递与待送达队列', () => {
   let s;
   beforeEach(() => { s = tmp(); s.register('a'); s.register('b'); });
 
@@ -80,7 +80,7 @@ describe('send / 消息投递与待投队列', () => {
     const msgs = s.fanout({ from: 'a', to: ['b', 'c'], body: 'fan' });
     assert.equal(msgs[0].thread, msgs[1].thread);
   });
-  test('无 ack 回收:投递即进历史窗+待投队列,ack 是 no-op', () => {
+  test('无 ack 回收:投递即进历史窗+待送达队列,ack 是 no-op', () => {
     const m = s.fanout({ from: 'a', to: 'b', body: 'once' })[0];
     assert.equal(s.ack('b', [m.id]), 0, 'ack 为空实现');
     assert.equal(deliveredCount(s, 'b'), 1, '历史窗里仍在(面板可见)');
@@ -108,10 +108,10 @@ describe('send / 消息投递与待投队列', () => {
     // 未登记混入扇出: 整批拒绝
     assert.throws(() => s.fanout({ from: 'a', to: ['b', 'zzz'], body: 'x' }), /unknown name/);
     assert.equal(deliveredCount(s, 'b'), 0, '全量预检, 零投递');
-    // 已登记名字即可投递, 进历史窗+待投队列
+    // 已登记名字即可投递, 进历史窗+待送达队列
     s.register('off');
     s.fanout({ from: 'a', to: 'off', body: 'stored' });
-    assert.equal(deliveredCount(s, 'off'), 1, '已登记名字即进入待投队列与历史');
+    assert.equal(deliveredCount(s, 'off'), 1, '已登记名字即进入待送达队列与历史');
   });
   test('已登记名字不依赖 lastSeen 活动时间: 随时可投递', () => {
     const sess = s.sessions.get('b');

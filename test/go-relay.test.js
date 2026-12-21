@@ -1,9 +1,9 @@
 // go-relay.test.js — 跨机中转(Go 单二进制)+ 单进程桥接 双节点端到端。
 // 起: Go 中转(临时端口, secret) + 两个单进程(startSingle, 各自 store+bridge)
 //     各连 Go 中转, 模拟两台机器上的 agent(同名 pi-a 在不同节点可共存)。
-// 测: 节点A 发 macB/pi-a -> Go 中转待投队列 -> 节点B 桥 /plugin/next 取走
+// 测: 节点A 发 macB/pi-a -> Go 中转待送达队列 -> 节点B 桥 /plugin/next 送达
 //     -> 进 B 本地 store 队列(历史本机记);
-//     未登记地址 404; 已登记即排队(不看在线) + /plugin/next 取件; 错 secret 401; 重名 409。
+//     未登记地址 404; 已登记即排队(不看在线) + /plugin/next 投递; 错 secret 401; 重名 409。
 // 零真实 token、零 Docker(mkdtemp)。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -91,7 +91,7 @@ describe('单进程桥接跨机: 双节点(同名共存)经 Go 中转纯投递',
     assert.equal(bad.status, 401);
   });
 
-  test('节点A 发 macB/pi-a -> Go中转待投队列 -> 节点B 桥 /plugin/next 取走 -> 进B本地store(历史本机记)', async () => {
+  test('节点A 发 macB/pi-a -> Go中转待送达队列 -> 节点B 桥 /plugin/next 送达 -> 进B本地store(历史本机记)', async () => {
     // 等两边桥都注册到中转
     for (let i = 0; i < 40; i++) {
       const n = await get(`http://127.0.0.1:${goPort}`, '/api/names');
@@ -122,7 +122,7 @@ describe('单进程桥接跨机: 双节点(同名共存)经 Go 中转纯投递',
     assert.equal(msg.to, 'pi-a'); // 到本地名(剥掉节点前缀)
   });
 
-  test('节点B 回复 macA/pi-a -> A桥 /plugin/next 取走 -> 进A本地store(双向)', async () => {
+  test('节点B 回复 macA/pi-a -> A桥 /plugin/next 送达 -> 进A本地store(双向)', async () => {
     const send = await fetch(baseB + '/api/send', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -166,7 +166,7 @@ describe('单进程桥接跨机: 双节点(同名共存)经 Go 中转纯投递',
     }
   });
 
-  test('已登记即入待投队列(无在线门禁); /plugin/next 取走, 旧 hook/next 与 heartbeat 410', async () => {
+  test('已登记即入待送达队列(无在线门禁); /plugin/next 送达, 旧 hook/next 与 heartbeat 410', async () => {
     const reg = await post(`http://127.0.0.1:${goPort}`, '/api/register', { node: 'macC', name: 'bob' });
     assert.equal(reg.status, 200);
     // 直接向 Go 中转发: macA/pi-a -> macC/bob(没有插件在等 macC/bob, 消息仍入队)
@@ -174,7 +174,7 @@ describe('单进程桥接跨机: 双节点(同名共存)经 Go 中转纯投递',
       { from: 'macA/pi-a', to: 'macC/bob', body: '队列等候消息', thread: 'th_q' });
     assert.equal(send.status, 200);
     assert.equal(send.json.count, 1);
-    // bob 的插件桥稍后长轮询 /plugin/next 取走
+    // bob 的插件桥稍后挂起连接 /plugin/next 送达
     const pulled = await post(`http://127.0.0.1:${goPort}`, '/plugin/next',
       { name: 'macC/bob', wait: 1, limit: 5 });
     assert.equal(pulled.status, 200);

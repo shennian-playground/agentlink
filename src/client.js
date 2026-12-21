@@ -78,7 +78,7 @@ export class Client {
   }
   message(id) { return this._req('GET', '/api/message?id=' + encodeURIComponent(id)); }
   thread(id) { return this._req('GET', '/api/thread?id=' + encodeURIComponent(id)); }
-  // 跨机 Go 中转桥协议用: 长轮询中转 /plugin/next 取指向本地址的待投消息(显式 name=node/name)。
+  // 跨机 Go 中转桥协议用: 挂起连接中转 /plugin/next 取指向本地址的待送达消息(显式 name=node/name)。
   next({ wait = 60, limit = 1 } = {}) {
     return this._req('POST', '/plugin/next', { body: { name: this._ident(), wait, limit }, timeoutMs: (wait + 20) * 1000 });
   }

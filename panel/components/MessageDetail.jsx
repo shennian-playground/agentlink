@@ -16,7 +16,7 @@ export default function MessageDetail({ msg, messages, onBack, onJumpToThread })
  const [showAll, setShowAll] = useState(false)
  const [copied, setCopied] = useState(false)
 
- // 上一条/下一条按 seq 邻接(在当前已拉取的全量窗口内找)
+ // 上一条/下一条按 seq 邻接(在当前已接收的全量窗口内找)
  const { prev, next } = useMemo(() => {
  if (!msg || !messages?.length) return { prev: null, next: null }
  const sorted = [...messages].sort((a, b) => a.seq - b.seq)
@@ -100,7 +100,7 @@ export default function MessageDetail({ msg, messages, onBack, onJumpToThread })
  const a = ackDots(msg)
  if (!a) return null
  return (
- <span className="flex items-center gap-1.5" title="双 ACK: 收到=消息已进入对方待投队列, 做完=接收方回发了 applied 标记">
+ <span className="flex items-center gap-1.5" title="双 ACK: 收到=消息已进入对方待送达状态, 做完=接收方回发了 applied 标记">
  <span className={`text-[11px] px-1.5 py-px rounded-[3px] border ${a.received ? 'border-[#12b7f5] text-[#0e9ed4]' : 'border-[#e3e5e8] text-[#8a8f99]'}`}>
  收到 {a.received ? '✓' : '…'}
  </span>

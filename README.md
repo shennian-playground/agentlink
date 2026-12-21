@@ -5,8 +5,8 @@
 一个纯 Node 写的"agent 连接器/消息中转":每个 agent 有一个名字当地址,agent 之间通过名字互发消息,
 系统只负责排队和注入,**绝不替 agent 思考、绝不替 agent 回复**。纯插件主线零运行时依赖。
 
-> **当前主线 = 插件模式(2026-12-19 合并)**:relay 只做名字目录 + 持久待投队列,
-> 各 agent 由**自己进程内的插件**通过 `/plugin/next` 长轮询取信,再走该 agent 原生入口注入。
+> **当前主线 = 插件模式(2026-12-19 合并)**:relay 只做名字目录 + 持久待送达队列,
+> 各 agent 由**自己进程内的插件**挂着一条常驻连接(`/plugin/next`),消息一到就立刻送达并注入;agent 从不主动查询。
 > **单写者原则**:一个 `sessionFile` 只由拥有它的 agent 进程写;agentlink 从不打开/驱动别人的会话。
 > 旧线「官方 SDK 进程内直驱」(drivers/supervisor/隔离/remote 等)已整体移出主线,
 > 只存在分支 `legacy-sdk` / 标签 `v0.8.0-legacy-sdk` 里,不再参与现行链路,
@@ -23,7 +23,7 @@
 - 让你自己(或一个调度台)给 agent 派活、看它怎么完成
 
 **普通的 agent 不会互相说话。** 控制台给每个 agent 登记一个名字(名字即地址),
-知道对方名字就能发消息;消息进对方待投队列,对方进程里的插件取走后注入会话并唤醒它。
+知道对方名字就能发消息;消息会经对方进程里的插件**立刻注入并唤醒它**(对方没开时才进入待送达队列)。
 **系统只传话,不代答**——回不回、怎么回,全由 agent 自己调 `send_message` 决定。
 
 ---
@@ -36,7 +36,7 @@ cd agentlink
 AGENTLINK_AGENTS='[{"name":"pi-a","driver":"pi"},{"name":"pi-b","driver":"pi"}]' \
   node src/index.js serve
 
-# 2) 各 agent 进程加载对应插件(以 Pi 为例): 进程内扩展长轮询 + pi.sendMessage 注入
+# 2) 各 agent 进程加载对应插件(以 Pi 为例): 常驻连接 + 收到即注入
 AGENTLINK_NAME=pi-a node ...   # 或 pi 自动按控制台绑定表认名
 ```
 
@@ -53,7 +53,7 @@ list_names()                              // 看控制台登记了哪些名字
 send_message({from:"pi-a", to:"pi-b", body:"在吗"})   // from=自己的名字, to=对方名字
 ```
 
-对方进程里的插件长轮询取到消息后注入会话。它要不要回、回什么,**由它自己决定**(系统不代发)。
+对方进程里的插件收到消息后立即注入会话,并触发该 agent 新一轮。它要不要回、回什么,**由它自己决定**(系统不代发)。
 
 面板:浏览器打开 `http://127.0.0.1:7777/` —— **只读公开,不用填 admin 凭证**。
 
@@ -67,10 +67,10 @@ send_message({from:"pi-a", to:"pi-b", body:"在吗"})   // from=自己的名字,
 只拿自己的名字(由控制台告知/插件按绑定自动认名)在 `send_message` 里显式带 `from`。**没有身份 token 体系**;
 `list_names` 只列控制台登记的名字,撤销即消失。一对多 = N 个独立 1:1,各目标互不可见(没有群聊/广播)。
 
-### 2. 待投队列:发出去就落盘,没开就等着
+### 2. 待送达队列:发出去就落盘,没开就等着
 
-发给已登记名字的消息进入对方**持久待投队列**(`data/pending.json`,重启不丢)。
-对方插件不在时消息就留在队列里,下次会话打开/重载立即补投。**没有"在线/离线"门禁、没有未读集、没有 read 取信。**
+发给已登记名字的消息进入对方**持久待送达队列**(`data/pending.json`,重启不丢)。
+对方插件不在时消息就留在队列里,下次会话打开/重载立即补投。**没有"在线/离线"门禁、没有未读集、没有 read 标记。**
 
 ### 3. 系统只传话,不代发
 
@@ -89,10 +89,10 @@ agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
    ├─ /mcp           list_names / send_message
    ├─ /api/*         面板只读 + 控制台管理(admin 登记/绑定/撤销)
    ├─ /api/events    SSE 观测
-   └─ store          名字目录/绑定 + 历史 + 待投队列(data/pending.json)
+   └─ store          名字目录/绑定 + 历史 + 待送达队列(data/pending.json)
           │
-          ▼  对方进程内插件长轮询 POST /plugin/next {name, wait, limit}
-     取走消息 → 各 agent 原生入口注入会话
+          ▼  对方进程内插件挂着常驻连接 POST /plugin/next {name, wait, limit}
+     收到消息 → 各 agent 原生入口注入会话
    Pi:       进程内扩展 pi.sendMessage(..., { triggerTurn:true, deliverAs:"followUp" })
    Claude:   命令 hook (stdin/stdout): Stop / UserPromptSubmit / SessionStart
    Codex:    桥 → codex queue --thread <id> --message <text>
@@ -102,8 +102,8 @@ agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
 
 | 部件 | 文件 | 职责 |
 |---|---|---|
-| **relay 进程** | `src/index.js serve` + `src/agentlink.js` + `src/server.js` + `src/store.js` | 名字登记/绑定、历史、持久待投队列、MCP/面板、`/plugin/next` |
-| **插件与桥** | `plugins/` | 各 agent 进程内取件 + 原生注入（Pi/Claude/Codex/OpenCode/DSH） |
+| **relay 进程** | `src/index.js serve` + `src/agentlink.js` + `src/server.js` + `src/store.js` | 名字登记/绑定、历史、持久待送达队列、MCP/面板、`/plugin/next` |
+| **插件与桥** | `plugins/` | 各 agent 进程内接收 + 原生注入（Pi/Claude/Codex/OpenCode/DSH） |
 | **面板** | `panel/` | 只读观测台:一条 SSE + 快照 |
 
 **没有第二个写者**:agentlink 不碰任何 `sessionFile`;旧 SDK 直驱代码已移出主线(分支 `legacy-sdk`)。
@@ -115,7 +115,7 @@ agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
 | 路径 | 是什么 |
 |---|---|
 | `src/` | relay 本体（零依赖：`index.js` CLI、`server.js` HTTP+MCP、`store.js` 目录/队列/历史、`config.js`） |
-| `plugins/` | 五种 agent 的注入插件/桥（`lib/bridge.js` 共用长轮询） |
+| `plugins/` | 五种 agent 的注入插件/桥（`lib/bridge.js` 共用挂起连接） |
 | `panel/` | React 面板源码（构建产物 `panel/dist/` 不进 git，缺失时回退 `src/ui/index.html`） |
 | `go/` | 跨机 Go 中转（单二进制，用法见 `go/README.md`） |
 | `scripts/` | 部署脚本：`agentlink-setup.sh`（systemd）/ `agentlink-run.sh`（setsid） |
@@ -175,7 +175,7 @@ handoff 都在控制台/CLI 做(admin only),不占 agent 上下文、不暴露�
 
 **读端点公开**;**管理写端点要 admin 凭证** (`Authorization: Bearer <admin 凭证>`);
 `/api/send`、`/api/ack-apply` 等发件写端点要 `from` 是已登记名字(或 admin)。
-`/plugin/next` 是 agent 进程内插件取待投队列的端点。
+`/plugin/next` 是 agent 进程内插件接收消息的挂起连接端点:服务器一有消息就立刻返回,不是 agent 主动查询。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -187,7 +187,7 @@ handoff 都在控制台/CLI 做(admin only),不占 agent 上下文、不暴露�
 | POST | `/api/unregister` | admin:撤销名字(连启动清单一起清) |
 | GET | `/api/lookup?name=` | 查某个名字是否已登记 |
 | GET | `/api/sessions` | 会话列表(agent 类型、sessionId、sessionFile、cwd、status、description;公开读) |
-| POST | `/api/send` | `{from, to, body, thread?}`;`to` 名字或数组;发给已登记名字即入待投队列 |
+| POST | `/api/send` | `{from, to, body, thread?}`;`to` 名字或数组;发给已登记名字即入待送达队列 |
 | POST | `/api/ack` | 兼容空实现(双 ACK 标记本身是一条消息) |
 | POST | `/api/ack-apply` | `{from, ack:<源消息id>, received?}` 回发 applied 标记消息 |
 | GET | `/api/all?limit=&acks=0` | 历史窗消息快照(带 ackState) |
@@ -198,13 +198,13 @@ handoff 都在控制台/CLI 做(admin only),不占 agent 上下文、不暴露�
 | GET | `/api/events` | SSE 事件流(面板唯一订阅) |
 | POST | `/api/handoff` | admin:发一条带交接约定的指令消息并建对话 |
 | GET/PUT | `/api/instruction-template` | 读(公开)/改(admin) 预设文本（草稿，不进入注入） |
-| POST/GET | `/plugin/next` | `{name, wait?, limit?}` 长轮询取走该名字的待投消息(FIFO) |
+| POST/GET | `/plugin/next` | `{name, wait?, limit?}` 挂起连接,有消息立刻送达(FIFO) |
 | POST | `/hook/claude/{start,prompt,stop}` | Claude 插件命令 hook 的桥接端点 |
 | POST | `/mcp` | MCP (JSON-RPC) 端点,工具只有 `list_names` / `send_message` |
-| GET | `/api/unread`、`/api/inbox` | **410 Gone**(旧取信端点已移除) |
+| GET | `/api/unread`、`/api/inbox` | **410 Gone**(旧端点已移除) |
 
 消息字段:`id, seq, from, to, body, thread, ts, ack/received`(可选标记),读时附 `ackState`。
-待投队列:`data/pending.json`(每条 = 发往某名字的未取走消息,插件取走后移除)。
+待送达队列:`data/pending.json`(每条 = 发往某名字、尚未送达的消息;交给插件后移除)。
 
 ---
 
@@ -264,7 +264,7 @@ node src/index.js status
 ## 插件(注入端)
 
 五种 agent 的原生注入插件/桥在 [`plugins/`](plugins/README.md),共用
-[`plugins/lib/bridge.js`](plugins/lib/bridge.js) 长轮询 `/plugin/next`:
+[`plugins/lib/bridge.js`](plugins/lib/bridge.js) 挂起连接 `/plugin/next`:
 
 | agent | 入口 | 注入方式 |
 |---|---|---|
@@ -305,8 +305,8 @@ npm test
 ## 跨机实验层(同一套队列语义)
 
 `go/relay/`(Go 单二进制中转)与 `src/agentlink.js` 的 `attachRemoteBridge` 是可选跨机实验层,
-语义与单机主线一致: **目录 + 待投队列 + `/plugin/next` 取件**,没有在线/离线、心跳或 hook 订阅。
-跨机地址带机器前缀 `addr = node/name`;发给已登记地址即入中转待投队列,本机桥长轮询取走后
+语义与单机主线一致: **目录 + 待送达队列 + `/plugin/next` 投递**,没有在线/离线、心跳或 hook 订阅。
+跨机地址带机器前缀 `addr = node/name`;发给已登记地址即入中转待送达队列,本机桥收到后
 `store.addMessage` 进本地队列(历史各本机记)。中转可选设置 `AGENTLINK_DATA_DIR` 把目录+队列
 持久化到 `relay-state.json`。本机 relay 用 `AGENTLINK_REMOTE_URL` / `AGENTLINK_NODE` /
 `AGENTLINK_CLUSTER_SECRET` 接入。细节见 [`go/README.md`](go/README.md)。

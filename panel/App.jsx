@@ -270,7 +270,7 @@ export default function App() {
  <button onClick={() => setSettingsOpen(true)} className="px-2 py-0.5 rounded-[2px] text-white" style={{ background: '#e5484d' }}>打开设置</button>
  </span>
  ) : (
- <span>拉取轨迹失败：{feed.error}</span>
+ <span>接收轨迹失败：{feed.error}</span>
  )}
  </div>
  )}

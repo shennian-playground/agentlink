@@ -10,7 +10,7 @@
 // Env:
 //   AGENTLINK_URL           默认 http://127.0.0.1:7777
 //   AGENTLINK_NAME          你的名字(控制台已登记/绑定); 不设 = 放行 {}
-//   AGENTLINK_CLAUDE_WAIT   Stop 长轮询秒数, 默认 60
+//   AGENTLINK_CLAUDE_WAIT   Stop 挂起等待秒数, 默认 60
 
 const URL_ = (process.env.AGENTLINK_URL || 'http://127.0.0.1:7777').replace(/\/+$/, '');
 const NAME = (process.env.AGENTLINK_NAME || '').trim();

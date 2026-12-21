@@ -58,7 +58,7 @@ echo "relay started; log: $P/data/serve.log"
 - 重启前先 `kill -9 <旧 relay PID>`；`ps -A -o PID,ARGS | grep "src/index.js serve"` 找 PID。
 - 只有 `AGENTLINK_AGENTS` 里的名字（现在是 `phone-pi`）会注册跨机桥；其它本地名（如 `probe`）只在手机本机目录，从它发远程会报 `no local bridge client for from="probe"`。
 - 不配桥（不带 `AGENTLINK_REMOTE_URL`/`NODE`/`SECRET`）时就是纯单机 relay。
-- 想接多个名字：把 `AGENTLINK_AGENTS` 列全（每个名字一个 `/plugin/next` 长轮询桥循环）。
+- 想接多个名字：把 `AGENTLINK_AGENTS` 列全（每个名字一个 `/plugin/next` 常驻连接）。
 
 ### 手机 Pi 的 MCP 客户端
 
@@ -96,12 +96,12 @@ echo "relay started; log: $P/data/serve.log"
 
 **单机（手机本机 127.0.0.1:7777）**
 1. 00:35 以 `probe` 发消息给 `phone-pi` → 进 `data/pending.json`。
-2. 00:43 App 里的 Pi 加载扩展，自动认名 `phone-pi`，取走队列并注入（会话文件出现 `custom_message`：`[来自 probe thread=th_mxun2853_bcda9f1dea0a]\n…`）。
+2. 00:43 App 里的 Pi 加载扩展，自动认名 `phone-pi`，送达队列并注入（会话文件出现 `custom_message`：`[来自 probe thread=th_mxun2853_bcda9f1dea0a]\n…`）。
 3. 手机 Pi（`sensenova-6.8-flash` @ `cpa`）回复「收到 ✅ … 链路走通」；队列清空，transcript 有记录。
 
 **跨机（Go 中转，`addr = node/name`）**
 1. 目录（`GET http://127.0.0.1:17778/api/names`）：`pc/sensenova-agentlink`、`pc/sensenova-aiweb2mcp`、`phone/phone-pi`。
-2. 00:57 PC 经 Go 中转发指令给 `phone/phone-pi` → 手机桥拉取 → 注入手机会话。
+2. 00:57 PC 经 Go 中转发指令给 `phone/phone-pi` → 手机桥接收 → 注入手机会话。
 3. 手机 Pi 自己用 bash 查 `GET http://192.168.31.204:17778/api/names` 看到三条地址，用 `mcp__agentlink__send_message(from="phone-pi", to="pc/sensenova-agentlink")` 回信。
 4. 回信 手机 relay → Go 中转 → PC 桥 → PC relay（seq 21，`from=phone/phone-pi`，thread `190ee44e51642297`）→ 注入 PC 侧会话。
 5. PC 回复 `phone/phone-pi` → 手机队列 seq 3 → 注入；手机 Pi 确认「双向跨机闭环成立」后收尾。

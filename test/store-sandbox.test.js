@@ -1,4 +1,4 @@
-// store-sandbox.test.js — Store(名字目录/待投队列)在沙箱里跑:文件 I/O 全落临时目录。
+// store-sandbox.test.js — Store(名字目录/待送达队列)在沙箱里跑:文件 I/O 全落临时目录。
 // 验证注册/fanout/ACK/持久化重载,不碰任何真数据。
 
 import { test, describe, before } from 'node:test';

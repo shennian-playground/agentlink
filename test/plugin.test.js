@@ -1,5 +1,5 @@
-// plugin.test.js — 插件支线: agentlink 只做 relay+队列; 进程内插件 /plugin/next 取件注入。
-// 零真 token(不启 SDK 会话); 验证队列落盘/取件/长轮询/Claude hooks/插件模式启动。
+// plugin.test.js — 插件支线: agentlink 只做 relay+队列; 进程内插件 /plugin/next 投递注入。
+// 零真 token(不启 SDK 会话); 验证队列落盘/投递/挂起连接/Claude hooks/插件模式启动。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../src/store.js';
@@ -18,8 +18,8 @@ const post = (base, path, body) =>
 const get = (base, path) =>
   fetch(base + path).then(async (r) => ({ status: r.status, json: await r.json() }));
 
-describe('插件队列 store: 入队/落盘/取件/清理', () => {
-  test('fanout 进待投队列, takePending 取走即出队, 历史仍在 transcript', () => {
+describe('插件队列 store: 入队/落盘/投递/清理', () => {
+  test('fanout 进待送达队列, takePending 送达即移除, 历史仍在 transcript', () => {
     const dir = makeTempDir('agentlink-pq-');
     const s = new Store(dir);
     s.register('a'); s.register('b');
@@ -34,7 +34,7 @@ describe('插件队列 store: 入队/落盘/取件/清理', () => {
     assert.ok(s.all().some((m) => m.body === 'hello'), '历史仍在 transcript');
   });
 
-  test('待投队列落盘: 新 Store 读回 pending; 取出后清空', () => {
+  test('待送达队列落盘: 新 Store 读回 pending; 取出后清空', () => {
     const dir = makeTempDir('agentlink-pq2-');
     const s1 = new Store(dir);
     s1.register('a'); s1.register('b');
@@ -58,7 +58,7 @@ describe('插件队列 store: 入队/落盘/取件/清理', () => {
     assert.equal(s.pendingCount('a'), 0, 'ack 标记不应触发注入');
   });
 
-  test('unregister 清掉该名字待投队列', () => {
+  test('unregister 清掉该名字待送达队列', () => {
     const dir = makeTempDir('agentlink-pq4-');
     const s = new Store(dir);
     s.register('a'); s.register('b');
@@ -96,7 +96,7 @@ describe('插件模式 serve: relay+队列, 不打开 sessionFile', () => {
     assert.ok(r.store.registered.has('pi-b'));
   });
 
-  test('/api/send 进入对方待投队列, /plugin/next 取走并返回结构化消息', async () => {
+  test('/api/send 进入对方待送达队列, /plugin/next 送达并返回结构化消息', async () => {
     const send = await post(base, '/api/send', { from: 'pi-b', to: 'pi-a', body: 'plugin hi', thread: 'th_x' });
     assert.equal(send.status, 200);
     const next = await post(base, '/plugin/next', { name: 'pi-a', wait: 0, limit: 5 });
@@ -106,7 +106,7 @@ describe('插件模式 serve: relay+队列, 不打开 sessionFile', () => {
     assert.equal(next.json.messages[0].from, 'pi-b');
     assert.equal(next.json.messages[0].body, 'plugin hi');
     assert.equal(next.json.messages[0].thread, 'th_x');
-    // 已取走: 再取为空
+    // 已送达: 再取为空
     const again = await post(base, '/plugin/next', { name: 'pi-a', wait: 0 });
     assert.equal(again.json.continue, false);
   });
@@ -123,7 +123,7 @@ describe('插件模式 serve: relay+队列, 不打开 sessionFile', () => {
     assert.equal(missing.status, 400);
   });
 
-  test('长轮询: 先挂起等, 消息到达即刻返回', async () => {
+  test('挂起连接: 先挂起等, 消息到达即刻返回', async () => {
     const pending = post(base, '/plugin/next', { name: 'pi-b', wait: 5, limit: 5 });
     await sleep(150);
     await post(base, '/api/send', { from: 'pi-a', to: 'pi-b', body: 'wake up' });
@@ -133,13 +133,13 @@ describe('插件模式 serve: relay+队列, 不打开 sessionFile', () => {
     assert.equal(got.json.messages[0].body, 'wake up');
   });
 
-  test('长轮询超时: continue=false', async () => {
+  test('挂起连接超时: continue=false', async () => {
     const got = await post(base, '/plugin/next', { name: 'pi-a', wait: 0.3 });
     assert.equal(got.status, 200);
     assert.equal(got.json.continue, false);
   });
 
-  test('MCP send_message 同样进入待投队列', async () => {
+  test('MCP send_message 同样进入待送达队列', async () => {
     const rpc = await post(base, '/mcp', {
       jsonrpc: '2.0', id: 1, method: 'tools/call',
       params: { name: 'send_message', arguments: { from: 'pi-b', to: 'pi-a', body: 'from mcp' } },
@@ -172,7 +172,7 @@ describe('插件模式 serve: relay+队列, 不打开 sessionFile', () => {
     assert.match(res.json.reason, /via header/);
   });
 
-  test('Claude UserPromptSubmit / SessionStart hook: 返回 additionalContext 并取走积压', async () => {
+  test('Claude UserPromptSubmit / SessionStart hook: 返回 additionalContext 并送达积压', async () => {
     await post(base, '/api/send', { from: 'pi-b', to: 'pi-a', body: 'prompt backlog' });
     const prompt = await post(base, '/hook/claude/prompt?name=pi-a', {});
     assert.equal(prompt.status, 200);

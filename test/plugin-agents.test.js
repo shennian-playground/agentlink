@@ -1,5 +1,5 @@
 // plugin-agents.test.js — 插件支线: 五家 agent 端注入的沙箱测试(零真 token/零真 agent)。
-// 统一模型: agentlink relay 只排队; 各家进程内插件/桥长轮询 /plugin/next 取件,
+// 统一模型: agentlink relay 只排队; 各家进程内插件/桥挂起连接 /plugin/next 投递,
 // 再用该 agent 自己的原生入口注入(不写 session 文件)。
 //   Pi:       进程内扩展 pi.sendMessage(triggerTurn, followUp)
 //   Claude:   命令 hook stdin/stdout (Stop/UserPromptSubmit/SessionStart)
@@ -107,7 +107,7 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
 
   const send = (from, to, body, thread) => post(base, '/api/send', { from, to, body, ...(thread ? { thread } : {}) });
 
-  test('Pi: 进程内扩展长轮询 → pi.sendMessage(triggerTurn, followUp) 并消费队列', async () => {
+  test('Pi: 进程内扩展挂起连接 → pi.sendMessage(triggerTurn, followUp) 并消费队列', async () => {
     process.env.AGENTLINK_URL = base;
     process.env.AGENTLINK_NAME = 'pi-a';
     process.env.AGENTLINK_WAIT = '2';
@@ -135,7 +135,7 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     assert.match(calls[0].msg.content, /^\[来自 claude-a thread=th_pi\]\npi injection test$/);
     assert.doesNotMatch(calls[0].msg.content, / id=msg_|agentlink pi-a:|send_message/);
     assert.deepEqual(calls[0].opts, { triggerTurn: true, deliverAs: 'followUp' });
-    // 队列已被取走
+    // 队列已被送达
     const next = await post(base, '/plugin/next', { name: 'pi-a', wait: 0 });
     assert.equal(next.json.continue, false);
     await handlers.session_shutdown();
@@ -180,7 +180,7 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     }
   });
 
-  test('Pi: 忙时取回的消息不丢(不塞 followUp 队列), 缓冲到 agent_settled 再注入', async () => {
+  test('Pi: 忙时收到的消息不丢(不塞 followUp 队列), 缓冲到 agent_settled 再注入', async () => {
     const prevUrl = process.env.AGENTLINK_URL;
     const prevName = process.env.AGENTLINK_NAME;
     const prevWait = process.env.AGENTLINK_WAIT;
@@ -206,7 +206,7 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
       await sleep(200);
       assert.equal(calls.length, 0, 'agent 忙时绝不调用 pi.sendMessage');
       const next = await post(base, '/plugin/next', { name: 'pi-a', wait: 0 });
-      assert.equal(next.json.continue, false, '消息已被插件取回并缓冲, 不在 relay 队列里');
+      assert.equal(next.json.continue, false, '消息已被插件收到并缓冲, 不在 relay 队列里');
       busy = false;
       await handlers.agent_settled({});
       await waitFor(() => calls.length > 0, { label: 'pi settled sendMessage' });
@@ -266,7 +266,7 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     assert.deepEqual(noName.json, {});
   });
 
-  test('Codex: 桥长轮询 → codex queue --thread <id> --message <text>', async () => {
+  test('Codex: 桥挂起连接 → codex queue --thread <id> --message <text>', async () => {
     const fake = makeFakeCli(dir, 'fake-codex');
     const log = join(dir, 'codex-calls.log');
     const child = track(spawnNode(join(ROOT, 'plugins', 'codex', 'agentlink-queue.mjs'), {
@@ -291,7 +291,7 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     await stopChild(child);
   });
 
-  test('OpenCode: 桥长轮询 → POST /api/session/{id}/prompt (delivery=queue)', async () => {
+  test('OpenCode: 桥挂起连接 → POST /api/session/{id}/prompt (delivery=queue)', async () => {
     // 真 CLI 1.19.5 没有 `api` 子命令（`opencode api ...` 会被当成项目目录），
     // 所以投递走 server HTTP API。这里用 mock server 验证请求形状。
     const calls = [];

@@ -31,7 +31,7 @@ export async function bootRelay({ prefix = 'agentlink-test-', storeOptions, with
   };
 }
 
-// 起插件模式单进程(relay + 待投队列 [+ 跨机桥])。port 给 0 由内核挑。
+// 起插件模式单进程(relay + 待送达队列 [+ 跨机桥])。port 给 0 由内核挑。
 export async function bootPlugin({ prefix = 'agentlink-plugin-', agents = [], port = 0, remoteUrl, nodeId, clusterSecret, dataSubdir = 'relay' } = {}) {
   const dir = makeTempDir(prefix);
   const r = await startSingle({

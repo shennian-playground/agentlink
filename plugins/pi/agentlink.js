@@ -2,8 +2,8 @@
  * agentlink -> Pi in-process plugin (插件支线).
  *
  * 单写者原则: 这个扩展跑在拥有该 Pi 会话的进程里。agentlink 从不打开/写入
- * sessionFile; 它只把发给本名字的消息排进自己的队列。本扩展长轮询
- * /plugin/next 取件, 用 pi.sendMessage(...) 把消息喂进本进程的会话 ——
+ * sessionFile; 它只把发给本名字的消息排进自己的队列。本扩展挂着常驻连接
+ * /plugin/next 投递, 用 pi.sendMessage(...) 把消息喂进本进程的会话 ——
  * 所以会话仍只有一个写者(本 Pi 进程), 不会出现 stale leaf / 时间逆转。
  *
  * 认名(谁能知道"我是哪个名字"):
@@ -19,7 +19,7 @@
  * 环境变量:
  *   AGENTLINK_URL   默认 http://127.0.0.1:7777
  *   AGENTLINK_NAME  可选: 显式指定名字; 不设则按控制台绑定自动认名
- *   AGENTLINK_WAIT  每轮长轮询秒数, 默认 30 (0 = 不等待, 仅取存量)
+ *   AGENTLINK_WAIT  每轮等待秒数, 默认 30 (0 = 不等待, 只接收当前已排队的消息)
  */
 
 const URL_ = (process.env.AGENTLINK_URL || "http://127.0.0.1:7777").replace(/\/+$/, "");
@@ -120,7 +120,7 @@ export default function agentlinkPlugin(pi) {
 
   // 只在会话空闲时调用 pi.sendMessage(triggerTurn): 空闲状态下它会立刻起一轮。
   // 忙时不把消息丢进 agent 的易失 followUp 队列, 而是留在插件内存; agent_settled
-  // (Pi 彻底停止自动续跑) 后再注入。极端情况下轮询在忙切换瞬间已取回消息, 也能缓冲补投。
+  // (Pi 彻底停止自动续跑) 后再注入。极端情况下轮询在忙切换瞬间已收到消息, 也能缓冲补投。
   function trySend(state) {
     if (!current || current !== state || !state.idle || state.hold.length === 0) return;
     if (!idleNow(state.ctx, state.idle)) {
@@ -163,7 +163,7 @@ export default function agentlinkPlugin(pi) {
             continue;
           }
         }
-        // 忙或还有已取回待补投的消息时, 不继续取件(队列本身持久留在 relay)。
+        // 忙或还有已收到待补投的消息时, 不继续投递(队列本身持久留在 relay)。
         if (!state.idle || state.hold.length > 0) {
           await waitForIdle(state, ctl.signal);
           continue;

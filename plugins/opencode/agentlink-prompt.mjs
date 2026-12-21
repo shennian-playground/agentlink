@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // agentlink -> OpenCode 插件桥(插件支线)。
-// 长轮询 /plugin/next 取消息, 用 OpenCode 本地 server 的 HTTP API 投进运行中的会话:
+// 常驻连接 /plugin/next 接收消息, 用 OpenCode 本地 server 的 HTTP API 投进运行中的会话:
 //   POST {OPENCODE_URL}/api/session/{sessionID}/prompt
 //   {"prompt":{"text":"..."},"delivery":"queue"|"steer"}
 //
@@ -19,7 +19,7 @@
 //   OPENCODE_CWD          可选: 选会话用的目录, 默认 process.cwd()
 //   OPENCODE_DELIVERY     可选: queue(默认, 不打断) 或 steer(插话)
 //   OPENCODE_USERNAME / OPENCODE_PASSWORD  可选: server 开了 basic auth 时用
-//   AGENTLINK_WAIT        每轮长轮询秒数, 默认 30
+//   AGENTLINK_WAIT        每轮等待秒数, 默认 30
 import http from 'node:http';
 import https from 'node:https';
 import { runQueueBridge, formatIncoming } from '../lib/bridge.js';

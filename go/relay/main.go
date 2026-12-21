@@ -1,10 +1,10 @@
 // agentlink 跨机中转服务器(单二进制, 零第三方依赖, 无头纯后端)。
 //
-// 与单机插件主线同一套语义: 名字目录 + 待投队列 + /plugin/next 取件。
+// 与单机插件主线同一套语义: 名字目录 + 待送达队列 + /plugin/next 投递。
 // 区别只是跨机地址带机器前缀: addr = node/name(节点内名字唯一)。
 //
 //	信令 = 目录登记 + 路由; 鉴权 = 集群共享密钥;
-//	投递 = 发给已登记地址即入该地址待投队列, 对方插件长轮询取走;
+//	投递 = 发给已登记地址即入该地址待送达队列, 对方插件挂起连接送达;
 //	没有在线/离线判定、没有心跳、没有 hook/next。
 //	历史仍由各本机 relay 记(Go 中转只排队, 不存放历史/不推消息正文给面板)。
 //
@@ -20,7 +20,7 @@
 //	POST /api/unregister     -> {"name":...}
 //	GET  /api/names          -> {"nodes":[...],"names":[...],"descriptions":{...}}
 //	GET  /api/lookup?name=X  -> {"name":"X","registered":bool}
-//	POST /plugin/next        -> 长轮询 {"continue":bool,"waited":N,"messages":[...]}
+//	POST /plugin/next        -> 挂起连接 {"continue":bool,"waited":N,"messages":[...]}
 //	POST /api/send           -> {"thread":...,"to":[...],"count":N} ; 未登记地址 404
 //	(旧 /hook/next、/api/heartbeat 已移除 -> 410 Gone)
 package main
@@ -83,7 +83,7 @@ type node struct {
 
 	mu      sync.Mutex
 	pending []Message
-	signal  chan struct{} // 有新待投消息时唤醒等待中的 /plugin/next(容量 1, 非阻塞发)
+	signal  chan struct{} // 有新待送达消息时唤醒等待中的 /plugin/next(容量 1, 非阻塞发)
 }
 
 // addr 返回跨机地址 "nodeID/name"(目录显示/寻址用)。
@@ -123,7 +123,7 @@ func NewServer(secret string) *Server {
 	if t := os.Getenv("AGENTLINK_ADMIN_TOKEN"); t != "" {
 		s.adminTok = t
 	}
-	// 待投队列持久化(可选): 设 AGENTLINK_DATA_DIR 时目录+队列存 relay-state.json, 重启不丢;
+	// 待送达队列持久化(可选): 设 AGENTLINK_DATA_DIR 时目录+队列存 relay-state.json, 重启不丢;
 	// 不设则只在进程内存(测试/临时中转)。
 	if dir := strings.TrimSpace(os.Getenv("AGENTLINK_DATA_DIR")); dir != "" {
 		s.statePath = filepath.Join(dir, "relay-state.json")
@@ -132,7 +132,7 @@ func NewServer(secret string) *Server {
 	return s
 }
 
-// ---------- 可选持久化(目录 + 待投队列) ----------
+// ---------- 可选持久化(目录 + 待送达队列) ----------
 
 type diskNode struct {
 	Description string    `json:"description,omitempty"`
@@ -399,10 +399,10 @@ func (s *Server) listNodes() []map[string]any {
 	return out
 }
 
-// ---------- 投递(待投队列) ----------
+// ---------- 投递(待送达队列) ----------
 
 // fanout 按跨机地址 (nodeID/name) 寻址: 先全量校验目标均已登记(任一未登记整批拒绝零投递),
-// 然后把消息追加到每个目标地址的待投队列(FIFO); 对方插件不在时消息留在队列里等取走。
+// 然后把消息追加到每个目标地址的待送达队列(FIFO); 对方插件不在时消息留在队列里等送达。
 // From 保留发送方完整跨机地址(node/name), 便于接收方直接回信路由。
 func (s *Server) fanout(senderNode, senderName string, to []string, body, thread string) ([]Message, error) {
 	now := time.Now()
@@ -443,7 +443,7 @@ func (s *Server) fanout(senderNode, senderName string, to []string, body, thread
 	return msgs, nil
 }
 
-// ---------- /plugin/next 长轮询取件 ----------
+// ---------- /plugin/next 挂起连接投递 ----------
 
 func (s *Server) pluginNext(n *node, wait time.Duration, limit int) ([]Message, bool) {
 	n.mu.Lock()
@@ -666,7 +666,7 @@ func (s *Server) handler() http.Handler {
 		}
 	})
 
-	// 旧 hook/next 已移除: 跨机桥与单机插件一致, 走 /plugin/next 取待投队列。
+	// 旧 hook/next 已移除: 跨机桥与单机插件一致, 走 /plugin/next 取待送达队列。
 	mux.HandleFunc("/hook/next", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 410, map[string]any{"error": "gone: use /plugin/next (queue pull); no online/hook subscription"})
 	})
@@ -696,7 +696,7 @@ func (s *Server) handler() http.Handler {
 				_, _ = fmt.Sscanf(v, "%d", &b.Limit)
 			}
 		}
-		// 显式 name = 要取件的跨机地址(node/name); 纯名字退化到 local。
+		// 显式 name = 要投递的跨机地址(node/name); 纯名字退化到 local。
 		addr := strings.TrimSpace(b.Name)
 		if addr == "" {
 			writeJSON(w, 400, map[string]any{"error": `missing "name" (addr node/name)`})
@@ -764,7 +764,7 @@ func (s *Server) handler() http.Handler {
 		from := strings.TrimSpace(b.From)
 		senderNode, fromName := s.parseAddr(from, "local")
 		// 发送者必须在目录(防未注册节点冒用发信) + role 允许(agent/admin 可发信)
-		// 目标未登记整批拒绝零投递; 已登记即入对方待投队列(不看在线)。
+		// 目标未登记整批拒绝零投递; 已登记即入对方待送达队列(不看在线)。
 		if !s.canSend(senderNode, fromName) {
 			writeJSON(w, 403, map[string]any{"error": "forbidden: sender not registered or role cannot send"})
 			return

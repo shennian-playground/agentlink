@@ -47,7 +47,7 @@ server env:
   AGENTLINK_HOST         default 127.0.0.1 (0.0.0.0 exposes to LAN; cross-machine prefers the Go relay)
   AGENTLINK_PORT         default 7777
   AGENTLINK_DATA         default ./data
-  AGENTLINK_MAX_WAIT     default 300 (seconds, waitFor 长轮询等待上限)
+  AGENTLINK_MAX_WAIT     default 300 (seconds, waitFor 挂起等待上限)
   AGENTLINK_ADMIN_TOKEN  optional: pin the console/admin credential
 
 The directory (registered names) is mirrored to disk so names survive a restart.
@@ -172,7 +172,7 @@ async function main() {
 
     // 插件主线: 配置了 agents 时, serve 只起 relay + 登记名字/排队; 未配置 agents = 纯 relay。
     const agents = config.agents?.length ? config.agents : agentsFromEnv(process.env);
-    // 插件主线: relay 只登记名字 + 排队; agent 进程内的插件(/plugin/next)自取注入。
+    // 插件主线: relay 只登记名字 + 排队; agent 进程内的插件(/plugin/next)自动接收注入。
     // 旧 SDK 进程内直驱已整体移出主线(legacy-sdk 分支)。
     const requestedMode = String(process.env.AGENTLINK_MODE || (argv.includes('--sdk') ? 'sdk' : 'plugin')).toLowerCase();
     if (requestedMode === 'sdk') {

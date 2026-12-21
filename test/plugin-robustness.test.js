@@ -232,7 +232,7 @@ describe('Codex 桥: 重试与容错', () => {
   });
   after(async () => { for (const c of [...KILL]) await stopChild(c); await new Promise((r) => relay.server.close(r)); });
 
-  // 每个用例独立名字：待投队列持久，共用名字会把上个用例的残留消息带进来。
+  // 每个用例独立名字：待送达队列持久，共用名字会把上个用例的残留消息带进来。
   const bind = (name) => { if (!relay.store.isRegistered(name)) relay.store.register(name); return name; };
 
   test('前 2 次失败、第 3 次成功：重试后仍投递成功', async () => {
@@ -458,7 +458,7 @@ describe('DSH 桥: 凭据过期 / 会话选择 / 重试', () => {
   });
   after(async () => { for (const c of [...KILL]) await stopChild(c); await new Promise((r) => relay.server.close(r)); });
 
-  // 每个用例独立名字: 待投队列持久，共用名字会让上个用例的残留消息投进下一个桥。
+  // 每个用例独立名字: 待送达队列持久，共用名字会让上个用例的残留消息投进下一个桥。
   const bind = (name) => { if (!relay.store.isRegistered(name)) relay.store.register(name); return name; };
 
   test('cookie 失效(401) → 自动重新 /connect 换 cookie 后成功', async () => {
@@ -674,7 +674,7 @@ describe('Pi 插件: 批量合并 / 按 sessionFile 认名 / relay 抖动', () =
     const prev = { url: process.env.AGENTLINK_URL, name: process.env.AGENTLINK_NAME, wait: process.env.AGENTLINK_WAIT };
     process.env.AGENTLINK_URL = base; process.env.AGENTLINK_NAME = 'pi-a'; process.env.AGENTLINK_WAIT = '2';
     try {
-      // 先入队两条再启动插件 —— 长轮询一次最多取 5 条，这样才能测到“合并成一条”
+      // 先入队两条再启动插件 —— 挂起连接一次最多取 5 条，这样才能测到“合并成一条”
       await post(base, '/api/send', { from: 'x', to: 'pi-a', body: 'one' });
       await post(base, '/api/send', { from: 'y', to: 'pi-a', body: 'two' });
       const { handlers, calls } = await loadPi('batch');

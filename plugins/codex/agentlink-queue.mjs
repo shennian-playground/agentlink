@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // agentlink -> Codex 插件桥(插件支线)。
-// 长轮询 /plugin/next 取发给本名字的消息, 用 Codex 原生 app-server 队列投递:
+// 常驻连接 /plugin/next 接收发给本名字的消息, 用 Codex 原生 app-server 队列投递:
 //   codex queue --thread <THREAD> --message <TEXT>
 // 不写 Codex 的 session 文件(Codex 自己是唯一写者)。
 //
@@ -10,7 +10,7 @@
 //   AGENTLINK_URL    默认 http://127.0.0.1:7777
 //   AGENTLINK_NAME   你的名字(控制台已登记/绑定) [必填]
 //   CODEX_THREAD     Codex 会话 id/名字 [必填]
-//   AGENTLINK_WAIT   每轮长轮询秒数, 默认 30
+//   AGENTLINK_WAIT   每轮等待秒数, 默认 30
 //   CODEX_BIN        codex 可执行文件, 默认 codex
 import { runQueueBridge, formatIncoming, runCommand } from '../lib/bridge.js';
 

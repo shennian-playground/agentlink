@@ -40,9 +40,9 @@ function readBody(req, limitBytes = 4 * 1024 * 1024) {
 }
 
 export async function startServer({ store, host = '127.0.0.1', port = 7777, maxWait = 300, logger = console.error } = {}) {
-  // 插件取件等待: 先从该名字的待投队列取; 没有则挂 store 的 'pending' 事件等,
+  // 插件投递等待: 先从该名字的待送达队列取; 没有则挂 store 的 'pending' 事件等,
   // 直到有消息或超时。消息到达即刻被截取(FIFO, limit 截断, 超出部分留给下次)。
-  // 没有在线状态: 消息就留在该名字的待投队列里, 下次 /plugin/next 立刻取到。
+  // 没有在线状态: 消息就留在该名字的待送达队列里, 下次 /plugin/next 立刻取到。
   async function waitFor(name, { wait = 0, limit = 10 } = {}) {
     const started = Date.now();
     const take = () => store.takePending(name, limit);
@@ -204,9 +204,9 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         });
       }
 
-      // ---- 插件取件: 进程内插件(如 Pi extension/Codex 桥)长轮询它名字的待投队列 ----
-      // POST/GET /plugin/next {name, wait?, limit?} → 取走并返回待投消息(FIFO)。
-      // 没有消息时最多等 wait 秒; 名字未登记 → 404。消息出队即交付, 历史仍在 transcript。
+      // ---- 插件投递: 进程内插件(如 Pi extension/Codex 桥)挂起连接它名字的待送达队列 ----
+      // POST/GET /plugin/next {name, wait?, limit?} → 送达并返回待送达消息(FIFO)。
+      // 没有消息时最多等 wait 秒; 名字未登记 → 404。消息移除即交付, 历史仍在 transcript。
       if ((req.method === 'GET' || req.method === 'POST') && pathname === '/plugin/next') {
         let body = {};
         if (req.method === 'POST') {
@@ -238,7 +238,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { decision: 'block', reason: renderForClaude(messages) });
       }
 
-      // UserPromptSubmit / SessionStart hook: 立即取走积压消息作为 additionalContext
+      // UserPromptSubmit / SessionStart hook: 立即送达积压消息作为 additionalContext
       // (打开会话/下一次发言时补投; 名字未登记也静默放行, 不阻断 Claude)。
       for (const [p, eventName] of [['/hook/claude/prompt', 'UserPromptSubmit'], ['/hook/claude/start', 'SessionStart']]) {
         if (req.method === 'POST' && pathname === p) {
@@ -333,7 +333,7 @@ export async function startServer({ store, host = '127.0.0.1', port = 7777, maxW
         return json(res, 200, { thread: msgs[0].thread, to: msgs.map((m) => m.to), count: msgs.length, from });
       }
 
-      // 旧取信端点已移除: 消息进待投队列, 由插件走 /plugin/next 取件。
+      // 旧端点已移除: 消息进入待送达队列, 由插件走 /plugin/next 投递。
       // 保留 410 明确拒绝, 避免旧客户端静默误判。
       if (req.method === 'GET' && (pathname === '/api/unread' || pathname === '/api/inbox')) {
         return json(res, 410, { error: 'gone: messages are queued for names (data/pending.json); plugins pull them via /plugin/next' });

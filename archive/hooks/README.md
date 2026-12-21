@@ -3,8 +3,8 @@
 这里只有这份说明，钩子连接件（`pi-extension.ts` / `claude-stop.settings.json` /
 `codex-queue.sh`）早已删除。
 
-**现行唤醒方式不是钩子，也不是 SDK 直驱**，而是：各 agent 进程内的插件长轮询
-`POST /plugin/next` 取待投队列，再用该 agent 自己的原生入口注入（Pi 用 `pi.sendMessage`，
+**现行唤醒方式不是钩子，也不是 SDK 直驱**，而是：各 agent 进程内的插件挂起连接
+`POST /plugin/next` 取待送达队列，再用该 agent 自己的原生入口注入（Pi 用 `pi.sendMessage`，
 Claude 用命令 hook，Codex/OpenCode/DSH 用各自 CLI/RPC）。详见根 `README.md` 与 `plugins/README.md`。
 
 旧钩子方案为什么废弃（仅存档结论）：

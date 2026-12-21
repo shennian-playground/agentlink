@@ -1,7 +1,7 @@
 ---
 name: deploy-agentlink
 description: |
-  部署/接入 agentlink（零依赖 agent 消息中继）。两种拓扑：单机插件模式（relay 只排队，名字↔会话由控制台绑定，各 agent 进程内插件长轮询 /plugin/next 后用自己的原生入口注入）、跨机 Go 中转（addr = node/name）。本 skill 含 CLI 全量命令、环境变量、Pi/Claude/Codex/OpenCode/DSH 接入、MCP 客户端配置、验证清单与故障排查。
+  部署/接入 agentlink（零依赖 agent 消息中继）。两种拓扑：单机插件模式（relay 只排队，名字↔会话由控制台绑定，各 agent 进程内插件挂起连接 /plugin/next 后用自己的原生入口注入）、跨机 Go 中转（addr = node/name）。本 skill 含 CLI 全量命令、环境变量、Pi/Claude/Codex/OpenCode/DSH 接入、MCP 客户端配置、验证清单与故障排查。
 
   **什么时候用（Trigger when user asks to）：**
   - 在新机器/新环境部署 agentlink，或把 agentlink 拷过去跑起来
@@ -107,7 +107,7 @@ node src/index.js lookup pi-a
 ```
 
 - 名字唯一；重复登记报 `name taken`；同名改绑会替换旧会话；一个 sessionId 不能绑两个名字。
-- 撤销：`unbind <name>`（同时清该名字的待投队列）。
+- 撤销：`unbind <name>`（同时清该名字的待送达队列）。
 - 会话标识怎么找：Pi 会话在 `~/.pi/agent/sessions/<slug>/<时间戳>_<sessionId>.jsonl`；`sessionId` 也行，插件优先按 sessionId 认名。
 
 ### 3.5 装注入插件（选对应的 agent）
@@ -119,13 +119,13 @@ node src/index.js lookup pi-a
 | Codex | `AGENTLINK_NAME=<名字> CODEX_THREAD=<会话> node plugins/codex/agentlink-queue.mjs`（后台常驻） | `codex queue --thread <id> --message <text>` |
 | OpenCode | `opencode serve --port 4096 &` 然后 `AGENTLINK_NAME=<名字> OPENCODE_URL=http://127.0.0.1:4096 node plugins/opencode/agentlink-prompt.mjs` | server HTTP `POST /api/session/{id}/prompt`（**CLI 没有 `api` 子命令**，别用 CLI） |
 | DSH | `AGENTLINK_NAME=<名字> DSH_RPC_URL=http://127.0.0.1:<port> DSH_TOKEN=<launch token> DSH_SESSION_ID=<id> node plugins/dsh/agentlink-prompt.mjs` | web host JSON-RPC `/api/session/prompt`（running=steer / idle=queue） |
-| 其它 | 自定义循环：`POST /plugin/next {name,wait,limit}` 取件，再调自己的输入通道 | 自行实现 |
+| 其它 | 自定义循环：`POST /plugin/next {name,wait,limit}` 投递，再调自己的输入通道 | 自行实现 |
 
 Pi 插件的行为要点：
 
 - 认名：用 `ctx.sessionManager.getSessionId()/getSessionFile()` 对照 `GET /api/sessions` 绑定表自动认名；
   也支持 `AGENTLINK_NAME` 覆盖。绑定缺失会每 2s 重试，不报错。
-- 只在空闲注入；`agent_start`→`agent_settled` 期间不取新件，忙时取回的先缓存在扩展内存，settle 后再注入。
+- 只在空闲注入；`agent_start`→`agent_settled` 期间不取新件，忙时收到的先缓存在扩展内存，settle 后再注入。
 - 默认 `AGENTLINK_URL=http://127.0.0.1:7777`，`AGENTLINK_WAIT=30`。
 
 ### 3.6 装 MCP 发送端（agent 回信用）
@@ -163,7 +163,7 @@ curl -s 'http://127.0.0.1:7777/api/all?limit=5'
 ## 4. 跨机部署（Go 中转）
 
 ```
-        Go 中转（目录 + 待投队列，不存历史）
+        Go 中转（目录 + 待送达队列，不存历史）
          ↑                        ↑
    pc 节点（本机 relay）      phone 节点（本机 relay）
    注册 pc/xxx               注册 phone/yyy
@@ -197,7 +197,7 @@ AGENTLINK_AGENTS='[{"name":"pi-a","driver":"pi"}]' \
 setsid nohup node src/index.js serve --log > /tmp/agentlink-relay.log 2>&1 < /dev/null &
 ```
 
-- 只有 `AGENTLINK_AGENTS` 里的名字会注册到中转（每个名字一个 `/plugin/next` 长轮询）。
+- 只有 `AGENTLINK_AGENTS` 里的名字会注册到中转（每个名字一个 `/plugin/next` 挂起连接）。
   只在本机用的名字（如测试发件人）不要放进去，否则它会占一个中转地址。
 - 本机 relay 仍绑 `127.0.0.1:7777`；agent 只连本机，不直连中转。
 
@@ -212,7 +212,7 @@ setsid nohup node src/index.js serve --log > /tmp/agentlink-relay.log 2>&1 < /de
 
 - 本机 `send --to phone/yyy`（或 MCP `to:"phone/yyy"`）：目标不在本机目录 → 桥自动打中转 `/api/send`，
   `from` 自动加节点前缀（`pc/pi-a`）。
-- 中转接收方桥长轮询取回后写入本机队列，`from` 保留完整远程地址，直接回信即可。
+- 中转接收方桥挂起连接收到后写入本机队列，`from` 保留完整远程地址，直接回信即可。
 - 目标未登记 → 404 且**整批零投递**；发送者未登记/role 不允许 → 403；错 secret → 401。
 
 ### 4.5 跨机验证清单
@@ -237,7 +237,7 @@ node src/index.js send --from yyy --to pc/pi-a --body "cross pong"
 | `AGENTLINK_PORT` | `7777` | 监听端口 |
 | `AGENTLINK_DATA` | `./data` | 数据目录（names/admin/pending/transcript） |
 | `AGENTLINK_CONFIG` | — | 指定配置文件路径 |
-| `AGENTLINK_MAX_WAIT` | `300` | 长轮询等待上限（秒） |
+| `AGENTLINK_MAX_WAIT` | `300` | 挂起连接等待上限（秒） |
 | `AGENTLINK_ADMIN_TOKEN` | 随机生成 | 固定控制台凭证 |
 | `AGENTLINK_AGENTS` | — | JSON 数组，启动登记的 `[{name,driver,cwd?,sessionFile?}]` |
 | `AGENTLINK_NODE` | `local` | 跨机节点 id（`addr` 前缀） |
@@ -250,7 +250,7 @@ node src/index.js send --from yyy --to pc/pi-a --body "cross pong"
 |---|---|
 | `AGENTLINK_URL` | relay 地址，默认 `http://127.0.0.1:7777` |
 | `AGENTLINK_NAME` | 显式名字（不设则按绑定自动认名） |
-| `AGENTLINK_WAIT` | 插件长轮询秒数（Pi 默认 30） |
+| `AGENTLINK_WAIT` | 插件挂起连接秒数（Pi 默认 30） |
 | `AGENTLINK_SESSION` | CLI `bind` 时的 sessionId 备用来源 |
 | `AGENTLINK_DELIVER_RETRIES` | 桥投递失败重试次数（默认 3；Codex/OpenCode/DSH 桥） |
 | `AGENTLINK_DELIVER_RETRY_MS` | 重试间隔毫秒（默认 400） |
@@ -278,7 +278,7 @@ serve [--log]                     # 起 relay；host/port/data 走 env
 admin                             # 打印/生成控制台凭证
 add-name <name> [--desc ..] [--agent pi] [--session-file ..] [--cwd ..]
 bind <name> [--session <sid>] [--session-file ..] [--agent pi] [--desc ..] [--cwd ..]
-unbind <name>                     # 撤销名字 + 清待投队列
+unbind <name>                     # 撤销名字 + 清待送达队列
 remove-name <name>                # 同 unbind
 lookup <name>
 names
@@ -315,7 +315,7 @@ status
    正在被 TUI/pi-web 使用的会话只能插件注入；SDK 直驱已移出主线（`legacy-sdk` 分支）。
 2. **名字即地址+发件人**：`send` 显式 `from`；不要引入身份 token / sessionId 请求头。
 3. **控制台管名字**：agent 只能 `send_message` + `list_names`，不能登记/绑定/撤销。
-4. **只排队**：取走即出队（claim-on-return），没有 ACK/重投/租约；聊天消息可重发。
+4. **只排队**：送达即移除（claim-on-return），没有 ACK/重投/租约；聊天消息可重发。
 5. **没有在线/离线**：不要加连接态字段或门禁。
 6. **最小注入**：`[来自 X thread=..]` + 正文，不加规则/提醒/id。
 
@@ -327,7 +327,7 @@ status
 - [ ] 发一条测试消息 → `GET /api/all?limit=5` 能看到
 - [ ] 目标 agent 空闲后，会话 jsonl 里出现 `custom_message`/注入文本
 - [ ] 目标 agent 用 `send_message` 回一条 → 发送方收到并注入
-- [ ] 重启 relay → `names` 仍在；待投消息还在 `data/pending.json`
+- [ ] 重启 relay → `names` 仍在；待送达消息还在 `data/pending.json`
 - [ ] （跨机）`/api/names` 两个 addr 都在；A→B、B→A 各一条
 - [ ] （跨机）未登记地址 → 404 且整批零投递；错 secret → 401
 

@@ -115,7 +115,7 @@ describe('send / 投递与历史', () => {
     const r = await post('/api/send', { to: 'pi-b', body: 'x' });
     assert.equal(r.status, 401);
   });
-  test('投递成功;旧取信端点 /api/unread 与 /api/inbox 已移除(410)', async () => {
+  test('投递成功;旧接收端点 /api/unread 与 /api/inbox 已移除(410)', async () => {
     const r = await post('/api/send', { from: 'pi-a', to: 'pi-b', body: 'hello' });
     assert.equal(r.status, 200);
     assert.equal(r.json.from, 'pi-a');

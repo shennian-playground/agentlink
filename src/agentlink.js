@@ -1,9 +1,9 @@
-// agentlink 单进程模式 — 只做 relay + 名字目录 + 待投队列(插件支线主线)。
+// agentlink 单进程模式 — 只做 relay + 名字目录 + 待送达队列(插件支线主线)。
 //
 // 旧的 SDK 直驱链(进程内打开/驱动 agent 会话的 drivers/supervisor/remote 等)
 // 已整体移出主线,见 legacy-sdk 分支。主线单写者原则: 一个 sessionFile 只由拥有它的
-// agent 进程写; agentlink 不打开任何 sessionFile, 只把消息排进待投队列,
-// 由各 agent 进程内插件通过 /plugin/next 取走并用原生入口注入。
+// agent 进程写; agentlink 不打开任何 sessionFile, 只把消息排进待送达队列,
+// 由各 agent 进程内插件通过 /plugin/next 送达并用原生入口注入。
 //
 // 一个进程:
 //   - 起 HTTP relay(store + server): 名字目录 / 路由 / 历史 / 面板 / MCP / 插件队列
@@ -20,14 +20,14 @@ import { Client } from './client.js';
 
 // ---------- 跨机桥(store <-> Go 中转) ----------
 //
-// 单进程连 Go 中转(目录 + 待投队列, 与单机插件主线同一套语义)。两个方向:
-//   出: 本地 agent 发信给「非本地」地址 node/name -> 经 Go 中转 /api/send 入对方待投队列
-//   入: 每个本地名走 Go 中转 /plugin/next 长轮询取待投消息 -> store.addMessage 进本地队列
+// 单进程连 Go 中转(目录 + 待送达队列, 与单机插件主线同一套语义)。两个方向:
+//   出: 本地 agent 发信给「非本地」地址 node/name -> 经 Go 中转 /api/send 入对方待送达队列
+//   入: 每个本地名挂着 Go 中转 /plugin/next 常驻连接,收到消息 -> store.addMessage 进本地队列
 // 本地名字登记到 Go 中转(register node/name, 集群密钥); 撤销时注销。
 // 没有在线/离线判定; 历史: 各本机 store 记(Go 中转只排队, 不存历史)。
 export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', clusterSecret, log = console.error }) {
   let stopping = false;
-  const clients = new Map(); // name -> Client(nodeId/name), 每本地名一个 /plugin/next 长轮询循环
+  const clients = new Map(); // name -> Client(nodeId/name), 每本地名一个 /plugin/next 挂起连接
 
   // 出: 包装 store.fanout, 目标非本地则经中转
   const origFanout = store.fanout.bind(store);
@@ -53,7 +53,7 @@ export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', cluster
     });
   };
 
-  // 入: 每本地名一个中转 /plugin/next 长轮询, 取到待投消息 -> 本地 store 队列
+  // 入: 每本地名一个中转 /plugin/next 挂起连接,收到消息 -> 本地 store 队列
   const loop = async (c) => {
     while (!stopping) {
       try {
@@ -96,7 +96,7 @@ export function attachRemoteBridge({ store, remoteUrl, nodeId = 'local', cluster
 // ---------- 单进程入口(仅插件模式) ----------
 //
 // 起 relay(store+server) + 登记启动清单里的名字(不打开任何 sessionFile)。
-// 各 agent 进程内的插件长轮询 /plugin/next 取队列并注入自己。
+// 各 agent 进程内的插件挂着 /plugin/next 常驻连接,消息一到即注入自己。
 export async function startSingle({
   agents = [],
   mode = 'plugin',
