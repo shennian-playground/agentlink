@@ -13,7 +13,7 @@
   "scripts": {
     "serve": "node src/index.js serve",
     "mcp": "node src/index.js mcp",
-    "test": "node --test --experimental-test-module-mocks test/*.test.js",
-    "test:watch": "node --test --watch --experimental-test-module-mocks test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:watch": "node --test --watch test/*.test.js"
   }
 }

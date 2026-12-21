@@ -89,12 +89,12 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
 
   before(async () => {
     dir = makeTempDir('agentlink-plugins-all-');
-    relayPort = 25000 + Math.floor(Math.random() * 2000);
     r = await startSingle({
       mode: 'plugin',
       agents: ['pi-a', 'claude-a', 'codex-a', 'opencode-a', 'dsh-a'].map((name) => ({ name, driver: 'pi' })),
-      host: '127.0.0.1', port: relayPort, dataDir: join(dir, 'relay'), logger: () => {},
+      host: '127.0.0.1', port: 0, dataDir: join(dir, 'relay'), logger: () => {},
     });
+    relayPort = r.server.address().port;
     base = `http://127.0.0.1:${relayPort}`;
     // 控制台绑定: pi-auto 没有 session 进程里的 AGENTLINK_NAME, 靠 sessionId/sessionFile 认名
     r.store.bindName({ name: 'pi-auto', sessionId: 'sid-auto', sessionFile: join(dir, 'auto-session.jsonl'), agent: 'pi' });

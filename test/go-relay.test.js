@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { startSingle } from '../src/agentlink.js';
 import { makeTempDir } from './helpers/tmp.js';
+import { freePort } from './helpers/server.js';
 
 const ROOT = resolve(join(fileURLToPath(import.meta.url), '..', '..'));
 const GO_RELAY = join(ROOT, 'go', 'relay');
@@ -38,7 +39,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 before(async () => {
   dir = makeTempDir('agentlink-go-');
-  goPort = 19000 + Math.floor(Math.random() * 1000);
+  goPort = await freePort();
   // 起 Go 中转
   const out = join(dir, 'agentlink-go-relay');
   const r = spawnSync('go', ['build', '-o', out, '.'], { cwd: GO_RELAY, encoding: 'utf8' });
@@ -63,12 +64,13 @@ before(async () => {
     });
     return s;
   };
-  const pa = 20000 + Math.floor(Math.random() * 500);
+  const pa = await freePort();
+  const pb = await freePort();
   nodeA = await mk('macA', pa);
-  nodeB = await mk('macB', pa + 1);
+  nodeB = await mk('macB', pb);
   nodes.push(nodeA, nodeB);
   baseA = `http://127.0.0.1:${pa}`;
-  baseB = `http://127.0.0.1:${pa + 1}`;
+  baseB = `http://127.0.0.1:${pb}`;
 });
 
 after(async () => {
@@ -273,12 +275,6 @@ describe('跨机中转目录面板(纯名字目录) + 目录 SSE', () => {
 
 // 权限分级(参照 EasyTier CredentialGrant): admin/relay/agent 节点级授权。
 describe('权限分级(admin/relay/agent)', () => {
-  test('非法 role -> 409', async () => {
-    const r = await post(`http://127.0.0.1:${goPort}`, '/api/register', { node: 'macZ', name: 'ghost', role: 'superuser' });
-    assert.equal(r.status, 409);
-    assert.match(r.json.error, /invalid role/);
-  });
-
   test('非法 role -> 409', async () => {
     const r = await post(`http://127.0.0.1:${goPort}`, '/api/register', { node: 'macZ', name: 'ghost', role: 'superuser' });
     assert.equal(r.status, 409);

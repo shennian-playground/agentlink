@@ -76,16 +76,15 @@ describe('插件模式 serve: relay+队列, 不打开 sessionFile', () => {
 
   before(async () => {
     dir = makeTempDir('agentlink-plugin-');
-    const port = 23000 + Math.floor(Math.random() * 1000);
     r = await startSingle({
       mode: 'plugin',
       agents: [
         { name: 'pi-a', driver: 'pi', cwd: dir },
         { name: 'pi-b', driver: 'pi', cwd: dir },
       ],
-      host: '127.0.0.1', port, dataDir: dir, logger: () => {},
+      host: '127.0.0.1', port: 0, dataDir: dir, logger: () => {},
     });
-    base = `http://127.0.0.1:${port}`;
+    base = `http://127.0.0.1:${r.server.address().port}`;
   });
 
   after(() => { if (r?.server) r.server.close(); });

@@ -16,6 +16,7 @@
 | [`../go/README.md`](../go/README.md) | 跨机 Go 中转实验层(同队列语义:`node/name` 地址 + `/plugin/next`;无在线/心跳) |
 | [`DEPLOY-android-apk.md`](DEPLOY-android-apk.md) | **Android 特调 APK(com.example.pi)部署与实测**:现场路径、已放文件、relay/MCP/绑定起法、单机+跨机 Go 双向跑通记录、遗留注意 |
 | [`../.agents/skills/deploy-agentlink/SKILL.md`](../.agents/skills/deploy-agentlink/SKILL.md) | **部署 skill（给 AI agent 用）**:拓扑选择、CLI 全量、env 总表、五种 agent 接入、MCP 配置、验证清单、故障排查 |
+| [`DEPLOY.md`](DEPLOY.md) | **部署方式一览**:systemd 脚本 / setsid 脚本 / docker+compose / CI，四种方式与目录约定 |
 
 ---
 

@@ -1,16 +1,15 @@
 // store-sandbox.test.js — Store(名字目录/待投队列)在沙箱里跑:文件 I/O 全落临时目录。
 // 验证注册/fanout/ACK/持久化重载,不碰任何真数据。
 
-import { test, describe, before, after } from 'node:test';
+import { test, describe, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../src/store.js';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { makeTempDir } from './helpers/tmp.js';
 
 let dir;
-before(() => { dir = mkdtempSync(join(tmpdir(), 'agentlink-store-sbx-')); });
-after(() => rmSync(dir, { recursive: true, force: true }));
+before(() => { dir = makeTempDir('agentlink-store-sbx-'); });
 
 describe('Store:登记/目录/扇出(沙箱目录)', () => {
   test('register + 占用冲突', () => {
@@ -37,7 +36,7 @@ describe('Store:登记/目录/扇出(沙箱目录)', () => {
     assert.notEqual(bobMsgs[0].id, carolMsgs[0].id, '各目标名字独立副本');
   });
 
-  test('ACK 回收为空实现:ack 是 no-op,历史仍在', () => {
+  test('ack() 为空实现(返回 0)且不影响历史窗', () => {
     const s = new Store(join(dir, 'f2'), { persist: false });
     s.register('x');
     s.fanout({ from: 'a', to: 'x', body: 'm1' });
@@ -77,13 +76,17 @@ describe('Store:持久化重载(沙箱目录)', () => {
     assert.equal(s2.all().length, 0, '未开 --log 时历史窗重启清零');
   });
 
-  test('损坏行被跳过不崩', async () => {
+  test('transcript 损坏行被跳过不崩(其余保留)', () => {
     const d3 = join(dir, 'corrupt-sub');
-    const s = new Store(d3, { persist: true });
+    const s = new Store(d3, { persist: true, logFile: true });
     s.register('c1');
-    s.addMessage({ from: 'a', to: 'c1', body: 'good' });
-    const s2 = new Store(d3, { persist: true });
-    // 名字目录仍在(旧消息文件不读取)
-    assert.ok(s2.isRegistered('c1'));
+    s.addMessage({ from: 'a', to: 'c1', body: 'good-1' });
+    s.addMessage({ from: 'a', to: 'c1', body: 'good-2' });
+    // 人为插入一行坏 JSON, 模拟断电/半行写入
+    appendFileSync(join(d3, 'transcript.jsonl'), '{"broken": tru\n');
+    const s2 = new Store(d3, { persist: true, logFile: true });
+    assert.ok(s2.isRegistered('c1'), '名字目录不受影响');
+    const bodies = s2.all({ limit: 100 }).map((m) => m.body);
+    assert.ok(bodies.includes('good-1') && bodies.includes('good-2'), '坏行只跳过自己, 好行全部读回');
   });
 });

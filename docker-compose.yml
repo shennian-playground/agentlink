@@ -1,0 +1,57 @@
+# agentlink 跨机拓扑：Go 中转 + 两个节点（示意，CI 里不实测）
+#
+#   docker compose up -d
+#   节点 A: http://localhost:7777   节点 B: http://localhost:7778
+#   中转:   http://localhost:17778
+#
+# 真实多机部署时把第二份 relay 挪到另一台机器，只改 AGENTLINK_REMOTE_URL。
+
+services:
+  hub:
+    build:
+      context: ./go
+      dockerfile: Dockerfile
+    environment:
+      AGENTLINK_CLUSTER_SECRET: ${AGENTLINK_CLUSTER_SECRET:-change-me}
+      AGENTLINK_ADMIN_TOKEN: ${AGENTLINK_ADMIN_TOKEN:-change-me-too}
+      AGENTLINK_HOST: 0.0.0.0
+      AGENTLINK_PORT: "7777"
+      AGENTLINK_DATA_DIR: /data
+    volumes:
+      - hub-data:/data
+    ports:
+      - "17778:7777"
+    restart: unless-stopped
+
+  node-a:
+    build: .
+    depends_on: [hub]
+    environment:
+      AGENTLINK_CLUSTER_SECRET: ${AGENTLINK_CLUSTER_SECRET:-change-me}
+      AGENTLINK_NODE: nodea
+      AGENTLINK_REMOTE_URL: http://hub:7777
+      AGENTLINK_AGENTS: '[{"name":"pi-a","driver":"pi"}]'
+    volumes:
+      - node-a-data:/data
+    ports:
+      - "7777:7777"
+    restart: unless-stopped
+
+  node-b:
+    build: .
+    depends_on: [hub]
+    environment:
+      AGENTLINK_CLUSTER_SECRET: ${AGENTLINK_CLUSTER_SECRET:-change-me}
+      AGENTLINK_NODE: nodeb
+      AGENTLINK_REMOTE_URL: http://hub:7777
+      AGENTLINK_AGENTS: '[{"name":"pi-b","driver":"pi"}]'
+    volumes:
+      - node-b-data:/data
+    ports:
+      - "7778:7777"
+    restart: unless-stopped
+
+volumes:
+  hub-data:
+  node-a-data:
+  node-b-data:

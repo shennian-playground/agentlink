@@ -2,22 +2,20 @@
 // relay(server.js) 和单机 --http(agentlink-cli.js) 共用这一份伺服逻辑,所以单测它即可。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serveStaticFrom } from '../src/static-serve.js';
+import { makeTempDir } from './helpers/tmp.js';
 
 let root;
 
 before(() => {
-  root = mkdtempSync(join(tmpdir(), 'agentlink-servestatic-'));
+  root = makeTempDir('agentlink-servestatic-');
   mkdirSync(join(root, 'assets'), { recursive: true });
   writeFileSync(join(root, 'index.html'), '<html>panel</html>');
   writeFileSync(join(root, 'assets', 'app.js'), 'console.log(1)');
   writeFileSync(join(root, 'assets', 'style.css'), 'body{}');
 });
-
-after(() => rmSync(root, { recursive: true, force: true }));
 
 // 伪造 res 捕获 writeHead/end
 const fakeRes = () => {

@@ -257,6 +257,16 @@ node src/index.js status
 
 ---
 
+## 部署
+
+四种方式任选（详见 [`docs/DEPLOY.md`](docs/DEPLOY.md)）：
+
+```bash
+./scripts/agentlink-setup.sh        # systemd 用户单元 + go 中转 + 开机自启
+./scripts/agentlink-run.sh start    # 不用 systemd 的 setsid 起停
+# 或 docker compose up -d（Dockerfile + docker-compose.yml 已包含）
+```
+
 ## 测试
 
 ```bash

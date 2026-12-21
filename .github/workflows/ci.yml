@@ -1,0 +1,79 @@
+name: ci
+
+# 真跑的 CI：本仓库零依赖，node --test 直接就能跑；Go 中转单独 go test。
+# 不安装任何 npm 包（panel 构建在单独 job 里按需做）。
+on:
+  push:
+    branches: [agentlink, main, master, plugin, legacy-sdk]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-tests:
+    name: node ${{ matrix.node }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          # 刻意不配 cache: 仓库没有依赖，也不需要 npm ci
+
+      - name: 版本与零依赖校验
+        run: |
+          node --version
+          node -e "const p=require('./package.json'); if((p.dependencies||{})&&Object.keys(p.dependencies||{}).length) { console.error('mainline must not have runtime deps'); process.exit(1); }"
+
+      - name: 单元 + 集成测试
+        run: npm test
+
+      - name: CLI 自检(未配 relay 时 status 应报错而不是崩)
+        run: node src/index.js config check
+
+  go-tests:
+    name: go relay
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          # 无第三方依赖 → 没有 go.sum，不配 cache-dependency-path
+      - name: vet + build
+        working-directory: go
+        run: |
+          go vet ./...
+          go build -trimpath -o /tmp/agentlink-go-relay ./relay
+          ls -lh /tmp/agentlink-go-relay
+      - name: test
+        working-directory: go
+        run: go test ./... -count=1
+
+  panel-build:
+    name: panel build (dist 不进 git)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: panel/package-lock.json
+      - working-directory: panel
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          test -f dist/index.html
