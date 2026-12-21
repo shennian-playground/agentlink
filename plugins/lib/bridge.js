@@ -68,8 +68,11 @@ export async function runQueueBridge({
       } catch (e) {
         log(`[agentlink] 投递失败: ${e?.message || e}`);
       }
-    } else if (!(wait > 0)) {
-      await sleep(1000, signal);
+    }
+    // wait=0(不等待)时自己护一下节流: 否则消息持续不断会让事件循环只跑微任务,
+    // 把定时器/信号处理饿死。有消息时只让出一次, 空队列时退避重试。
+    if (!(wait > 0)) {
+      await sleep(result.messages.length > 0 ? 0 : 1000, signal);
     }
   }
 }
