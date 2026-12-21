@@ -64,6 +64,15 @@ AGENTLINK_AGENTS='[{"name":"pi-a","driver":"pi"}]' node src/index.js serve --log
 
 ### 3.2 起 relay（后台）
 
+仓库自带两种托管方式，优先用脚本而不是手写 nohup：
+
+```bash
+./scripts/agentlink-setup.sh        # 有 systemd 的机器：写用户单元 + 开机自启 + 健康检查
+./scripts/agentlink-run.sh start    # 没有 systemd：setsid 常驻，/status /logs /restart /stop
+```
+
+只想要一次性前台调试：
+
 ```bash
 mkdir -p data
 setsid nohup node src/index.js serve --log > /tmp/agentlink-relay.log 2>&1 < /dev/null &
@@ -347,9 +356,19 @@ ls data/            # names.json admin.json pending.json transcript.jsonl(有 --
 - 重启 relay 不影响会话文件；插件/桥会自动重连（2s 重试）。
 - 跨机中转重启：`AGENTLINK_DATA_DIR` 下 `relay-state.json` 会恢复目录与队列（没设则清空，各节点会重新注册名字）。
 
-## 12. 参考
+## 12. 资源占用（选机器时参考）
 
-- `README.md`（总览 / CLI / API）、`DESIGN.md`（不变量与取舍）
+| 形态 | 磁盘 | 常驻内存 |
+|---|---|---|
+| 仅 node relay（单机） | 代码 1.4MB + 数据 ~150KB | **~64 MB**（其中 ~44MB 是 node 本身） |
+| relay + Go 中转（跨机） | +9MB 二进制 | **~87 MB** |
+
+relay 逻辑本身只占 ~20MB；agentlink 无 npm 依赖，不要 `npm install`。
+
+## 13. 参考
+
+- `README.md`（总览 / CLI / API / 文件布局）、`DESIGN.md`（不变量与取舍）
+- `docs/DEPLOY.md`（四种部署方式、目录约定、资源占用、检查清单）
 - `plugins/README.md`（五种注入插件细节）
 - `go/README.md`（跨机中转协议与 env）
 - `docs/DEPLOY-android-apk.md`（Android 特调 APK 实机部署与实测记录）

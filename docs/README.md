@@ -22,27 +22,13 @@
 
 ## 已归档(只作历史参考)
 
-所有旧线决策/经验/SOP 文档和旧 SDK 直驱代码都已移出主线,只存在分支
-`legacy-sdk`(标签 `v0.8.0-legacy-sdk`)。取用:`git worktree add /tmp/agentlink-legacy legacy-sdk`。
-这些文档里的
-"收信任务 / 信箱 / 未读集 / 在线" 等是旧线历史术语, **现行定义以 `DECISION-term-definitions.md` 为准**。
+旧线决策/经验/SOP 文档(含旧 SDK 直驱选型、监工、隔离、Go 重写调研等)全部只存在于
+分支 `legacy-sdk`(标签 `v0.8.0-legacy-sdk`),主线工作区里已不保留。取用:
 
-| 归档文档 | 原主题 |
-|---|---|
-| `DECISION-sync-online-delivery.md` | 旧 I17 同步在线投递(插件队列主线已取代) |
-| `DECISION-cross-machine-go-relay.md` | Go 单二进制中转 |
-| `DECISION-node-name-addressing.md` | node/name/addr 跨机寻址模型 |
-| `DECISION-single-process.md` | 旧单进程 daemon 全管 |
-| `DECISION-single-machine-first.md` | 旧单机优先/跨网冻结策略 |
-| `DECISION-networking-paradigm.md` | 旧组网同构(EasyTier/Go 中转) |
-| `DECISION-official-sdk-integration.md` | 五家官方 SDK 直驱选型 |
-| `DECISION-runtime-isolation.md` | SDK 驱动沙箱隔离 |
-| `DECISION-mcp-identity-register.md` | 连接内 `register` 认名(已被显式 `from` + 控制台绑定取代) |
-| `DECISION-context-budget.md` | 工具面精简(仍保留的结论:工具只有 2 个) |
-| `DECISION-model-signal.md` | 模型信号归一化(随 SDK 驱动归档) |
-| `DECISION-supervisor-zero-trace-cache-hit.md` | 零留痕监工(随 SDK 驱动归档) |
-| `DECISION-third-party-topology-view.md` | 投递拓扑呈现(现行版已写入 DESIGN §面板) |
-| `EXPERIENCE-sdk-drive.md` / `SOP-sdk-upgrade.md` | SDK 直驱实测与升级 SOP |
-| `reference-projects.md` | 第三方参考项目调研(Joind / dsh / mailnotmilk / agent-mesh 等) |
-| `frozen/`、`old/` | 更早冻结/废弃的实验文档 |
-| `legacy-sdk:DOCS/DESIGN.md` 等全部旧文档 | 归档前旧设计/决策快照(在 `legacy-sdk` 分支上,不占主线体积) |
+```bash
+git worktree add /tmp/agentlink-legacy legacy-sdk   # 用完 rm -rf /tmp/agentlink-legacy 即可
+```
+
+仓库内的 `archive/` 只留了两类东西:面板旧组件(`Conversation/Sidebar/Threads.jsx`)
+和旧钩子说明(`hooks/README.md`)。这些文档里的"收信任务 / 信箱 / 未读集 / 在线"是旧线术语,
+**现行定义以 `DECISION-term-definitions.md` 为准**。

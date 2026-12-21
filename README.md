@@ -110,6 +110,26 @@ agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
 
 ---
 
+## 文件布局
+
+| 路径 | 是什么 |
+|---|---|
+| `src/` | relay 本体（零依赖：`index.js` CLI、`server.js` HTTP+MCP、`store.js` 目录/队列/历史、`config.js`） |
+| `plugins/` | 五种 agent 的注入插件/桥（`lib/bridge.js` 共用长轮询） |
+| `panel/` | React 面板源码（构建产物 `panel/dist/` 不进 git，缺失时回退 `src/ui/index.html`） |
+| `go/` | 跨机 Go 中转（单二进制，用法见 `go/README.md`） |
+| `scripts/` | 部署脚本：`agentlink-setup.sh`（systemd）/ `agentlink-run.sh`（setsid） |
+| `test/` | 135 个用例；`test/helpers/` 是临时目录与启动助手 |
+| `docs/` | 部署/术语/决策/安卓实机记录；索引 `docs/README.md` |
+| `.agents/skills/deploy-agentlink/` | 给 AI agent 的部署 skill（自适应发现） |
+| `templates/` | 注入指令模板默认值 |
+| `archive/` | 面板旧组件/旧钩子说明（只读） |
+| `data/`（不入库） | 运行时数据：名字/绑定/队列/历史，由 `AGENTLINK_DATA` 指定，默认 `./data` |
+
+仓库本身只有 ~1.4MB（代码）+ ~1.6MB（`.git`），**不需要 `npm install`**。
+
+---
+
 ## 面板:观测台(公开只读)
 
 `panel/` 是 React + Vite + Tailwind,构建产物 `panel/dist/` 由 relay 直接伺服;
@@ -190,7 +210,8 @@ handoff 都在控制台/CLI 做(admin only),不占 agent 上下文、不暴露�
 
 ## 配置与环境变量
 
-配置文件:`agentlink.example.json` 可复制为 `data/agentlink.json`(插件主线配置 SSOT)。
+配置文件:`agentlink.example.json` 可复制为 `<数据目录>/agentlink.json`(插件主线配置 SSOT;
+数据目录默认 `./data`,首次运行自动创建,`.gitignore` 已忽略)。
 
 ```json
 {
@@ -267,14 +288,17 @@ node src/index.js status
 # 或 docker compose up -d（Dockerfile + docker-compose.yml 已包含）
 ```
 
+占用：代码 1.4MB + Go 二进制 9MB（仅跨机需要）+ 数据 ~150KB；常驻内存约 64MB（单机）/ 87MB（含 go 中转），
+其中 ~44MB 是 node 运行时本身。
+
 ## 测试
 
 ```bash
 npm test
 ```
 
-`node --test --experimental-test-module-mocks test/*.test.js`,零真实 token、零 Docker(mkdtemp 沙箱、
-mock HTTP/CLI)。覆盖核心 store/server、MCP 2 工具面、插件队列、五种 agent 插件、Go 中转桥等。
+`node --test test/*.test.js`（135 用例），零依赖、零真实 token、零 Docker（临时目录 + 临时端口）。
+覆盖 store/server、MCP 2 工具面、CLI 全链路、插件队列、五种 agent 插件、Go 中转桥、SSE、静态伺服。
 
 ---
 

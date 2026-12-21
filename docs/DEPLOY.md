@@ -101,7 +101,7 @@ curl -s localhost:7778/health            # 节点 B
 
 - 镜像内 `AGENTLINK_DATA=/data`（挂卷），`AGENTLINK_HOST=0.0.0.0`（容器必须）。
 - 健康检查用 node 自带 fetch（alpine 镜像没有 curl）。
-- `.dockerignore` 排除了 `data/`、`panel/`、`node_modules`、`archive/`，镜像里只有 relay + 插件。
+- `.dockerignore` 排除了 `data/`、`panel/`、`archive/`、`experiments/` 等，镜像里只有 relay + 插件。
 - 容器里的 relay 只做"排队 + 目录"；**注入仍然发生在各 agent 自己的进程里**，所以容器部署后还要在
   每个 agent 进程侧装插件（`plugins/`）并指向容器暴露的 7777。
 
@@ -117,11 +117,25 @@ curl -s localhost:7778/health            # 节点 B
 
 `.github/workflows/docker.yml`（模板，按 tag/手动触发）：构建两个镜像 + 起容器打 `/health` 冒烟。
 
-`.github/workflows/fake-drive.yml` 是历史定义（五家 CLI 假供应商），手动触发。
+> CI 里不跑真机链路；跨机测试在 `npm test` 内用临时端口 + 临时目录完成。
+> 老的五家 CLI 假供应商 workflow（`fake-drive.yml`）已删：它要 `npm ci`，而主线已零依赖。
 
-> CI 里不跑 `go-relay.test.js` 之外的真机链路；跨机测试在 `npm test` 内用临时端口 + 临时目录完成。
+---
 
-## 5. 部署后检查清单
+## 6. 资源占用（实测，node 26 / linux x64）
+
+| 形态 | 磁盘 | 常驻内存 | 说明 |
+|---|---|---|---|
+| systemd 双进程（relay + Go 中转） | 代码 1.4M + Go 二进制 9M + 数据 ~150K ≈ **10.5 MB** | **~87 MB**（node 73M + go 14M） | 跨机拓扑 |
+| setsid 单机（仅 node relay） | **1.4 MB** + 数据 | **~64 MB** | 单机拓扑 |
+| 空 node 进程基线 | — | **~44 MB** | 跑不跑 agentlink 都要付的钱 |
+
+拆开看：relay 逻辑本身只比空 node 多 **~20 MB**；Go 中转另算 **7～14 MB**；数据目录（名字/绑定/历史/队列）
+总共 **~150 KB**。所以部署成本几乎全在 node 运行时，不在 agentlink 代码。
+
+> `systemd` 的 `MemoryCurrent` 略低于 RSS（67M vs 73M），做容量评估以 RSS 为准更保守。
+
+## 7. 部署后检查清单
 
 ```bash
 curl -s localhost:7777/health                 # {"ok":true}
