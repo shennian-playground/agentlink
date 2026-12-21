@@ -110,12 +110,16 @@ export async function startSingle({
   remoteUrl = '',
   nodeId = '',
   clusterSecret = '',
+  config,
 } = {}) {
   if (mode && String(mode).toLowerCase() !== 'plugin') {
     throw new Error(`SDK 直驱模式已移出主线(legacy-sdk 分支) (只支持 plugin 模式, got mode="${mode}")`);
   }
   const store = new Store(dataDir, { persist, logFile });
   store.ensureAdmin();
+  // env/配置文件里的 AGENTLINK_ADMIN_TOKEN（config.server.adminToken）要生效并落盘，
+  // 否则插件模式（配了 AGENTLINK_AGENTS）下 CLI/控制台的 admin 凭证对不上。
+  if (config?.server?.adminToken) store.setAdminToken(config.server.adminToken);
   const { server } = await startServer({ store, host, port, maxWait, logger });
 
   // 跨机桥: 配了 remoteUrl(Go 中转)才启。纯投递, 历史本机记。

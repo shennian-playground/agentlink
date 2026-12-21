@@ -2,6 +2,8 @@
 // 零真 token(不启 SDK 会话); 验证队列落盘/投递/挂起连接/Claude hooks/插件模式启动。
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Store } from '../src/store.js';
 import { makeTempDir } from './helpers/tmp.js';
 import { startSingle } from '../src/agentlink.js';
@@ -68,6 +70,35 @@ describe('插件队列 store: 入队/落盘/投递/清理', () => {
     assert.equal(s.pendingCount('b'), 0);
     const s2 = new Store(dir);
     assert.equal(s2.pendingCount('b'), 0);
+  });
+});
+
+describe('插件模式 serve: AGENTLINK_ADMIN_TOKEN 生效', () => {
+  test('startSingle 收到 config.server.adminToken 时用它做 admin 凭证并落盘', async () => {
+    const dir = makeTempDir('agentlink-plugin-adm-');
+    const r = await startSingle({
+      mode: 'plugin',
+      agents: [{ name: 'pi-a', driver: 'pi', cwd: dir }],
+      host: '127.0.0.1', port: 0, dataDir: dir, logger: () => {},
+      config: { server: { adminToken: 'env-admin-token' } },
+    });
+    try {
+      assert.equal(r.store.adminToken, 'env-admin-token');
+      const base = `http://127.0.0.1:${r.server.address().port}`;
+      const res = await fetch(base + '/api/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer env-admin-token' },
+        body: JSON.stringify({ name: 'pi-c', description: 'via env admin' }),
+      });
+      assert.equal(res.status, 200, 'env 里的 admin token 应能登记');
+      const names = await fetch(base + '/api/names').then((x) => x.json());
+      assert.ok(names.names.includes('pi-c'));
+      // admin.json 也写成同一个凭证(CLI `admin` 之后读到的就是它)
+      const onDisk = JSON.parse(readFileSync(join(dir, 'admin.json'), 'utf8'));
+      assert.equal(onDisk.admin, 'env-admin-token');
+    } finally {
+      await new Promise((res) => r.server.close(res));
+    }
   });
 });
 

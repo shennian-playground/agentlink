@@ -198,6 +198,14 @@ export class Store extends EventEmitter {
     return { token: this.adminToken, created: true };
   }
 
+  /** 用外部给的 admin 凭证（AGENTLINK_ADMIN_TOKEN）覆盖并落盘，保持 env/文件一致。 */
+  setAdminToken(token) {
+    const t = String(token || '').trim();
+    if (!t) return;
+    this.adminToken = t;
+    fs.writeFileSync(this.adminPath, JSON.stringify({ admin: t }) + '\n', { mode: 0o600 });
+  }
+
   isAdmin(s) {
     return Boolean(s) && s === this.adminToken;
   }

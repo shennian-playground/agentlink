@@ -167,7 +167,7 @@ async function main() {
     if (configFile) console.error('[agentlink] 配置文件:', configFile);
     const store = new Store(config.server.dataDir, { persist, logFile });
     store.ensureAdmin();
-    if (config.server.adminToken) store.adminToken = config.server.adminToken;
+    if (config.server.adminToken) store.setAdminToken(config.server.adminToken);
     const host = config.server.host;
     const port = config.server.port;
     const maxWait = config.server.maxWait;
@@ -215,6 +215,8 @@ async function main() {
   }
 
   if (cmd === 'admin') {
+    // env/配置指定了 admin 凭证就用它（与 serve 一致），否则读/生成 data/admin.json
+    if (process.env.AGENTLINK_ADMIN_TOKEN) { console.log(process.env.AGENTLINK_ADMIN_TOKEN.trim()); return; }
     const persist = argv.includes('--persist');
     const store = new Store(DATA, { persist });
     const { token, created } = store.ensureAdmin();
