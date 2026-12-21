@@ -101,6 +101,10 @@ agentlink store
   （给了 `DSH_SESSION_ID` 用它；否则按 `DSH_CWD` 选最新非空白）→ `POST /api/session/prompt`
   入队，`session.running ? "steer" : "queue"`。
 - `DSH_TOKEN_FILE` 可代替 `DSH_TOKEN`；`DSH_COOKIE` 可直接给现成 Cookie 头（可选）。
+- launch token 从 `dsh --profile web` 启动那行拿：`dsh web: http://127.0.0.1:<port>/?token=<TOKEN>`。
+- 已真机验证（dsh 0.2.2-rc.5）：`/connect` 302→cookie、`session/list`、`session/prompt`（envelope
+  `{type:"client-request",rpcId,method,payload:{args:{request:{...}}}}`）、投递后 `session/page`
+  能看到 `agent/inbox/spliced` 里的注入文本。
 - 注意：这里的 token/cookie 只是 DSH host 的访问凭证，不是 agentlink 身份；agentlink 身份仍只有名字。
 
 ### 其它 agent（通用 HTTP）

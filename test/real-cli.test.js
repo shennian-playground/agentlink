@@ -173,11 +173,118 @@ describe('真 CLI: Codex 参数仍然存在', () => {
 
 // ---------------------------------------------------------------- DSH
 
-describe('真 CLI: DSH', () => {
-  test('dsh 是 profile 启动器（桥走 profile 起的 HTTP host）', { skip: skipNo('dsh') }, () => {
+describe('真 CLI: DSH web host 端到端', () => {
+  let relay, base, dir, dsh, dshBase, env, cookie;
+
+  // DSH 的 rpc 信封: POST /api/<method>, body {type:'client-request', rpcId, method, payload:{args}}
+  const rpc = async (method, args) => {
+    const res = await fetch(`${dshBase}/api/${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ type: 'client-request', rpcId: `t-${Math.random().toString(36).slice(2)}`, method, payload: { args } }),
+    });
+    const json = await res.json();
+    return json?.result ?? { ok: false, error: { message: `http ${res.status}` } };
+  };
+
+  before(async () => {
+    if (skipNo('dsh')) return;
+    dir = makeTempDir('al-real-dsh-');
+    // 只拷 profile 定义（不带 storages/credentials/会话缓存），避免真实凭据进沙箱
+    env = { ...process.env, ...sandboxEnv().env };
+    spawnSync('mkdir', ['-p', join(env.HOME, '.dsh')]);
+    spawnSync('cp', ['-a', join(process.env.HOME, '.dsh', 'profiles'), join(env.HOME, '.dsh', 'profiles')]);
+
+    const port = await freePort();
+    dsh = spawnGroup('dsh', ['--profile', 'web', '--no-open', '--host', '127.0.0.1', '--port', String(port)], {
+      cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    dsh.stdout.on('data', (d) => { out += d; });
+    dsh.stderr.on('data', (d) => { out += d; });
+
+    const url = await waitFor(() => {
+      const m = out.match(/dsh web: (http:\/\/\S+)/);
+      if (m) return m[1];
+      if (dsh.exitCode !== null) throw new Error(`dsh web 退出: ${out.slice(0, 400)}`);
+      return null;
+    }, { timeoutMs: 40000, everyMs: 250, label: `dsh web start (${out.slice(0, 200)})` });
+
+    const parsed = new URL(url);
+    dshBase = parsed.origin;
+    // 启动 URL 带 launch token；换成 cookie 后走 /api/*
+    const token = parsed.searchParams.get('token');
+    assert.ok(token, `启动 URL 应带 token: ${url}`);
+    const res = await fetch(`${dshBase}/connect?token=${encodeURIComponent(token)}&interactions=none`, { redirect: 'manual' });
+    assert.equal(res.status, 302, 'DSH /connect 应 302');
+    cookie = String(res.headers.getSetCookie?.()[0] || res.headers.get('set-cookie') || '').split(';')[0];
+    assert.match(cookie, /dsh-auth/, '应拿到 dsh-auth cookie');
+
+    relay = await startSingle({
+      mode: 'plugin', agents: [{ name: 'dsh-real', driver: 'dsh' }],
+      host: '127.0.0.1', port: 0, dataDir: join(dir, 'relay'), logger: () => {},
+    });
+    base = `http://127.0.0.1:${relay.server.address().port}`;
+    relay.store.register('pi-a');
+  });
+
+  after(async () => {
+    await killGroup(dsh);
+    if (relay) await new Promise((r) => relay.server.close(r));
+  });
+
+  test('dsh 是 profile 启动器', { skip: skipNo('dsh') }, () => {
     const sb = sandboxEnv();
     const r = spawnSync('dsh', ['--help'], { encoding: 'utf8', timeout: 15000, env: { ...process.env, ...sb.env } });
-    const out = `${r.stdout}${r.stderr}`;
-    assert.match(out, /--profile/, out.slice(0, 200));
+    assert.match(`${r.stdout}${r.stderr}`, /--profile/);
+  });
+
+  test('未认证 → 401（cookie 是 DSH host 自己的，不是 identity）', { skip: skipNo('dsh') }, async () => {
+    const res = await fetch(`${dshBase}/api/session/list`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId: 'x', method: 'session/list', payload: { args: { _request: {} } } }),
+    });
+    assert.equal(res.status, 401);
+  });
+
+  test('真 CLI: 桥投递后 prompt 真的进了 DSH 会话（session/page 能看到）', { skip: skipNo('dsh') }, async () => {
+    const created = await rpc('session/create', { request: { cwd: dir } });
+    assert.equal(created.ok, true, JSON.stringify(created).slice(0, 300));
+    const sessionId = created.value.sessionId;
+    assert.ok(sessionId);
+
+    const bridge = spawn(process.execPath, [join(ROOT, 'plugins', 'dsh', 'agentlink-prompt.mjs')], {
+      cwd: dir,
+      env: {
+        ...env, AGENTLINK_URL: base, AGENTLINK_NAME: 'dsh-real',
+        DSH_RPC_URL: dshBase, DSH_COOKIE: cookie, DSH_SESSION_ID: sessionId, DSH_CWD: dir, AGENTLINK_WAIT: '1',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let err = '';
+    bridge.stderr.on('data', (d) => { err += d; });
+
+    const marker = `DSH真机-${Date.now()}`;
+    await fetch(`${base}/api/send`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ from: 'pi-a', to: 'dsh-real', body: marker, thread: 'th_dsh_real' }),
+    }).then((r) => r.json());
+
+    try {
+      await waitFor(() => err.includes('prompted'), { timeoutMs: 20000, label: `dsh prompt (stderr: ${err})` });
+      const page = await waitFor(async () => {
+        const r = await rpc('session/page', { request: { address: { kind: 'session', sessionId }, limit: 50 } });
+        if (!r.ok) return null;
+        const spliced = (r.value.records || []).find(
+          (x) => x?.type === 'event' && x.event?.type === 'agent/inbox/spliced',
+        );
+        const text = JSON.stringify(spliced || '');
+        return text.includes(marker) ? text : null;
+      }, { timeoutMs: 15000, label: 'dsh session/page 出现注入文本' });
+      assert.match(page, /\[来自 pi-a thread=th_dsh_real\]/);
+      assert.match(page, new RegExp(marker));
+    } finally {
+      await killGroup(bridge);
+    }
   });
 });
