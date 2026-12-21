@@ -74,6 +74,8 @@ jobs:
           cache-dependency-path: panel/package-lock.json
       - working-directory: panel
         run: |
-          npm ci --no-audit --no-fund
+          # 用 npm install 而非 npm ci: 不同 npm 版本的 lockfile 解析器对可选平台包
+          # (esbuild/rollup 的 linux-x64 变体) 判定不一致, npm ci 会在 CI 上报 EUSAGE。
+          npm install --no-audit --no-fund --prefer-offline
           npm run build
           test -f dist/index.html
