@@ -21,6 +21,7 @@ jobs:
         with:
           context: .
           push: false
+          load: true
           tags: agentlink/relay:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -30,6 +31,7 @@ jobs:
         with:
           context: ./go
           push: false
+          load: true
           tags: agentlink/go-relay:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

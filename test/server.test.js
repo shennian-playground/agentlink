@@ -152,11 +152,13 @@ describe('健康检查', () => {
 // 静态伺服:relay 现在复用 static-serve.js,优先伺服 React 面板(panel/dist)。
 // 没有 dist 时 UI_ROOT 回退 src/ui 单文件面板,同样有 index.html —— 两种情况都能测。
 describe('relay 静态伺服(面板)', () => {
-  test('GET / 返回 HTML 面板', async () => {
+  test('GET / 返回 HTML 面板（dist 存在用 React 面板, 不存在回退 src/ui 单文件页）', async () => {
     const r = await fetch(`${base}/`);
     assert.equal(r.status, 200);
     assert.match(r.headers.get('content-type'), /text\/html/);
-    assert.match(await r.text(), /<div id="root">/);
+    const html = await r.text();
+    assert.match(html, /<\/html>/i);
+    assert.match(html, /id="(root|names|state)"/);
   });
 
   test('GET 非 API 路径 SPA 兜底回 index.html', async () => {
