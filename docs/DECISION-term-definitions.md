@@ -28,7 +28,7 @@
 
 ### 已废弃并移除的旧术语(不要再使用)
 
-旧线(见 `archive/old/`)的"信箱 / 邮箱 / 收信任务 / 收件 / 发件 / 未读集 / 已读 `read` / 销账 /
+旧线(见 `legacy-sdk` 分支)的"信箱 / 邮箱 / 收信任务 / 收件 / 发件 / 未读集 / 已读 `read` / 销账 /
 在线 / 离线 / 心跳 / 种子 / mailbox / daemon 代驱动 / 名字即 token 凭证"全部废止。
 对应旧端点只保留明确拒绝:`/api/unread`、`/api/inbox` → 410 Gone(跨机中转的 `/hook/next`、
 `/api/heartbeat` → 410 Gone);旧 MCP 工具

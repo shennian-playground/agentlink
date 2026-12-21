@@ -34,7 +34,7 @@ function usage() {
   node src/index.js send --from <name> --to <name|name,...> --body "..." [--thread <id>]
                                      发消息（from = 自己的名字；默认读 $AGENTLINK_NAME）
   node src/index.js mcp <jsonrpc>    POST one JSON-RPC line to /mcp (debug)
-  (SDK 直驱链已归档到 archive/old/；仅支持插件模式)
+  (SDK 直驱链已移出主线(legacy-sdk 分支)；仅支持插件模式)
   node src/index.js status           server health
   node src/index.js config show      打印生效配置(密钥打码)
   node src/index.js config path      配置文件路径
@@ -173,10 +173,10 @@ async function main() {
     // 插件主线: 配置了 agents 时, serve 只起 relay + 登记名字/排队; 未配置 agents = 纯 relay。
     const agents = config.agents?.length ? config.agents : agentsFromEnv(process.env);
     // 插件主线: relay 只登记名字 + 排队; agent 进程内的插件(/plugin/next)自取注入。
-    // 旧 SDK 进程内直驱已整体归档到 archive/old/。
+    // 旧 SDK 进程内直驱已整体移出主线(legacy-sdk 分支)。
     const requestedMode = String(process.env.AGENTLINK_MODE || (argv.includes('--sdk') ? 'sdk' : 'plugin')).toLowerCase();
     if (requestedMode === 'sdk') {
-      console.error('[agentlink] SDK 直驱模式已撤下并归档到 archive/old/；现在只有插件模式(plugin)。');
+      console.error('[agentlink] SDK 直驱模式已移出主线(legacy-sdk 分支)；现在只有插件模式(plugin)。');
       process.exit(1);
     }
     const mode = 'plugin';
@@ -323,9 +323,9 @@ async function main() {
     return;
   }
 
-  // ---- 单机旧链路与 SDK 直驱均已归档到 archive/old/ ----
+  // ---- 单机旧链路与 SDK 直驱均已移出主线(legacy-sdk 分支) ----
   if (cmd === 'agentlink' || cmd === 'doctor' || cmd === 'version' || cmd === '-v' || cmd === '--version') {
-    console.error('已归档: SDK 直驱/单机旧链路在 archive/old/（主链只保留插件模式）');
+    console.error('已移除: SDK 直驱/单机旧链路在 legacy-sdk 分支（主链只保留插件模式）');
     process.exit(2);
   }
 

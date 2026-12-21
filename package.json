@@ -3,7 +3,7 @@
   "version": "0.8.0",
   "private": true,
   "type": "module",
-  "description": "Single-machine agent connector: pure-HTTP MCP relay + name addressing + plugin injection queue + read-only panel. Zero runtime dependencies; SDK direct-drive archived under archive/old/.",
+  "description": "Single-machine agent connector: pure-HTTP MCP relay + name addressing + plugin injection queue + read-only panel. Zero runtime dependencies; SDK direct-drive lives only on the legacy-sdk branch.",
   "bin": {
     "agentlink": "src/index.js"
   },

@@ -21,8 +21,9 @@
 
 ## 已归档(只作历史参考)
 
-所有旧线决策/经验/SOP 文档已移到 [`../archive/old/docs/`](../archive/old/docs/);
-旧 SDK 直驱代码在 [`../archive/old/`](../archive/old/README.md)。这些文档里的
+所有旧线决策/经验/SOP 文档和旧 SDK 直驱代码都已移出主线,只存在分支
+`legacy-sdk`(标签 `v0.8.0-legacy-sdk`)。取用:`git worktree add /tmp/agentlink-legacy legacy-sdk`。
+这些文档里的
 "收信任务 / 信箱 / 未读集 / 在线" 等是旧线历史术语, **现行定义以 `DECISION-term-definitions.md` 为准**。
 
 | 归档文档 | 原主题 |
@@ -43,4 +44,4 @@
 | `EXPERIENCE-sdk-drive.md` / `SOP-sdk-upgrade.md` | SDK 直驱实测与升级 SOP |
 | `reference-projects.md` | 第三方参考项目调研(Joind / dsh / mailnotmilk / agent-mesh 等) |
 | `frozen/`、`old/` | 更早冻结/废弃的实验文档 |
-| [`../archive/old/DESIGN.md`](../archive/old/DESIGN.md) | 归档前旧设计文档快照 |
+| `legacy-sdk:DOCS/DESIGN.md` 等全部旧文档 | 归档前旧设计/决策快照(在 `legacy-sdk` 分支上,不占主线体积) |

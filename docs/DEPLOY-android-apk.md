@@ -110,7 +110,7 @@ echo "relay started; log: $P/data/serve.log"
 
 ## 5. 红线（别踩）
 
-- **单写者**：别用旧 SDK 模式（`archive/old/`）去驱动 App 正在跑的会话；只许该会话所属进程内的扩展注入。
+- **单写者**：别用旧 SDK 模式（`legacy-sdk` 分支）去驱动 App 正在跑的会话；只许该会话所属进程内的扩展注入。
 - 不要复制/并发打开 session jsonl。
 - 注入 prompt 保持最小：`[来自 <from> thread=<thread>]\n<body>`，不加规则/提醒/id。
 

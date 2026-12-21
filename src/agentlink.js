@@ -1,7 +1,7 @@
 // agentlink 单进程模式 — 只做 relay + 名字目录 + 待投队列(插件支线主线)。
 //
 // 旧的 SDK 直驱链(进程内打开/驱动 agent 会话的 drivers/supervisor/remote 等)
-// 已整体撤到 archive/old/。主线单写者原则: 一个 sessionFile 只由拥有它的
+// 已整体移出主线,见 legacy-sdk 分支。主线单写者原则: 一个 sessionFile 只由拥有它的
 // agent 进程写; agentlink 不打开任何 sessionFile, 只把消息排进待投队列,
 // 由各 agent 进程内插件通过 /plugin/next 取走并用原生入口注入。
 //
@@ -112,7 +112,7 @@ export async function startSingle({
   clusterSecret = '',
 } = {}) {
   if (mode && String(mode).toLowerCase() !== 'plugin') {
-    throw new Error(`SDK 直驱模式已撤下并归档到 archive/old/ (只支持 plugin 模式, got mode="${mode}")`);
+    throw new Error(`SDK 直驱模式已移出主线(legacy-sdk 分支) (只支持 plugin 模式, got mode="${mode}")`);
   }
   const store = new Store(dataDir, { persist, logFile });
   store.ensureAdmin();

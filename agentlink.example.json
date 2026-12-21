@@ -1,5 +1,5 @@
 {
-  "_comment": "agentlink 插件主线配置(优先级: 内置默认 < 本文件 < 环境变量; 查找: $AGENTLINK_CONFIG > <dataDir>/agentlink.json > ./agentlink.json)。旧 SDK 的 sandbox/permissions/providers 已归档到 archive/old/",
+  "_comment": "agentlink 插件主线配置(优先级: 内置默认 < 本文件 < 环境变量; 查找: $AGENTLINK_CONFIG > <dataDir>/agentlink.json > ./agentlink.json)。旧 SDK 的 sandbox/permissions/providers 已移出主线(legacy-sdk 分支)",
   "server": {
     "host": "127.0.0.1",
     "port": 7777,

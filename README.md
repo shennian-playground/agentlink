@@ -8,8 +8,9 @@
 > **当前主线 = 插件模式(2026-12-19 合并)**:relay 只做名字目录 + 持久待投队列,
 > 各 agent 由**自己进程内的插件**通过 `/plugin/next` 长轮询取信,再走该 agent 原生入口注入。
 > **单写者原则**:一个 `sessionFile` 只由拥有它的 agent 进程写;agentlink 从不打开/驱动别人的会话。
-> 旧线「官方 SDK 进程内直驱」(drivers/supervisor/隔离/remote 等)已整体撤到
-> [`archive/old/`](archive/old/README.md) 存档,不再参与现行链路。
+> 旧线「官方 SDK 进程内直驱」(drivers/supervisor/隔离/remote 等)已整体移出主线,
+> 只存在分支 `legacy-sdk` / 标签 `v0.8.0-legacy-sdk` 里,不再参与现行链路,
+> 也不再占用主线仓库体积(旧依赖不再需要,`node_modules` 无需安装)。
 
 ---
 
@@ -105,7 +106,7 @@ agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
 | **插件与桥** | `plugins/` | 各 agent 进程内取件 + 原生注入（Pi/Claude/Codex/OpenCode/DSH） |
 | **面板** | `panel/` | 只读观测台:一条 SSE + 快照 |
 
-**没有第二个写者**:agentlink 不碰任何 `sessionFile`;旧 SDK 直驱代码在 `archive/old/`。
+**没有第二个写者**:agentlink 不碰任何 `sessionFile`;旧 SDK 直驱代码已移出主线(分支 `legacy-sdk`)。
 
 ---
 
@@ -208,7 +209,7 @@ handoff 都在控制台/CLI 做(admin only),不占 agent 上下文、不暴露�
 - `--log` 时消息历史落盘到 `data/transcript.jsonl`,面板历史重启仍在;否则历史只在内存窗口(默认 5000 条)。
 - admin 凭证:启动时自动生成/读取 `data/admin.json`,或用 `AGENTLINK_ADMIN_TOKEN` 固定;`node src/index.js admin` 可打印。
 - 环境变量:`AGENTLINK_HOST`、`AGENTLINK_PORT`、`AGENTLINK_DATA`(数据目录；Go 中转用 `AGENTLINK_DATA_DIR`)、`AGENTLINK_ADMIN_TOKEN`、`AGENTLINK_AGENTS`(JSON 数组,覆盖留空配置)。
-- 其他无关开关:`AGENTLINK_MODE=sdk` 或 `--sdk` 已被明确拒绝(SDK 直驱在 `archive/old/`)。
+- 其他无关开关:`AGENTLINK_MODE=sdk` 或 `--sdk` 已被明确拒绝(SDK 直驱仅在 `legacy-sdk` 分支)。
 
 ---
 
@@ -279,10 +280,12 @@ mock HTTP/CLI)。覆盖核心 store/server、MCP 2 工具面、插件队列、�
 
 - 术语与字段定义(现行):[`docs/DECISION-term-definitions.md`](docs/DECISION-term-definitions.md)
 - 现行设计不变量:[`DESIGN.md`](DESIGN.md)
-- 探索记录/经验:[`docs/`](docs/README.md) 索引(旧线决策文档已归档到 `archive/old/docs/`)
-- 归档内容(SDK 直驱链、旧文档):[`archive/old/README.md`](archive/old/README.md)、[`archive/README.md`](archive/README.md)
+- 探索记录/经验:[`docs/`](docs/README.md) 索引
+- 归档内容(面板旧组件/钩子旧路线):[`archive/README.md`](archive/README.md)
+- **旧 SDK 直驱链(含旧文档)**:分支 `legacy-sdk` + 标签 `v0.8.0-legacy-sdk`,不在主线工作区;
+  取用:`git worktree add /tmp/agentlink-legacy legacy-sdk`(不需要就完全不碰)
 - Go 中转说明:[`go/README.md`](go/README.md)
 - **部署 skill（给 AI agent 自己用）:[`.agents/skills/deploy-agentlink/SKILL.md`](.agents/skills/deploy-agentlink/SKILL.md)**
   — 单机/跨机拓扑选择、CLI 全量、环境变量、五种 agent 接入、MCP 配置、验证清单、故障排查。
   Pi 从工作目录向上发现 `.agents/skills/`；其它实现可拷到 `~/.agents/skills/deploy-agentlink/`。
-- 第三方参考项目调研(归档):[`archive/old/docs/reference-projects.md`](archive/old/docs/reference-projects.md)
+- 第三方参考项目调研(归档):`legacy-sdk` 分支的 `docs/reference-projects.md`

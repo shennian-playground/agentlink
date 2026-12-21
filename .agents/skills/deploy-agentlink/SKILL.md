@@ -298,7 +298,7 @@ status
 ## 8. 不变量（违反就是 bug）
 
 1. **单写者**：一个 sessionFile 同时只能有一个写进程；agentlink 永不打开/写它。
-   正在被 TUI/pi-web 使用的会话只能插件注入；SDK 直驱已归档（`archive/old/`）。
+   正在被 TUI/pi-web 使用的会话只能插件注入；SDK 直驱已移出主线（`legacy-sdk` 分支）。
 2. **名字即地址+发件人**：`send` 显式 `from`；不要引入身份 token / sessionId 请求头。
 3. **控制台管名字**：agent 只能 `send_message` + `list_names`，不能登记/绑定/撤销。
 4. **只排队**：取走即出队（claim-on-return），没有 ACK/重投/租约；聊天消息可重发。

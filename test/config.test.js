@@ -1,5 +1,5 @@
 // config.test.js — 统一配置层(插件主线): 默认 < 配置文件 < env。
-// 旧 SDK 的 sandbox/permissions/providers 配置随驱动归档到 archive/old/。
+// 旧 SDK 的 sandbox/permissions/providers 配置随驱动移出主线(legacy-sdk 分支)。
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';

@@ -4,7 +4,7 @@
 // 配置文件查找顺序: $AGENTLINK_CONFIG > <dataDir>/agentlink.json > ./agentlink.json
 //
 // 只保留插件 relay 需要的配置: 服务端 + 启动清单 agents。
-// 旧 SDK 直驱的 sandbox/permissions/providers/模型解析已随驱动归档到 archive/old/。
+// 旧 SDK 直驱的 sandbox/permissions/providers/模型解析已随驱动移出主线(legacy-sdk 分支)。
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve, isAbsolute } from 'node:path';
 
