@@ -298,34 +298,129 @@ describe('OpenCode 桥: 参数与重试', () => {
 
   const bind = (name) => { if (!relay.store.isRegistered(name)) relay.store.register(name); return name; };
 
-  test('首次失败后成功：CLI 参数为 api session.prompt + delivery=queue', async () => {
+  test('前 1 次 500、第 2 次成功：HTTP prompt 重试生效', async () => {
     const name = bind('oc-retry');
-    const { bin } = makeFlakyCli(dir, 'oc-flaky');
-    const log = join(dir, 'oc-flaky.log');
+    const calls = [];
+    let promptCalls = 0;
+    const mock = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const u = new URL(req.url, 'http://localhost');
+        calls.push({ path: u.pathname, body: Buffer.concat(chunks).toString('utf8') });
+        if (req.method === 'GET' && u.pathname === '/api/session') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ data: [{ id: 'ses_9', location: { directory: dir }, time: { updated: 1 } }] }));
+        }
+        if (req.method === 'POST' && u.pathname === '/api/session/ses_9/prompt') {
+          promptCalls += 1;
+          if (promptCalls === 1) { res.writeHead(500); return res.end('boom'); }
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ data: { id: 'msg_ok' } }));
+        }
+        res.writeHead(404); res.end('{}');
+      });
+    });
+    await new Promise((r) => mock.listen(0, '127.0.0.1', r));
     const child = spawnNode(join(ROOT, 'plugins', 'opencode', 'agentlink-prompt.mjs'), {
-      AGENTLINK_URL: base, AGENTLINK_NAME: name, OPENCODE_SESSION_ID: 'ses_9', OPENCODE_BIN: bin,
-      FAKE_CLI_LOG: log, FAKE_FAIL_TIMES: '1', AGENTLINK_DELIVER_RETRIES: '3', AGENTLINK_DELIVER_RETRY_MS: '20', AGENTLINK_WAIT: '1',
+      AGENTLINK_URL: base, AGENTLINK_NAME: name, OPENCODE_URL: `http://127.0.0.1:${mock.address().port}`,
+      AGENTLINK_DELIVER_RETRIES: '3', AGENTLINK_DELIVER_RETRY_MS: '20', AGENTLINK_WAIT: '1',
     });
     await sleep(200);
     await post(base, '/api/send', { from: 'pi-a', to: name, body: 'oc retry', thread: 'th_oc' });
     await waitFor(() => child.getStderr().includes('prompted'), { label: `oc retry (stderr: ${child.getStderr()})` });
-    const calls = readCalls(log);
-    assert.equal(calls.length, 2);
-    const inv = calls[1];
-    assert.deepEqual(inv.slice(0, 2), ['api', 'session.prompt']);
-    assert.equal(inv[inv.indexOf('--param') + 1], 'sessionID=ses_9');
-    const payload = JSON.parse(inv[inv.indexOf('-d') + 1]);
+    assert.equal(promptCalls, 2, '应该重试一次才成功');
+    const payload = JSON.parse(calls.find((c) => c.path.endsWith('/prompt')).body);
     assert.equal(payload.delivery, 'queue');
-    assert.equal(payload.text, '[来自 pi-a thread=th_oc]\noc retry');
+    assert.equal(payload.prompt.text, '[来自 pi-a thread=th_oc]\noc retry');
     await stopChild(child);
+    mock.closeAllConnections?.();
+    await new Promise((r) => mock.close(r));
   });
 
-  test('缺 OPENCODE_SESSION_ID 退出 2', async () => {
+  test('OPENCODE_DELIVERY=steer → 插话而非排队', async () => {
+    const name = bind('oc-steer');
+    const bodies = [];
+    const mock = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const u = new URL(req.url, 'http://localhost');
+        if (req.method === 'GET' && u.pathname === '/api/session') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ data: [{ id: 'ses_s', location: { directory: dir }, time: { updated: 1 } }] }));
+        }
+        if (req.method === 'POST' && u.pathname.endsWith('/prompt')) {
+          bodies.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end('{}');
+        }
+        res.writeHead(404); res.end('{}');
+      });
+    });
+    await new Promise((r) => mock.listen(0, '127.0.0.1', r));
+    const child = spawnNode(join(ROOT, 'plugins', 'opencode', 'agentlink-prompt.mjs'), {
+      AGENTLINK_URL: base, AGENTLINK_NAME: name, OPENCODE_URL: `http://127.0.0.1:${mock.address().port}`,
+      OPENCODE_DELIVERY: 'steer', AGENTLINK_WAIT: '1',
+    });
+    await sleep(200);
+    await post(base, '/api/send', { from: 'pi-a', to: name, body: 'steer me' });
+    await waitFor(() => bodies.length > 0, { label: 'oc steer' });
+    assert.equal(bodies[0].delivery, 'steer');
+    await stopChild(child);
+    mock.closeAllConnections?.();
+    await new Promise((r) => mock.close(r));
+  });
+
+  test('按 cwd 选最新会话；无会话时报错不退出', async () => {
+    const name = bind('oc-pick');
+    const paths = [];
+    let sessions = [
+      { id: 'old', location: { directory: dir }, time: { updated: 1 } },
+      { id: 'new', location: { directory: dir + '/' }, time: { updated: 2 } },
+      { id: 'other', location: { directory: '/elsewhere' }, time: { updated: 9 } },
+    ];
+    const mock = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        const u = new URL(req.url, 'http://localhost');
+        paths.push(u.pathname);
+        if (req.method === 'GET' && u.pathname === '/api/session') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ data: sessions }));
+        }
+        if (req.method === 'POST' && u.pathname.endsWith('/prompt')) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end('{}');
+        }
+        res.writeHead(404); res.end('{}');
+      });
+    });
+    await new Promise((r) => mock.listen(0, '127.0.0.1', r));
+    const child = spawnNode(join(ROOT, 'plugins', 'opencode', 'agentlink-prompt.mjs'), {
+      AGENTLINK_URL: base, AGENTLINK_NAME: name, OPENCODE_URL: `http://127.0.0.1:${mock.address().port}`,
+      OPENCODE_CWD: dir, AGENTLINK_WAIT: '1',
+    });
+    await sleep(200);
+    await post(base, '/api/send', { from: 'pi-a', to: name, body: 'pick' });
+    await waitFor(() => paths.some((p) => p.endsWith('/prompt')), { label: 'oc pick' });
+    assert.ok(paths.includes('/api/session/new/prompt'), `应选同 cwd 最新，实际 ${paths.join(',')}`);
+
+    sessions = [];
+    await post(base, '/api/send', { from: 'pi-a', to: name, body: 'no session' });
+    await waitFor(() => child.getStderr().includes('no opencode session found'), { label: 'oc no session' });
+    assert.equal(child.exitCode, null, '桥不应退出');
+    await stopChild(child);
+    mock.closeAllConnections?.();
+    await new Promise((r) => mock.close(r));
+  });
+
+  test('缺 OPENCODE_URL 退出 2', async () => {
     const r = await runScript(process.execPath, [join(ROOT, 'plugins', 'opencode', 'agentlink-prompt.mjs')], {
       env: { AGENTLINK_NAME: 'oc-a' },
     });
     assert.equal(r.code, 2);
-    assert.match(r.stderr, /OPENCODE_SESSION_ID/);
+    assert.match(r.stderr, /OPENCODE_URL/);
   });
 });
 

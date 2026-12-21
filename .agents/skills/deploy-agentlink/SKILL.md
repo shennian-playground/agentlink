@@ -117,7 +117,7 @@ node src/index.js lookup pi-a
 | Pi | 拷 `plugins/pi/agentlink.js` → `~/.pi/agent/extensions/agentlink.js`，重启或 `/reload` | `pi.sendMessage(..., {triggerTurn:true, deliverAs:"followUp"})`（仅空闲时） |
 | Claude Code | 合并 `plugins/claude/settings.example.json` 进 `~/.claude/settings.json`，路径换绝对路径、`<your-name>` 换名字 | 命令 hook（SessionStart/UserPromptSubmit/Stop → `/hook/claude/*`） |
 | Codex | `AGENTLINK_NAME=<名字> CODEX_THREAD=<会话> node plugins/codex/agentlink-queue.mjs`（后台常驻） | `codex queue --thread <id> --message <text>` |
-| OpenCode | `AGENTLINK_NAME=<名字> OPENCODE_SESSION_ID=<id> node plugins/opencode/agentlink-prompt.mjs` | `opencode api session.prompt`（需 2.x CLI 的 `api` 子命令） |
+| OpenCode | `opencode serve --port 4096 &` 然后 `AGENTLINK_NAME=<名字> OPENCODE_URL=http://127.0.0.1:4096 node plugins/opencode/agentlink-prompt.mjs` | server HTTP `POST /api/session/{id}/prompt`（**CLI 没有 `api` 子命令**，别用 CLI） |
 | DSH | `AGENTLINK_NAME=<名字> DSH_RPC_URL=http://127.0.0.1:<port> DSH_TOKEN=<launch token> DSH_SESSION_ID=<id> node plugins/dsh/agentlink-prompt.mjs` | web host JSON-RPC `/api/session/prompt`（running=steer / idle=queue） |
 | 其它 | 自定义循环：`POST /plugin/next {name,wait,limit}` 取件，再调自己的输入通道 | 自行实现 |
 
@@ -255,7 +255,10 @@ node src/index.js send --from yyy --to pc/pi-a --body "cross pong"
 | `AGENTLINK_DELIVER_RETRIES` | 桥投递失败重试次数（默认 3；Codex/OpenCode/DSH 桥） |
 | `AGENTLINK_DELIVER_RETRY_MS` | 重试间隔毫秒（默认 400） |
 | `CODEX_THREAD` / `CODEX_BIN` | Codex 桥 |
-| `OPENCODE_SESSION_ID` / `OPENCODE_BIN` | OpenCode 桥 |
+| `OPENCODE_URL` | OpenCode server 地址（必填） |
+| `OPENCODE_SESSION_ID` / `OPENCODE_CWD` | 指定/选择会话 |
+| `OPENCODE_DELIVERY` | `queue`（默认）或 `steer`（插话） |
+| `OPENCODE_USERNAME` / `OPENCODE_PASSWORD` | server 开了 basic auth 时 |
 | `DSH_RPC_URL` / `DSH_TOKEN` / `DSH_TOKEN_FILE` / `DSH_COOKIE` / `DSH_SESSION_ID` / `DSH_CWD` | DSH 桥 |
 
 **Go 中转**

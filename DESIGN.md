@@ -39,7 +39,7 @@
 | **P3** | **控制台独占名字与绑定**:登记/绑定/撤销只有 admin 能做;agent 只有 `list_names` + `send_message` | 低频管理动作不占 agent 工具面上下文;防冒名 |
 | **P4** | **消息只追加不修改**;双 ACK 标记是发一条新的标记消息,不是改原消息 | 审计事实清晰 |
 | **P5** | **单写者**:一个 sessionFile 只由拥有它的 agent 进程写;agentlink 从不打开/驱动/写入任何会话文件 | 避免并发写坏 live 会话(曾发生时间逆转事故) |
-| **P6** | **插件原生注入**:注入发生在 agent 自己进程内(Pi `pi.sendMessage`、Claude hooks、Codex `queue`、DSH web RPC、OpenCode `session.prompt`);没有 daemon 代发 | 注入通道必须是该 agent 自己的官方入口 |
+| **P6** | **插件原生注入**:注入发生在 agent 自己进程内(Pi `pi.sendMessage`、Claude hooks、Codex `queue`、DSH web RPC、OpenCode server `POST /api/session/{id}/prompt`);没有 daemon 代发 | 注入通道必须是该 agent 自己的官方入口 |
 | **P7** | **待投队列持久化**:发给已登记名字的消息进 `data/pending.json`;对方插件不在就留着,下次取走。**没有在线/离线门禁、没有未读集/read/销账** | 不需要对方在线也可靠;消灭在线状态与假邮箱面 |
 | **P8** | **系统只传话不代答**:不替 agent 回复、不强迫回复、不替 agent 思考 | 代发会制造没有工具调用的假对话记录 |
 | **P9** | **未登记名字当场拒绝**:`from`/`to` 任一未登记 → 整批拒绝零投递 | 拼错名字立刻可见;不留幽灵消息 |

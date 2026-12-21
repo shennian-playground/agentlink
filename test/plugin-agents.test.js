@@ -4,7 +4,7 @@
 //   Pi:       进程内扩展 pi.sendMessage(triggerTurn, followUp)
 //   Claude:   命令 hook stdin/stdout (Stop/UserPromptSubmit/SessionStart)
 //   Codex:    codex queue --thread --message
-//   OpenCode: opencode api session.prompt (delivery=queue)
+//   OpenCode: POST /api/session/{id}/prompt (delivery=queue; 1.19.5 没有 api 子命令)
 //   DSH:      web host /connect token→cookie + session/list + session/prompt (steer/queue)
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -291,30 +291,45 @@ describe('插件注入: 每家在沙箱里跑通(统一队列 + 原生入口)', 
     await stopChild(child);
   });
 
-  test('OpenCode: 桥长轮询 → opencode api session.prompt (delivery=queue)', async () => {
-    const fake = makeFakeCli(dir, 'fake-opencode');
-    const log = join(dir, 'opencode-calls.log');
+  test('OpenCode: 桥长轮询 → POST /api/session/{id}/prompt (delivery=queue)', async () => {
+    // 真 CLI 1.19.5 没有 `api` 子命令（`opencode api ...` 会被当成项目目录），
+    // 所以投递走 server HTTP API。这里用 mock server 验证请求形状。
+    const calls = [];
+    const mock = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const u = new URL(req.url, 'http://localhost');
+        const body = Buffer.concat(chunks).toString('utf8');
+        calls.push({ method: req.method, path: u.pathname, body });
+        if (req.method === 'GET' && u.pathname === '/api/session') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ data: [{ id: 'ses_123', location: { directory: dir }, time: { updated: 1 } }] }));
+        }
+        if (req.method === 'POST' && u.pathname === '/api/session/ses_123/prompt') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ data: { id: 'msg_1', delivered: true } }));
+        }
+        res.writeHead(404); res.end('{}');
+      });
+    });
+    await new Promise((r) => mock.listen(0, '127.0.0.1', r));
     const child = track(spawnNode(join(ROOT, 'plugins', 'opencode', 'agentlink-prompt.mjs'), {
-      AGENTLINK_URL: base, AGENTLINK_NAME: 'opencode-a', OPENCODE_SESSION_ID: 'ses_123',
-      OPENCODE_BIN: fake, FAKE_CLI_LOG: log, AGENTLINK_WAIT: '2',
+      AGENTLINK_URL: base, AGENTLINK_NAME: 'opencode-a',
+      OPENCODE_URL: `http://127.0.0.1:${mock.address().port}`, AGENTLINK_WAIT: '2',
     }));
     await sleep(200);
     await send('pi-a', 'opencode-a', 'opencode hello', 'th_oc');
-    const inv = await waitFor(() => {
-      const { invocations } = readArgEntries(log);
-      return invocations.length ? invocations[0] : null;
-    }, { label: `opencode prompt (stderr: ${child.getStderr()})` });
-    assert.equal(inv[0], 'api');
-    assert.equal(inv[1], 'session.prompt');
-    assert.ok(inv.includes('--param'));
-    assert.ok(inv.includes('sessionID=ses_123'));
-    const payloadIdx = inv.indexOf('-d');
-    assert.ok(payloadIdx >= 0);
-    const payload = JSON.parse(inv[payloadIdx + 1]);
+    const prompt = await waitFor(() => calls.find((c) => c.path.endsWith('/prompt')), {
+      label: `opencode prompt (stderr: ${child.getStderr()})`,
+    });
+    assert.equal(prompt.method, 'POST');
+    assert.equal(prompt.path, '/api/session/ses_123/prompt');
+    const payload = JSON.parse(prompt.body);
     assert.equal(payload.delivery, 'queue');
-    assert.match(payload.text, /^\[来自 pi-a thread=th_oc\]\n/);
-    assert.match(payload.text, /opencode hello$/);
+    assert.equal(payload.prompt.text, '[来自 pi-a thread=th_oc]\nopencode hello');
     await stopChild(child);
+    await new Promise((r) => mock.close(r));
   });
 
   test('DSH: 桥 token→cookie, session/list 选会话, session/prompt 入队(steer/queue)', async () => {

@@ -23,7 +23,7 @@ agentlink store
    Pi:       进程内扩展 pi.sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })
    Claude:   命令 hook (stdin/stdout): Stop / UserPromptSubmit / SessionStart 返回 reason/additionalContext
    Codex:    桥 → codex queue --thread <id> --message <text>
-   OpenCode: 桥 → opencode api session.prompt (delivery: "queue")
+   OpenCode: 桥 → POST /api/session/{id}/prompt (delivery: "queue")
    DSH:      桥 → web host /api/session/prompt (running→steer, idle→queue)
 ```
 
@@ -76,13 +76,19 @@ agentlink store
   投进 Codex 的原生队列；失败重试默认 3 次（`AGENTLINK_DELIVER_RETRIES` / `AGENTLINK_DELIVER_RETRY_MS`）。
 - 可选 env：`CODEX_BIN`、`AGENTLINK_WAIT`、`AGENTLINK_URL`、`AGENTLINK_DELIVER_RETRIES`、`AGENTLINK_DELIVER_RETRY_MS`。
 
-### OpenCode（CLI API 桥）
-- OpenCode 2.x 的 CLI 有 `opencode api session.prompt`（1.19.x 尚未带 `api` 子命令）：
+### OpenCode（server HTTP 桥）
+- **不要用 CLI**：实测 `opencode` 1.19.5 没有 `api` 子命令（`opencode api ...` 会被当成项目目录，
+  还返回退出码 0，会静默丢消息）。投递只能走本地 server 的 HTTP API。
+- 先起 headless server（或让 TUI 自己起），再把桥指过去：
   ```bash
-  AGENTLINK_NAME=oc-dev OPENCODE_SESSION_ID=<会话 id> node plugins/opencode/agentlink-prompt.mjs
+  opencode serve --port 4096 --hostname 127.0.0.1 &
+  AGENTLINK_NAME=oc-dev OPENCODE_URL=http://127.0.0.1:4096 node plugins/opencode/agentlink-prompt.mjs
   ```
-- 每条消息走 `opencode api session.prompt --param sessionID=<id> -d '{"text":"...","delivery":"queue"}'`。
-- 可选 env：`OPENCODE_BIN`、`AGENTLINK_WAIT`、`AGENTLINK_URL`。
+- 每条消息走 `POST /api/session/{sessionID}/prompt`，body `{"prompt":{"text":"..."},"delivery":"queue"}`。
+  已实测：返回 200 且能在 `GET /api/session/{id}/message` 里看到原文。
+- 会话选择：显式 `OPENCODE_SESSION_ID` > 按 `OPENCODE_CWD` 匹配取最新 > 全局最新；都没有就报错但桥不退出。
+- 可选 env：`OPENCODE_URL`(必填)、`OPENCODE_SESSION_ID`、`OPENCODE_CWD`、`OPENCODE_DELIVERY`（`queue` 默认 / `steer` 插话）、
+  `OPENCODE_USERNAME` / `OPENCODE_PASSWORD`（server 开了 basic auth 时）、`AGENTLINK_WAIT`、`AGENTLINK_URL`。
 
 ### DSH（web host JSON-RPC 桥）
 - DSH 运行时把会话放在 web host 里；桥用 host 自己的 launch token 换 cookie，再发 JSON-RPC：

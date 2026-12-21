@@ -111,7 +111,7 @@ curl -s localhost:7778/health            # 节点 B
 
 | job | 做什么 |
 |---|---|
-| `node-tests` | node 20/22 × `npm test`（166 用例）+ 断言"主线无运行时依赖" |
+| `node-tests` | node 20/22 × `npm test`（172 用例）+ 断言"主线无运行时依赖" |
 | `go-tests` | `go vet` + `go build` + `go test ./...` |
 | `panel-build` | `npm ci && npm run build`，确认 `panel/dist` 能从源码重建（dist 不进 git） |
 

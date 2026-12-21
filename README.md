@@ -96,7 +96,7 @@ agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
    Pi:       进程内扩展 pi.sendMessage(..., { triggerTurn:true, deliverAs:"followUp" })
    Claude:   命令 hook (stdin/stdout): Stop / UserPromptSubmit / SessionStart
    Codex:    桥 → codex queue --thread <id> --message <text>
-   OpenCode: 桥 → opencode api session.prompt (delivery: "queue")
+   OpenCode: 桥 → POST /api/session/{id}/prompt (delivery: "queue")
    DSH:      桥 → web host /api/session/prompt (running→steer, idle→queue)
 ```
 
@@ -119,7 +119,7 @@ agentlink relay (一个进程 http://127.0.0.1:7777, src/index.js serve)
 | `panel/` | React 面板源码（构建产物 `panel/dist/` 不进 git，缺失时回退 `src/ui/index.html`） |
 | `go/` | 跨机 Go 中转（单二进制，用法见 `go/README.md`） |
 | `scripts/` | 部署脚本：`agentlink-setup.sh`（systemd）/ `agentlink-run.sh`（setsid） |
-| `test/` | 166 个用例；`test/helpers/` 是临时目录与启动助手 |
+| `test/` | 172 个用例；`test/helpers/` 是临时目录与启动助手 |
 | `docs/` | 部署/术语/决策/安卓实机记录；索引 `docs/README.md` |
 | `.agents/skills/deploy-agentlink/` | 给 AI agent 的部署 skill（自适应发现） |
 | `templates/` | 指令模板默认文本（面板/`/api/instruction-template` 的默认值；**不参与注入**） |
@@ -271,7 +271,7 @@ node src/index.js status
 | Pi | `plugins/pi/agentlink.js` | 扩展 `pi.sendMessage(..., {triggerTurn:true, deliverAs:"followUp"})` |
 | Claude Code | `plugins/claude/agentlink-hook.mjs` | 命令 hook: `SessionStart` / `UserPromptSubmit` / `Stop`,桥接 `/hook/claude/*` |
 | Codex | `plugins/codex/agentlink-queue.mjs` | `codex queue --thread ... --message ...` |
-| OpenCode | `plugins/opencode/agentlink-prompt.mjs` | `opencode api session.prompt`(2.x CLI) |
+| OpenCode | `plugins/opencode/agentlink-prompt.mjs` | server HTTP `POST /api/session/{id}/prompt`（**CLI 没有 `api` 子命令**） |
 | DSH | `plugins/dsh/agentlink-prompt.mjs` | web-host RPC `/connect` → cookie → `/api/session/prompt`(running=steer, idle=queue) |
 
 单写者原则:插件只调用各自 agent 自己的原生注入入口,agentlink 从不写 sessionFile。
@@ -297,7 +297,7 @@ node src/index.js status
 npm test
 ```
 
-`node --test test/*.test.js`（166 用例），零依赖、零真实 token、零 Docker（临时目录 + 临时端口）。
+`node --test test/*.test.js`（172 用例），零依赖、零真实 token、零 Docker（临时目录 + 临时端口）。
 覆盖 store/server、MCP 2 工具面、CLI 全链路、插件队列、五种 agent 插件、Go 中转桥、SSE、静态伺服。
 
 ---
